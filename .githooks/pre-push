@@ -1,16 +1,60 @@
 #!/bin/sh
-# Runs the quick checks before a push. `pnpm install` turns it on for this worktree.
-# CI runs the Rust tests and the contract snapshots on every pull request.
+# Runs the quick checks that fit the changed files before a push. `pnpm install` turns it on for
+# this worktree. CI runs every check, and the Rust tests, on every pull request.
 set -e
 # Git sets these for hooks; tools such as react-doctor then resolve wrong paths.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-if base=$(git merge-base origin/main HEAD 2> /dev/null); then
-  changed=$(git diff --name-only "$base")
+# Git writes the pushed refs to this hook's input. No check reads them.
+exec < /dev/null
+
+base=$(git merge-base origin/main HEAD 2> /dev/null) || base=
+if [ -n "$base" ]; then
+  # --no-renames: a moved file counts under its old and its new path.
+  changed=$(git -c core.quotePath=false diff --name-only --no-renames "$base")
 else
   echo "pre-push: origin/main not found; running every check" >&2
   changed=$(git ls-files)
 fi
-pnpm run check:fast
+
+# A path that no line names runs every check.
+web=""
+rust=""
+while IFS= read -r file; do
+  case "$file" in
+    '' | docs/* | *.md) ;;
+    # Written from the Rust types, and read by the frontend.
+    *.generated.ts) web=1 rust=1 ;;
+    crates/* | apps/cli/* | apps/mcp/* | apps/desktop/src-tauri/* | Cargo.toml | Cargo.lock | .cargo/*) rust=1 ;;
+    apps/desktop/* | apps/server/* | packages/*) web=1 ;;
+    *) web=1 rust=1 ;;
+  esac
+done << EOF
+$changed
+EOF
+
+# The owner's Macs have `offload`, which runs a command on a Linux build server. It answers
+# --check with 0 when this repository may go there, and runs the command here when the server is off.
+run() {
+  if command -v offload > /dev/null && offload --check > /dev/null 2>&1; then
+    offload "$1"
+  else
+    sh -c "$1"
+  fi
+}
+
+pnpm run versions:check
+pnpm run format:check
+if [ -n "$rust" ]; then
+  # Linux skips code for macOS only, so a push that changes such a function checks Rust here.
+  if [ -z "$base" ] || git diff -W "$base" -- '*.rs' | grep -q 'target_os = "macos"'; then
+    [ -z "$web" ] || run "pnpm run check:web"
+    pnpm run check:rust
+  else
+    run "${web:+pnpm run check:web && }pnpm run check:rust"
+  fi
+elif [ -n "$web" ]; then
+  run "pnpm run check:web"
+fi
 if printf '%s\n' "$changed" | grep -q '^\.github/workflows/'; then
   if ! command -v uvx > /dev/null; then
     echo "pre-push: a workflow changed and zizmor needs uvx; install uv (brew install uv)" >&2

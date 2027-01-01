@@ -285,8 +285,8 @@ Before you write code for an issue:
 1. Commit. The pre-commit hook checks the format and lint of what the commit
    will contain (under 1 s). It changes nothing; a failure names its fix
    (`pnpm run format`, `cargo fmt`).
-2. Push. The pre-push hook runs `pnpm run check:fast`, and zizmor when a
-   workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
+2. Push. The pre-push hook runs the part of `pnpm run check:fast` that fits the
+   changed files, and zizmor when a workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
    Rust tests: run the ones for what you changed yourself, and leave the full
    suite and the contract snapshots to CI, which blocks the merge if they fail.
    CI runs that suite on Linux, so run a macOS-only test

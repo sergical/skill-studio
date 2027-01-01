@@ -30,8 +30,9 @@ cargo test --workspace --all-features <test name>
 `pnpm install` turns on two git hooks for the clone and all its worktrees. `.githooks/pre-commit` checks the format and
 lint of what the commit will contain (`bun fmt --check --staged`, `bun lint
 --staged`, rustfmt on each staged Rust file) and changes nothing. `.githooks/pre-push` runs
-`pnpm run check:fast`, which is every check except the Rust tests and the
-contract snapshots. When a workflow changed, it also runs zizmor. CI runs
+the part of `pnpm run check:fast` that fits the changed files: a push without
+Rust changes skips the Rust checks, and a push of only Rust skips the
+TypeScript ones. When a workflow changed, it also runs zizmor. CI runs
 everything.
 
 For a small change, the scoped commands below are faster. Run the ones that
