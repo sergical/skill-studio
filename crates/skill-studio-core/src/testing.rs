@@ -1902,14 +1902,14 @@ pub mod golden {
         static SWEEP: std::sync::Once = std::sync::Once::new();
         SWEEP.call_once(|| delete_old_temp_dirs(&std::env::temp_dir()));
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-        std::env::temp_dir().join(format!(
-            "{TEMP_DIR_PREFIX}{name}-{}-{n}",
-            std::process::id()
-        ))
+        std::env::temp_dir().join(unique_temp_dir_name(name, n))
     }
 
-    /// Whether `file_name` is `<prefix><test name>-<process id>-<count>`, the
-    /// name [`unique_temp_dir`] gives.
+    fn unique_temp_dir_name(name: &str, count: u64) -> String {
+        format!("{TEMP_DIR_PREFIX}{name}-{}-{count}", std::process::id())
+    }
+
+    /// Whether `file_name` is a name [`unique_temp_dir_name`] gives.
     fn is_unique_temp_dir_name(file_name: &str) -> bool {
         let written_by_format = |part: &str, number: Option<u64>| {
             number.is_some_and(|number| number.to_string() == part)
@@ -2075,18 +2075,15 @@ pub mod golden {
                 let folder = std::fs::File::open(path).unwrap();
                 folder.set_modified(long_ago).unwrap();
             };
-            let generated = || {
-                let path = unique_temp_dir("sweep");
-                temp.path().join(path.file_name().unwrap())
-            };
+            let generated = |count| temp.path().join(unique_temp_dir_name("sweep", count));
 
-            let old = generated();
+            let old = generated(0);
             std::fs::create_dir(&old).unwrap();
             std::os::unix::fs::symlink(outside.path(), old.join("link")).unwrap();
             make_old(&old);
-            let new = generated();
+            let new = generated(1);
             std::fs::create_dir(&new).unwrap();
-            let link = generated();
+            let link = generated(2);
             std::os::unix::fs::symlink(outside.path(), &link).unwrap();
             make_old(outside.path());
             let others = [
