@@ -141,9 +141,8 @@ pub(crate) fn copies_read<'a>(
 }
 
 /// The copies of `skill` in the repo at `project` when a request for that repo
-/// means those. Empty when it means a global copy, which a repo setting can turn
-/// off too ([`Switch::for_home_skill`]): `agent` reads one and `only` names no
-/// other, or the repo's copy is a link to it. Fails when `agent` reads neither.
+/// means those. Empty when it means a global copy that `agent` reads, which a
+/// repo setting can turn off too ([`Switch::for_home_skill`]).
 pub fn copies_in_repo<'a>(
     rt: &Runtime,
     skill: &'a InstalledSkillDto,
@@ -151,24 +150,38 @@ pub fn copies_in_repo<'a>(
     only: Option<&crate::identity::DeploymentId>,
     project: &Path,
 ) -> Result<Vec<&'a DeploymentDto>, CoreError> {
-    let mut global = copies_read(rt, skill, agent, None);
-    global.retain(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none());
-    if only.is_none() && !global.is_empty() {
+    let mut copies = copies_read(rt, skill, agent, only);
+    let is_global =
+        |copy: &&DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
+    if copies.iter().any(is_global) {
         return Ok(Vec::new());
     }
-    let mut copies = copies_read(rt, skill, agent, only);
-    copies.retain(|copy| {
-        is_in_repo(rt, copy, project) && !global.iter().any(|g| files_of(g) == files_of(copy))
-    });
-    let unread = || {
-        let mut named = skill
-            .deployments
-            .iter()
-            .filter(|copy| only.is_none_or(|id| *id == copy.id));
-        named.any(|copy| is_in_repo(rt, copy, project))
-    };
-    if copies.is_empty() && global.is_empty() && unread() {
+    copies.retain(|copy| is_in_repo(rt, copy, project));
+    let mut named = skill
+        .deployments
+        .iter()
+        .filter(|copy| only.is_none_or(|id| *id == copy.id));
+    if copies.is_empty() && named.any(|copy| is_in_repo(rt, copy, project)) {
         return Err(does_not_read(rt, agent));
+    }
+    // Codex turns a folder off by its path, for every repo that links to it.
+    let linked = copies.iter().find(|copy| {
+        agent.as_str() == AgentId::CODEX
+            && !rt.scope.projects.iter().any(|root| {
+                (root.lexical == project || root.canonical == project)
+                    && (files_of(copy).starts_with(&root.lexical)
+                        || files_of(copy).starts_with(&root.canonical))
+            })
+    });
+    if let Some(copy) = linked {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "This copy is a link to {}. Codex cannot turn that off in just one repo.",
+                files_of(copy).display()
+            ),
+        )
+        .at(&copy.path));
     }
     Ok(copies)
 }
