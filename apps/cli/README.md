@@ -196,7 +196,9 @@ one verdict per named skill, and `--count-by currency --limit 0` counts the
 verdicts of all skills.
 
 `status --json` counts a skill whose script hides the code it runs under
-`warnings`. The text and `--json=full` also name it.
+`warnings`. The text and `--json=full` also name it. It does not ask GitHub:
+`needs_attention.updates` comes from the last saved check, and
+`updates_from` says when there is none. Use `outdated` for a new check.
 With `--project`, it adds the project's skills but counts uses everywhere, so a
 skill used in another project is not called unused. The text and `--json=full`
 count uses in the named projects only.

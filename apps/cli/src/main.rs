@@ -2213,7 +2213,9 @@ fn run_status(
         return CompactRead::local(scope, Operation::Status, answer, time).run(
             &("overview", &detail),
             |rt, ctx| {
-                skill_studio_host::agent_reads::overview_answer(rt, ctx, detail, cache.as_deref())
+                // `status` reads this Mac only; `outdated` asks GitHub.
+                let cache = cache.as_deref();
+                skill_studio_host::agent_reads::overview_answer(rt, ctx, detail, cache, false)
             },
         );
     }

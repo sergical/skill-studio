@@ -263,15 +263,18 @@ fn gather_with_steps(
 }
 
 /// The `overview` answer over the last 30 days. The default detail shows a
-/// few places per candidate and counts the rest.
+/// few places per candidate and counts the rest. Without `ask_github`, it
+/// counts updates from the saved source checks only.
 pub fn overview_answer(
     rt: &Runtime,
     ctx: &OpContext,
     detail: AnswerDetail,
     cache: Option<&Path>,
+    ask_github: bool,
 ) -> Result<OverviewAnswer, CoreError> {
     let now = rt.ports.clock.now();
-    let mut answer = overview_with_age(rt, ctx, cache, &|copies| days_here(copies, now))?;
+    let mut answer =
+        overview_with_age(rt, ctx, cache, ask_github, &|copies| days_here(copies, now))?;
     if detail == AnswerDetail::Default {
         answer.shorten_candidates();
     }
@@ -282,6 +285,7 @@ fn overview_with_age(
     rt: &Runtime,
     ctx: &OpContext,
     cache: Option<&Path>,
+    ask_github: bool,
     age: &dyn Fn(&[skill_studio_core::dto::DeploymentDto]) -> Option<u32>,
 ) -> Result<OverviewAnswer, CoreError> {
     let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
@@ -289,7 +293,9 @@ fn overview_with_age(
     let (updates, listing) = std::thread::scope(|scope| {
         let updates = scope.spawn(|| {
             owner_updates(rt, ctx, &inventory, cache, |skills| {
-                crate::gh_currency::owner_updates_in(rt, ctx, skills)
+                ask_github
+                    .then(|| crate::gh_currency::owner_updates_in(rt, ctx, skills))
+                    .flatten()
             })
         });
         let listing = data.read_listing(rt, ctx);
