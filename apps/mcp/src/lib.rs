@@ -84,8 +84,9 @@ fn untrusted_paths<T: schemars::JsonSchema + 'static>() -> &'static [String] {
 }
 
 /// Tools left out of `tools/list` unless `SKILL_STUDIO_MCP_DEV_TOOLS=1`:
-/// Keep diagnostics and older alternatives to default tools out of the
-/// context an agent loads to tidy skills.
+/// diagnostics, older alternatives to the default tools, and rare jobs the
+/// CLI does (forks, moving or restoring a pack, interrupted writes). An agent
+/// pays for every listed tool on each connect.
 pub const DEV_TOOLS: &[&str] = &[
     "capabilities",
     "harnesses",
@@ -105,6 +106,23 @@ pub const DEV_TOOLS: &[&str] = &[
     "invocation_mismatches",
     "diagnose_conflict",
     "outdated",
+    "scan",
+    "library",
+    "diagnose",
+    "doctor",
+    "listing",
+    "invocation",
+    "skill_links",
+    "skill_sessions",
+    "restore_event",
+    "recovery_list",
+    "recovery_drop",
+    "report_problem",
+    "fork",
+    "unfork",
+    "pull_upstream",
+    "pack_restore",
+    "pack_switch_source",
 ];
 
 fn dev_tools_enabled() -> bool {
@@ -1767,10 +1785,10 @@ impl ServerHandler for SkillStudioServer {
             ))
             .with_instructions(format!(
                 "{UNTRUSTED_TEXT_RULE} Start with overview. List with skills (status: duplicate or broken), \
-                 inspect with skill, see recent use with usage. Use library for shared skills or \
-                 per-agent modes and copy status (all: true adds outside skills). \
+                 inspect with skill, see recent use with usage. \
                  You can park unused skills. remove takes a shared copy's ref from skill. \
-                 For a reversible change, pass its undo or event_id as undo's handle. {}",
+                 To reverse a change, pass its undo as undo's handle. \
+                 The skill-studio CLI also has fork, links, listing, doctor, recovery and pack commands. {}",
                 skill_studio_host::telemetry::TELEMETRY_NOTICE,
             ))
     }

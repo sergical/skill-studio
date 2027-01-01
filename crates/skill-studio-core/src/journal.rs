@@ -838,8 +838,8 @@ pub fn reconcile_scope_journal(
             ErrorCode::RecoveryPending,
             format!(
                 "Recovery did not finish for plans: {plans}. No new write ran. \
-                 Run `recovery list` to see what each plan may have left on disk, \
-                 then `recovery drop <plan-id>` to give it up."
+                 Run `skill-studio recovery list` to see what each plan may have left on disk, \
+                 then `skill-studio recovery drop <plan-id>` to give it up."
             ),
         ));
     }

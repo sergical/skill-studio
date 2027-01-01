@@ -69,8 +69,9 @@ def main() -> int:
          "params": {"name": tool, "arguments": arguments}},
     ]
     try:
+        # The older tools some recipes call are listed only with this switch.
         server = subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  text=True)
+                                  text=True, env={"SKILL_STUDIO_MCP_DEV_TOOLS": "1", **os.environ})
     except OSError as error:
         return fail(f"could not start {cli} mcp: {error}")
     replies: "queue.Queue[str | None]" = queue.Queue()

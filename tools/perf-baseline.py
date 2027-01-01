@@ -32,7 +32,7 @@ def environment(home, projects):
     for key in list(env):
         if key.startswith(("SKILL_STUDIO_", "XDG_", "OPENCODE_", "CODEX_", "CLAUDE_")):
             del env[key]
-    env.update(HOME=str(home), SKILL_STUDIO_FIXTURE=str(home),
+    env.update(HOME=str(home), SKILL_STUDIO_FIXTURE=str(home), SKILL_STUDIO_MCP_DEV_TOOLS="1",
                SKILL_STUDIO_HOME=str(home), SKILL_STUDIO_TELEMETRY="0",
                SKILL_STUDIO_PROJECT=os.pathsep.join(projects),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".data"),

@@ -52,7 +52,7 @@ fn project_names<'a>(rt: &Runtime, more: impl IntoIterator<Item = &'a Path>) -> 
 /// The note a read gives when its scan could not read everything, so a skill
 /// missing from the answer may still be installed.
 const SKILL_FOLDERS_UNREAD: &str =
-    "Some skill folders or settings files could not be read, so this answer may miss skills. A scan names them.";
+    "Some skill folders or settings files could not be read, so this answer may miss skills. `skill-studio diagnose` names them.";
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::InvalidRequest, message.into())
