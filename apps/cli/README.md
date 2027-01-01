@@ -207,6 +207,7 @@ count uses in the named projects only.
 `usage --json` lists the skills that were used. Add `--include-zero` for the
 rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
 sessions, or `--skill` for one skill. It counts uses in one `--project`.
+Use `--json=full` to count several projects together or to keep the `--top` skills.
 
 ### Bounded answers
 
