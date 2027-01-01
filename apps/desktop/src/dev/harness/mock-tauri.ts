@@ -1754,6 +1754,7 @@ export function installMockTauri(
             },
             configuredTokens,
             setup.agents,
+            new URLSearchParams(location.search).has("codex-describes"),
           );
         }
         case "save_listing_setting": {

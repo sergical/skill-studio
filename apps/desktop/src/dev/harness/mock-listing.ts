@@ -24,7 +24,16 @@ const READS = new Map([
   ["codex", new Set(["shared", "Codex"])],
 ]);
 
-function entries(snapshot: SkillSnapshot, budget: number, harness: string): ListingEntry[] {
+/** What Codex charges for one skill's name and path, and for its skill roots table, in tokens. */
+const CODEX_LINE = 17;
+const CODEX_ROOTS = 212;
+
+function entries(
+  snapshot: SkillSnapshot,
+  budget: number,
+  harness: string,
+  codexDescribes: boolean,
+): ListingEntry[] {
   const reads = READS.get(harness) ?? new Set(["shared"]);
   const copyOf = (skill: InstalledSkill) =>
     // The core skips a copy whose link points nowhere, so a broken copy is not listed.
@@ -33,25 +42,69 @@ function entries(snapshot: SkillSnapshot, budget: number, harness: string): List
     );
   const skills = snapshot.skills.filter((skill) => copyOf(skill));
   let left = budget - skills.reduce((sum, s) => sum + s.name.length + 3, 0);
+  let codexLeft = budget - CODEX_ROOTS;
   return skills.map((skill) => {
     const full = skill.description?.length ?? 0;
     const hidden = skill.parked || skill.invocation === "user-only";
-    const fits = !hidden && full > 0 && full + 2 <= left;
+    // Codex since 0.176 lists skills by name and path, and leaves out those past the budget.
+    const omitsDescriptions = harness === "codex" && !codexDescribes;
+    if (omitsDescriptions && !hidden) codexLeft -= CODEX_LINE;
+    const fits = !hidden && !omitsDescriptions && full > 0 && full + 2 <= left;
     if (fits) left -= full + 2;
+    const state = hidden
+      ? "hidden"
+      : omitsDescriptions
+        ? codexLeft < 0
+          ? "omitted"
+          : "name_and_path"
+        : fits
+          ? "described"
+          : "name_only";
     return {
       name: skill.name,
       path: copyOf(skill)?.path ?? null,
-      state: hidden ? "hidden" : fits ? "described" : "name_only",
+      state,
       hidden_reason: skill.parked ? "parked" : hidden ? "manual-only" : null,
       shown_description_chars: fits ? full : 0,
       full_description_chars: full,
       usage_score: 0,
-      observed: hidden ? "hidden" : fits ? "described" : "name_only",
+      observed: state,
       scanned: true,
       observed_description_chars: null,
       invocation_mismatch: null,
     };
   });
+}
+
+function codexThresholds(
+  list: ListingEntry[],
+  budget: number,
+  codexDescribes: boolean,
+): NonNullable<HarnessListing["thresholds"]> {
+  const shared = { roots_table_cost: CODEX_ROOTS, average_line_cost: CODEX_LINE, cap: 10000 };
+  if (codexDescribes)
+    return {
+      ...shared,
+      tier: "descriptions_shortened",
+      full_cost: 22042,
+      names_only_cost: 3214,
+      average_description_chars: 48,
+      summary:
+        "Every skill is listed, and descriptions are cut to about 48 characters. 16,602 more tokens would keep every description whole. 2,226 tokens are left before Codex drops all descriptions, about 130 more skills. The setting is capped at 10,000 tokens.",
+    };
+  const cost = CODEX_ROOTS + CODEX_LINE * list.filter((e) => e.state !== "hidden").length;
+  const omitted = list.filter((e) => e.state === "omitted").length;
+  const room = omitted
+    ? `${omitted} skills are left out. ${(cost - budget).toLocaleString()} more tokens would list every skill.`
+    : `Every skill fits, and ${(budget - cost).toLocaleString()} tokens are left.`;
+  return {
+    ...shared,
+    tier: "descriptions_off",
+    full_cost: cost,
+    names_only_cost: cost,
+    average_description_chars: 0,
+    summary: `Codex lists each skill by name and path, without its description. ${room} The setting is capped at 10,000 tokens.`,
+  };
 }
 
 function row(
@@ -60,18 +113,20 @@ function row(
   unit: string,
   snapshot: SkillSnapshot,
   configuredTokens: string | null = null,
+  codexDescribes = false,
 ): HarnessListing {
-  const list = entries(snapshot, budget, harness);
+  const list = entries(snapshot, budget, harness, codexDescribes);
+  const codexState = codexDescribes ? "name_only" : "name_and_path";
   if (harness === "codex") {
     list.push({
       name: "skill-installer",
       path: "~/.codex/skills/.system/skill-installer",
-      state: "name_only",
+      state: codexState,
       hidden_reason: null,
       shown_description_chars: 0,
       full_description_chars: 0,
       usage_score: null,
-      observed: "name_only",
+      observed: codexState,
       scanned: false,
       observed_description_chars: 0,
       invocation_mismatch: null,
@@ -107,20 +162,7 @@ function row(
             chezmoi_source: null,
           },
     observed_session: null,
-    thresholds:
-      harness === "codex"
-        ? {
-            tier: "descriptions_shortened",
-            full_cost: 22042,
-            names_only_cost: 3214,
-            roots_table_cost: 212,
-            average_line_cost: 17,
-            average_description_chars: 48,
-            cap: 10000,
-            summary:
-              "Every skill is listed, and descriptions are cut to about 48 characters. 16,602 more tokens would keep every description whole. 2,226 tokens are left before Codex drops all descriptions, about 130 more skills. The setting is capped at 10,000 tokens.",
-          }
-        : null,
+    thresholds: harness === "codex" ? codexThresholds(list, budget, codexDescribes) : null,
     entries: list,
   };
 }
@@ -131,6 +173,8 @@ export function mockListingReport(
   request: { claude_budget_fraction?: number | null; codex_max_context_tokens?: number | null },
   configuredTokens: string | null = null,
   agents?: string[],
+  /** True for a Codex before 0.176, which lists descriptions. */
+  codexDescribes = false,
 ): ListingReport {
   const fraction = request.claude_budget_fraction ?? 0.0001;
   const report: ListingReport = {
@@ -142,6 +186,7 @@ export function mockListingReport(
         "tokens",
         snapshot,
         configuredTokens,
+        codexDescribes,
       ),
       {
         ...row("cursor", Number.MAX_SAFE_INTEGER, "characters", snapshot),

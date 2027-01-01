@@ -364,6 +364,8 @@ pub(crate) struct CodexListingSettings {
     pub context_window: Option<(u64, PathBuf)>,
     /// `skills.max_context_tokens`, before the 10000 cap, and its file.
     pub max_context_tokens: Option<(u64, PathBuf)>,
+    /// `features.omit_skill_descriptions`.
+    pub omit_descriptions: Option<bool>,
     /// `model`.
     pub model: Option<String>,
     /// Winning settings layer for the configured model.
@@ -380,6 +382,7 @@ pub(crate) fn codex_listing_settings(
     let mut out = CodexListingSettings {
         context_window: None,
         max_context_tokens: None,
+        omit_descriptions: None,
         model: None,
         model_file: None,
         user_path,
@@ -392,6 +395,13 @@ pub(crate) fn codex_listing_settings(
                 .and_then(|v| u64::try_from(v).ok())
                 .filter(|v| *v > 0)
                 .map(|v| (v, path.clone()));
+        }
+        if let Some(omit) = layer
+            .get("features")
+            .and_then(|features| features.get("omit_skill_descriptions"))
+            .and_then(toml::Value::as_bool)
+        {
+            out.omit_descriptions = Some(omit);
         }
         if let Some(model) = layer.get("model").and_then(toml::Value::as_str) {
             out.model = Some(model.to_string());
@@ -416,6 +426,38 @@ pub(crate) fn codex_listing_settings(
         }
     }
     Ok(out)
+}
+
+/// Whether this Codex version lists every skill by name and path only, when
+/// no setting says otherwise: `omit_skill_descriptions` is on by default
+/// since 0.176.0 (`codex-rs/features/src/lib.rs`).
+fn codex_omits_by_default(version: &str) -> bool {
+    semver::Version::parse(version).is_ok_and(|v| (v.major, v.minor) >= (0, 176))
+}
+
+/// Whether Codex leaves every description out of its skill list, whatever the
+/// budget. The setting decides; without one, the version does: that of the
+/// compared session, else of the Codex that last wrote `models_cache.json`,
+/// else a current one.
+pub(crate) fn codex_omits_descriptions(
+    rt: &Runtime,
+    settings: &CodexListingSettings,
+    session_version: Option<&str>,
+) -> bool {
+    settings.omit_descriptions.unwrap_or_else(|| {
+        if let Some(version) = session_version {
+            return codex_omits_by_default(version);
+        }
+        json(rt, &rt.scope.codex_home.join("models_cache.json"))
+            .ok()
+            .and_then(|cache| {
+                cache
+                    .get("client_version")?
+                    .as_str()
+                    .map(codex_omits_by_default)
+            })
+            .unwrap_or(true)
+    })
 }
 
 /// The fields Codex 0.170.0 reads from frontmatter (`codex-rs/skills/src/
@@ -1059,10 +1101,10 @@ pub(crate) fn listing_cost(
     let mut rows = Vec::new();
     let mut recordings = crate::listing_visibility::ClaudeRecordings::default();
     let mut reads = DeploymentReads::default();
+    let mut codex_folders = BTreeMap::new();
     for scope in scopes {
         for facts in &rt.ports.catalog.facts {
             let harness = facts.id.as_str();
-            let mut cap = usize::MAX;
             let mut limit = None;
             let mut source = "no known limit".to_string();
             let mut context = None;
@@ -1093,31 +1135,42 @@ pub(crate) fn listing_cost(
                 limit = Some(budget.chars.div_ceil(chars_per_token));
                 total_join_chars = listing.entries.len().saturating_sub(1) as u64;
                 listing.entries
+            } else if harness == AgentId::CODEX {
+                let settings = codex_listing_settings(rt, &scope)?;
+                let budget = codex_budget(rt, &settings, None, None);
+                let listed = listed_skills_reusing(&mut reads, rt, inventory, facts, &scope, None)?
+                    .into_values()
+                    .filter(|e| e.hidden.is_none());
+                let omit = codex_omits_descriptions(rt, &settings, None);
+                let (costs, roots) = crate::listing_visibility::codex_list_costs(
+                    rt,
+                    &mut codex_folders,
+                    listed,
+                    budget.limit,
+                    omit,
+                );
+                source = budget.source;
+                context = budget.context_tokens;
+                fallback = budget.default_context;
+                // The rows below count characters, four to a token.
+                let (tokens, chars_per_unit) = match budget.limit {
+                    CodexLimit::Tokens(tokens) => (tokens, 4),
+                    CodexLimit::Chars(chars) => (chars / 4, 1),
+                };
+                limit = Some(tokens);
+                total_join_chars = roots * chars_per_unit;
+                costs
+                    .into_iter()
+                    .map(|(name, cost)| (name, cost * chars_per_unit))
+                    .collect()
             } else {
-                if harness == AgentId::CODEX {
-                    let budget = codex_budget(rt, &codex_listing_settings(rt, &scope)?, None, None);
-                    cap = 1024;
-                    source = budget.source;
-                    context = budget.context_tokens;
-                    fallback = budget.default_context;
-                    limit = Some(match budget.limit {
-                        CodexLimit::Tokens(tokens) => tokens,
-                        CodexLimit::Chars(chars) => chars / 4,
-                    });
-                }
                 listed_skills_reusing(&mut reads, rt, inventory, facts, &scope, None)?
                     .into_values()
                     .filter(|e| e.hidden.is_none())
                     .map(|e| {
-                        let description: String = e.description.chars().take(cap).collect();
-                        let chars = if harness == AgentId::CODEX {
-                            e.name.len()
-                                + description.len()
-                                + e.path.join("SKILL.md").to_string_lossy().len()
-                                + 15
-                        } else {
-                            e.name.encode_utf16().count() + description.encode_utf16().count() + 5
-                        };
+                        let chars = e.name.encode_utf16().count()
+                            + e.description.encode_utf16().count()
+                            + 5;
                         (e.name, chars as u64)
                     })
                     .collect()

@@ -111,27 +111,6 @@ function sessionsForCapture(report: SkillSessionsReport): SkillSessionsReport {
   };
 }
 
-// With hundreds of skills, Codex keeps every one and cuts all descriptions to about the same
-// length; it drops them only when names alone do not fit. The harness mock has no shortened
-// tier, so the launch fixture gets the cut Codex made on the author's Mac (559 skills, about
-// 57 characters each, measured with Skill Studio's listing on 2026-12-01).
-const CODEX_CUT = 57;
-function codexShortened(row: ListingReport["listings"][number]): ListingReport["listings"][number] {
-  return {
-    ...row,
-    entries: row.entries.map((entry) =>
-      entry.state === "name_only" && entry.full_description_chars > 0
-        ? {
-            ...entry,
-            state: "truncated" as const,
-            observed: "truncated" as const,
-            shown_description_chars: Math.min(entry.full_description_chars, CODEX_CUT),
-          }
-        : entry,
-    ),
-  };
-}
-
 // Words the Claude Code listing the way the core does, in place of the fixture's "fixture"
 // labels. The launch fixture keeps Claude Code's default budget, as on a Mac with no setting.
 function listingForCapture(report: ListingReport, fraction: number, tried: boolean): ListingReport {
@@ -142,20 +121,18 @@ function listingForCapture(report: ListingReport, fraction: number, tried: boole
       : "~/.claude/settings.json";
   return {
     listings: report.listings.map((row) =>
-      launchFixture && row.harness === "codex"
-        ? codexShortened(row)
-        : row.harness === "claude-code"
-          ? {
-              ...row,
-              budget_source: `${fraction} of 1000000 tokens at 3 characters per token (${source})`,
-              context_window_tokens: null,
-              setting: row.setting && {
-                ...row.setting,
-                current: launchFixture ? null : String(CAPTURE_FRACTION),
-                chezmoi_source: null,
-              },
-            }
-          : row,
+      row.harness === "claude-code"
+        ? {
+            ...row,
+            budget_source: `${fraction} of 1000000 tokens at 3 characters per token (${source})`,
+            context_window_tokens: null,
+            setting: row.setting && {
+              ...row.setting,
+              current: launchFixture ? null : String(CAPTURE_FRACTION),
+              chezmoi_source: null,
+            },
+          }
+        : row,
     ),
   };
 }

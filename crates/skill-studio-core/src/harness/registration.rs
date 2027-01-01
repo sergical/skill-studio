@@ -168,8 +168,8 @@ register_agents! {
              "docs/agent-skill-conventions.md"]);
         Codex, CODEX, "codex", "Codex", ".codex/skills", ".codex/skills" =>
             (codex, CodexAdapter, Codex, Codex, install(Shared, None))
-        verified("0.170.0", "Budgeted skill descriptions and paths", Some("skills_instructions block"),
-            ["https://github.com/openai/codex/tree/rust-v0.170.0/codex-rs",
+        verified("0.180.0", "Budgeted skill names and paths. Descriptions only before 0.176, or with features.omit_skill_descriptions = false", Some("skills_instructions block"),
+            ["https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs",
              "docs/agent-skill-conventions.md"]);
         #[serde(alias = "open-code")]
         OpenCode, OPEN_CODE, "opencode", "OpenCode", ".opencode/skills", ".config/opencode/skills" =>

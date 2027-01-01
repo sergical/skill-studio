@@ -470,7 +470,8 @@ its `where`; `detail: "full"` adds each file. It returns no config values or
 instruction contents.
 
 The read-only `listing` tool returns, for each agent and scope, the state of
-each skill in the model's skill list: `described`, `truncated`, `name_only`,
+each skill in the model's skill list: `described`, `truncated`,
+`name_and_path` (all that Codex 0.176 and later shows of any skill by default), `name_only`,
 `omitted` or `hidden`. Optional `claude_budget_fraction`,
 `claude_context_window_tokens` and `codex_max_context_tokens` predict another
 budget. `claude_transcript` compares with one Claude Code session and
@@ -482,7 +483,7 @@ lists. It writes no agent settings.
 The read-only `skill_sessions` tool reads each agent's newest sessions (100 by
 default, `sessions` up to 500) and returns three lists: `skills`, one row per
 agent and skill with counts of sessions that listed it `described`,
-`truncated` or `name_only`, used it, or possibly missed it, plus `flags` and
+`truncated`, `name_and_path` or `name_only`, used it, or possibly missed it, plus `flags` and
 the reason it is not described now; `sessions`, each session's listing totals,
 uses and possible misses; and `agents`, what each agent records. Flagged skills
 come first, so the first page holds the findings. Possible misses are a guess.

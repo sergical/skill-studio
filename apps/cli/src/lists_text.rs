@@ -537,6 +537,7 @@ fn compared_skill(
             (Some(ListedAs::Shortened), ..) => "part of the description".to_owned(),
             (Some(ListedAs::Full), ..) => "the full description".to_owned(),
             (Some(ListedAs::NameOnly), ..) => "only the name".to_owned(),
+            (Some(ListedAs::NameAndPath), ..) => "the name and path".to_owned(),
             (Some(ListedAs::LeftOut), ..) => "over budget".to_owned(),
             (Some(ListedAs::Hidden), ..) => "hidden".to_owned(),
             (None, ..) => "not known".to_owned(),
@@ -559,7 +560,7 @@ fn compared_skill(
 
 fn advice_words(advice: UsageAdvice) -> &'static str {
     match advice {
-        UsageAdvice::MakeVisible => "Show the full description",
+        UsageAdvice::MakeVisible => "Make visible",
         UsageAdvice::TurnOff => "Turn off for one agent",
         UsageAdvice::ManualOnly => "Make manual only",
         UsageAdvice::Park => "Park",
@@ -588,6 +589,7 @@ fn listed_words(state: ListingState) -> &'static str {
         ListingState::Described => "the description",
         ListingState::Truncated => "part of the description",
         ListingState::NameOnly => "only the name",
+        ListingState::NameAndPath => "the name and path",
         ListingState::Omitted | ListingState::Hidden => "nothing",
     }
 }
@@ -606,7 +608,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
     let is_cut = |entry: &ListingEntry| match entry.state {
         ListingState::Omitted | ListingState::Truncated => true,
         ListingState::NameOnly => entry.full_description_chars > 0,
-        ListingState::Described | ListingState::Hidden => false,
+        ListingState::Described | ListingState::NameAndPath | ListingState::Hidden => false,
     };
     let cut = |row: &HarnessListing| row.entries.iter().any(is_cut);
     let place = |row: &HarnessListing| match &row.scope {
@@ -630,12 +632,12 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
         ((0, _), (0, _)) => "What agents show of each skill is not known.".to_owned(),
         ((0, _), (_, all)) => view
             .verdict(
-                &format!("No description is cut for {all}."),
-                &format!("No description is cut for {all} in what could be read."),
+                &format!("Nothing is cut from the skill lists of {all}."),
+                &format!("Nothing is cut from the skill lists of {all} in what could be read."),
             )
             .to_owned(),
-        ((1, one), _) => format!("{one} cuts descriptions to fit its skill list."),
-        ((_, many), _) => format!("{many} cut descriptions to fit their skill lists."),
+        ((1, one), _) => format!("{one} cuts its skill list to fit the budget."),
+        ((_, many), _) => format!("{many} cut their skill lists to fit the budget."),
     };
     let mut out = format!(
         "{} Estimated from skill folders and settings.\n",
@@ -648,6 +650,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
         "In full",
         "Shortened",
         "Name only",
+        "Name and path",
         "Left out",
         "Hidden",
         "Budget",
@@ -660,6 +663,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
             count(row, ListingState::Described).to_string(),
             count(row, ListingState::Truncated).to_string(),
             count(row, ListingState::NameOnly).to_string(),
+            count(row, ListingState::NameAndPath).to_string(),
             count(row, ListingState::Omitted).to_string(),
             count(row, ListingState::Hidden).to_string(),
             row.budget.map_or_else(

@@ -77,6 +77,8 @@ pub enum SessionListingState {
     Truncated,
     /// Name only. The model guesses from the name.
     NameOnly,
+    /// Name and path: all this version of the agent shows of any skill.
+    NameAndPath,
     /// Not in the listing. The model can find it only by path.
     NotListed,
     /// The session recorded no listing.
@@ -174,6 +176,9 @@ pub struct SessionSummary {
     pub described: usize,
     /// Entries with a name only.
     pub name_only: usize,
+    /// Entries by name and path, which is all that agent version shows of any skill.
+    #[serde(default)]
+    pub name_and_path: usize,
     /// Every listing entry, in listing order, as recorded.
     pub entries: Vec<SessionListedSkill>,
     /// Skills used, one row per skill.
@@ -217,6 +222,9 @@ pub struct SkillSessionRollup {
     pub truncated: u32,
     /// Sessions that listed it by name only.
     pub name_only: u32,
+    /// Sessions that listed it by name and path, which is all that agent version shows of any skill.
+    #[serde(default)]
+    pub name_and_path: u32,
     /// Sessions with a listing that did not list it.
     pub not_listed: u32,
     /// Sessions that used it.
@@ -443,6 +451,8 @@ pub enum RecordedEntry {
     },
     /// By name only.
     NameOnly,
+    /// By name and path, as the session's agent lists every skill.
+    NameAndPath,
 }
 
 /// What one transcript records.
@@ -736,7 +746,13 @@ impl CodexSessionParser {
                     })
                 });
                 if let Some(block) = block {
-                    session.listing = Some(parse_codex_listing(block));
+                    let mut listing = parse_codex_listing(block);
+                    if crate::listing_visibility::codex_block_omits(block) {
+                        for (_, entry) in &mut listing {
+                            *entry = RecordedEntry::NameAndPath;
+                        }
+                    }
+                    session.listing = Some(listing);
                 }
             }
             Some("event_msg") if str_at(payload, &["type"]) == Some("user_message") => {
@@ -1230,6 +1246,7 @@ fn entry_state(entry: &RecordedEntry, scanned: Option<&CorpusSkill>) -> SessionL
     let chars = match entry {
         RecordedEntry::Saved { .. } => return SessionListingState::Described,
         RecordedEntry::NameOnly => return SessionListingState::NameOnly,
+        RecordedEntry::NameAndPath => return SessionListingState::NameAndPath,
         RecordedEntry::Described { chars, .. } => chars,
     };
     let full = scanned.map_or(0, |s| {
@@ -1259,7 +1276,7 @@ fn reach_text(
         return Some(format!("Not in a folder {agent} reads."));
     }
     Some(match state? {
-        ListingState::Described => return None,
+        ListingState::Described | ListingState::NameAndPath => return None,
         ListingState::Truncated => {
             "Listed with a shortened description: the listing budget is full.".into()
         }
@@ -1310,6 +1327,7 @@ pub fn build_agent(
         described: 0,
         truncated: 0,
         name_only: 0,
+        name_and_path: 0,
         not_listed: 0,
         used: 0,
         used_name_only: 0,
@@ -1368,6 +1386,7 @@ pub fn build_agent(
             listed: 0,
             described: 0,
             name_only: 0,
+            name_and_path: 0,
             entries: Vec::new(),
             used: Vec::new(),
             missed: Vec::new(),
@@ -1381,13 +1400,13 @@ pub fn build_agent(
         for (name, entry) in session.listing.iter().flatten() {
             let state = entry_state(entry, by_name.get(scanned(name).as_str()).copied());
             summary.listed += 1;
-            if state == SessionListingState::NameOnly {
-                summary.name_only += 1;
-            } else {
-                summary.described += 1;
+            match state {
+                SessionListingState::NameOnly => summary.name_only += 1,
+                SessionListingState::NameAndPath => summary.name_and_path += 1,
+                _ => summary.described += 1,
             }
             let description_index = match entry {
-                RecordedEntry::NameOnly => None,
+                RecordedEntry::NameOnly | RecordedEntry::NameAndPath => None,
                 RecordedEntry::Described { text, .. } | RecordedEntry::Saved { text, .. } => {
                     Some(*description_ids.entry(text.as_str()).or_insert_with(|| {
                         captured_descriptions.push(text.clone());
@@ -1411,6 +1430,7 @@ pub fn build_agent(
             let row = rollup.entry(key.clone()).or_insert_with(|| blank(&key));
             match state {
                 SessionListingState::NameOnly => row.name_only += 1,
+                SessionListingState::NameAndPath => row.name_and_path += 1,
                 SessionListingState::Truncated => row.truncated += 1,
                 _ => row.described += 1,
             }
@@ -1481,7 +1501,7 @@ pub fn build_agent(
             reachable,
             display_name,
         );
-        let listed = skill.described + skill.truncated + skill.name_only;
+        let listed = skill.described + skill.truncated + skill.name_only + skill.name_and_path;
         // Every session with a listing that did not list it, including
         // sessions from before it was installed or after it was removed.
         skill.not_listed = u32::try_from(with_listing)
@@ -1502,7 +1522,10 @@ pub fn build_agent(
         }
         if !reachable {
             skill.flags.push(SkillSessionFlag::NotReachable);
-        } else if skill.now.is_some_and(|s| s != ListingState::Described) {
+        } else if skill
+            .now
+            .is_some_and(|s| !matches!(s, ListingState::Described | ListingState::NameAndPath))
+        {
             skill.flags.push(SkillSessionFlag::NotDescribedNow);
         }
     }

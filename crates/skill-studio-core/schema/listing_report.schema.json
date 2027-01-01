@@ -354,7 +354,7 @@
           "$ref": "#/$defs/ListingTier"
         },
         "full_cost": {
-          "description": "Cost with every description whole.",
+          "description": "Cost with nothing cut to fit the budget.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
@@ -408,7 +408,7 @@
       ]
     },
     "ListingTier": {
-      "description": "Which of Codex's three listing forms applies.",
+      "description": "Which of Codex's listing forms applies.",
       "oneOf": [
         {
           "description": "Every description is whole.",
@@ -424,6 +424,11 @@
           "description": "No descriptions; skills past the budget are left out.",
           "type": "string",
           "const": "names_only"
+        },
+        {
+          "description": "Codex lists names and paths at any budget: `omit_skill_descriptions`,\nits default since 0.176. Skills past the budget are left out.",
+          "type": "string",
+          "const": "descriptions_off"
         }
       ]
     },
@@ -547,6 +552,11 @@
           "description": "Name and a shortened description.",
           "type": "string",
           "const": "truncated"
+        },
+        {
+          "description": "Name and path: all this agent shows of any skill, at any budget.",
+          "type": "string",
+          "const": "name_and_path"
         },
         {
           "description": "Name only.",

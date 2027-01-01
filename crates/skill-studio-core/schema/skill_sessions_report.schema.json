@@ -78,6 +78,13 @@
           "format": "uint32",
           "minimum": 0
         },
+        "name_and_path": {
+          "description": "Sessions that listed it by name and path, which is all that agent version shows of any skill.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        },
         "not_listed": {
           "description": "Sessions with a listing that did not list it.",
           "type": "integer",
@@ -165,6 +172,11 @@
           "description": "Name and a shortened description.",
           "type": "string",
           "const": "truncated"
+        },
+        {
+          "description": "Name and path: all this agent shows of any skill, at any budget.",
+          "type": "string",
+          "const": "name_and_path"
         },
         {
           "description": "Name only.",
@@ -296,6 +308,13 @@
           "format": "uint",
           "minimum": 0
         },
+        "name_and_path": {
+          "description": "Entries by name and path, which is all that agent version shows of any skill.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
+        },
         "entries": {
           "description": "Every listing entry, in listing order, as recorded.",
           "type": "array",
@@ -383,6 +402,11 @@
           "description": "Name only. The model guesses from the name.",
           "type": "string",
           "const": "name_only"
+        },
+        {
+          "description": "Name and path: all this version of the agent shows of any skill.",
+          "type": "string",
+          "const": "name_and_path"
         },
         {
           "description": "Not in the listing. The model can find it only by path.",

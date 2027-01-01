@@ -65,6 +65,8 @@ impl SkillListsRequest {
 pub enum ListedAs {
     /// Name and whole description.
     Full,
+    /// Name and path: all this agent shows of any skill, at any budget.
+    NameAndPath,
     /// Excluded independently of the listing budget.
     Hidden,
     /// Name and a shortened description.
@@ -80,6 +82,7 @@ impl ListedAs {
         match state {
             ListingState::Described => Self::Full,
             ListingState::Truncated => Self::Shortened,
+            ListingState::NameAndPath => Self::NameAndPath,
             ListingState::NameOnly => Self::NameOnly,
             ListingState::Omitted => Self::LeftOut,
             ListingState::Hidden => Self::Hidden,
@@ -127,7 +130,7 @@ pub struct AgentSkillList {
     pub budget: Option<u64>,
     /// `characters` or `tokens`.
     pub unit: String,
-    /// What the list would cost with every description whole.
+    /// What the list would cost with nothing cut to fit the budget.
     pub size: u64,
     /// Codex's form for the whole list.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,6 +139,9 @@ pub struct AgentSkillList {
     pub full: usize,
     /// Skills listed with a shortened description.
     pub shortened: usize,
+    /// Skills listed by name and path, which is all this agent shows of any skill.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub name_and_path: usize,
     /// Skills listed by name only.
     pub name_only: usize,
     /// Skills left out because the budget ran out.
@@ -218,6 +224,7 @@ pub fn build_skill_lists(
             tier: listing.thresholds.as_ref().map(|t| t.tier),
             full: 0,
             shortened: 0,
+            name_and_path: 0,
             name_only: 0,
             left_out: 0,
             hidden: 0,
@@ -238,6 +245,7 @@ pub fn build_skill_lists(
                 ListedAs::Full => row.full += 1,
                 ListedAs::Hidden => row.hidden += 1,
                 ListedAs::Shortened => row.shortened += 1,
+                ListedAs::NameAndPath => row.name_and_path += 1,
                 ListedAs::NameOnly => row.name_only += 1,
                 ListedAs::LeftOut => row.left_out += 1,
             }
