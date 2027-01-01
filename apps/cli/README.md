@@ -223,7 +223,8 @@ count uses in the named projects only.
 
 `scan --json` lists the skills that are not parked, most used first, with their
 uses, agents, source, status and number of copies. Filter them with `--query`,
-`--unused DAYS`, `--agent`, `--source`, `--status` and `--mode manual|auto`;
+`--unused DAYS`, `--agent`, `--source`, `--where`, `--status` and
+`--mode manual|auto`;
 sort them with `--sort name`. Two questions have their own rows and take no
 other filter: `--mismatches` (skills that are manual for one agent and auto for
 another) and `--conflicts` (skills whose copies differ, of all or of the skills

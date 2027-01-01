@@ -1251,6 +1251,10 @@ struct SkillsFilterArgs {
     /// With compact --json: only skills this agent loads.
     #[arg(long, value_name = "AGENT", requires = "json", value_parser = AgentId::parse_harness)]
     agent: Option<AgentId>,
+    /// With compact --json: only skills with a copy in this place: global (the
+    /// shared folder), global/codex or project:app.
+    #[arg(long = "where", value_name = "PLACE", requires = "json")]
+    place: Option<String>,
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// With compact --json: only skills with this status: broken, warning,
     /// update, duplicate, parked, turned_off, old_copy, changed_copy,
@@ -1281,6 +1285,7 @@ impl SkillsFilterArgs {
             (self.query.is_some(), "--query"),
             (self.unused.is_some(), "--unused"),
             (self.agent.is_some(), "--agent"),
+            (self.place.is_some(), "--where"),
             (self.status.is_some(), "--status"),
             (self.mode.is_some(), "--mode"),
             (self.mismatches, "--mismatches"),
@@ -2394,6 +2399,7 @@ fn run_skills_list(
         unused: filter.unused,
         agent: filter.agent,
         source: scan.source,
+        r#where: filter.place,
         status: filter.status,
         mode: filter.mode,
         mismatches: filter.mismatches,
