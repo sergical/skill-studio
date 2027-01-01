@@ -90,8 +90,9 @@ pub(crate) fn only_in_app(rt: &Runtime, copies: &[DeploymentDto]) -> bool {
 }
 
 /// Whether turning `skill` off for `agent` parks its copy although the agent
-/// has a setting: the Grok Build app does not read that setting, and the one
-/// copy the agent reads is in a folder of its own.
+/// has a setting: the Grok Build app does not read that setting, and the only
+/// copy the agent reads is in a global folder of its own. With a second copy
+/// anywhere, a parked one would leave the agent loading the other.
 pub(crate) fn parks_own_copy(rt: &Runtime, skill: &InstalledSkillDto, agent: &AgentId) -> bool {
     let fs = rt.ports.fs.as_ref();
     if agent.as_str() != AgentId::GROK_BUILD
@@ -99,13 +100,16 @@ pub(crate) fn parks_own_copy(rt: &Runtime, skill: &InstalledSkillDto, agent: &Ag
     {
         return false;
     }
-    let copies = copies_read(rt, skill, agent, None);
-    let mut global = copies
-        .iter()
-        .filter(|copy| copy.root.scope == RootScope::Global);
+    let Some(facts) = rt.ports.catalog.get(agent) else {
+        return false;
+    };
+    let mut read = skill.deployments.iter().filter(|copy| {
+        crate::ops_skill_links::readable(copy) && deployment_visible_to(copy, facts)
+    });
     matches!(
-        (global.next(), global.next()),
-        (Some(copy), None) if !is_link(copy)
+        (read.next(), read.next()),
+        (Some(copy), None) if copy.root.scope == RootScope::Global
+            && !is_link(copy)
             && copy.plugin.is_none()
             && matches!(&copy.root.kind, RootKind::Harness(folder) if folder.agent() == agent)
     )

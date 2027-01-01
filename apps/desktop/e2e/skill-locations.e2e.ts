@@ -204,26 +204,30 @@ test("A project switch asks before changing pi in either direction and leaves Cl
   await expect(claude).toBeChecked();
 });
 
-test("a skill only in Claude Code's folder goes off and on for Grok Build, one of its readers", async ({
+test("a skill in Claude Code's folder goes off in the terminal for Grok Build, whose app still loads it, and on again", async ({
   page,
 }) => {
   await openSkillPage(page, "internal-runbook");
   const grok = page.getByRole("switch", { name: "Global · Grok Build" });
   const claude = page.getByRole("switch", { name: "Global · Claude Code copy" });
+  const lines = page.getByRole("list", { name: "Where it differs" }).getByRole("listitem");
 
   await grok.click();
   const dialog = page.getByRole("dialog", {
     name: "Turn off internal-runbook for Grok Build?",
   });
   await dialog.getByRole("button", { name: "Turn off for Grok Build" }).click();
-  await expect(grok).not.toBeChecked();
+  await expect(lines).toContainText("still loads it");
+  await expect(grok).toBeChecked();
   await expect(claude).toBeChecked();
 
-  // The pointer is still where the switch is, and the toast is up. `grok.click()` would scroll
-  // the switch out from under a toast that covers it, which hides the fault from the test.
+  // The toast is up. `turnOn.click()` would scroll the button out from under a toast that covers
+  // it, which hides the fault from the test.
   await expect(toasts(page).getByRole("listitem")).toBeInViewport({ ratio: 1 });
-  const { x, y, width, height } = (await grok.boundingBox())!;
+  const turnOn = lines.getByRole("button", { name: "Turn on in the terminal" });
+  const { x, y, width, height } = (await turnOn.boundingBox())!;
   await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(lines).toHaveCount(0);
   await expect(grok).toBeChecked();
 });
 

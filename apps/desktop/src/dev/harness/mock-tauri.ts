@@ -41,6 +41,7 @@ import type {
   ProjectFolder,
   RemoveOutcome,
   SkillEvent,
+  SkillException,
   SkillSnapshot,
   SplitCopy,
   SplitOutcome,
@@ -648,9 +649,13 @@ export function installMockTauri(
   }
 
   /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
-   * switch for it. */
-  function parksOwnCopy(copy: Deployment, agent: AgentId): boolean {
-    return copy.destination === "per-harness" && !copy.is_symlink && !agentSwitch(copy, agent);
+   * switch for it, or the only copy Grok Build reads, whose app ignores its switch. */
+  function parksOwnCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
+    if (copy.destination !== "per-harness" || copy.is_symlink) return false;
+    const owner = agentIdFromDeploymentLabel(copy.agent);
+    const read = item.deployments.filter((d) => d.scope !== "parked" && readsCopy(item, d, agent));
+    const isOnlyGrokCopy = agent === "grok-build" && owner === agent && read.length === 1;
+    return isOnlyGrokCopy || !agentSwitch(copy, agent);
   }
 
   /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
@@ -803,6 +808,11 @@ export function installMockTauri(
       : undefined;
   }
 
+  /** Mirrors `harness_switch::still_in_app`: the Grok Build app ignores the settings `file`. */
+  function appStillLoads(agent: AgentId, file: string): SkillException[] {
+    return agent === "grok-build" ? [{ agent, app: true, on: true, file }] : [];
+  }
+
   /** Sets the agent's switch for the skill on its own folder, and as a reader of the others. A
    * plugin's copy has a switch of its own. */
   async function setAgentSwitch(
@@ -822,6 +832,9 @@ export function installMockTauri(
       const globalOff = copy.disabled || copy.disabled_readers?.includes(agent) === true;
       next.exceptions =
         off === globalOff ? rest : [...rest, { agent, project, file: found.file, on: !off }];
+    } else if (agent === "grok-build") {
+      const rest = (item.exceptions ?? []).filter((e) => !e.app);
+      next.exceptions = off ? [...rest, ...appStillLoads(agent, found.file)] : rest;
     } else {
       next.deployments = item.deployments.map((d) => {
         const covered = copy.plugin
@@ -2010,8 +2023,10 @@ export function installMockTauri(
             z.string().nullish().parse(payload.projectPath),
           );
           const own = agentSwitch(shared, agent);
-          if (own && readsCopy(item, shared, agent)) {
+          const park = parksOwnCopy(item, shared, agent);
+          if (own && !park && readsCopy(item, shared, agent)) {
             return {
+              exceptions: appStillLoads(agent, own.file),
               refusal: null,
               way: "setting",
               settings_file: own.file,
@@ -2021,7 +2036,6 @@ export function installMockTauri(
           }
           if (shared.project_path)
             throw new Error(`${agentDisplayName(agent)} has no setting for one repo.`);
-          const park = parksOwnCopy(shared, agent);
           return {
             refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),
             way: park ? "park" : "split",
@@ -2041,7 +2055,8 @@ export function installMockTauri(
             deployment_id,
             z.string().nullish().parse(payload.projectPath),
           );
-          if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
+          const park = parksOwnCopy(item, shared, agent);
+          if (agentSwitch(shared, agent) && !park && readsCopy(item, shared, agent)) {
             const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {
               event_id: event.id,
@@ -2053,9 +2068,10 @@ export function installMockTauri(
               parked_path: null,
               update_note: null,
               open_sessions: openSessionsAfter("setting", agent),
+              exceptions: appStillLoads(agent, file),
             } satisfies AgentOffOutcome;
           }
-          if (parksOwnCopy(shared, agent)) {
+          if (park) {
             const refusedPark = ownCopyRefusal(shared, agent);
             if (refusedPark) throw new Error(refusedPark.reason);
             const event = await moveCopies(item.name, true, new Set([shared.id]));

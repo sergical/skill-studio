@@ -402,7 +402,7 @@ enum Command {
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
-        #[arg(long)]
+        #[arg(long, value_parser = agent_arg)]
         agent: String,
         /// Show what would change, without changing it.
         #[arg(long)]
@@ -426,7 +426,7 @@ enum Command {
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
-        #[arg(long)]
+        #[arg(long, value_parser = agent_arg)]
         agent: String,
         /// Confirm a repo change when Git tracks the setting or cannot tell.
         #[arg(long)]
@@ -533,7 +533,7 @@ enum Command {
         method: AddMethod,
         /// Install target. Repeat for more than one agent. Defaults to the shared Universal folder.
         #[arg(help = format!("Install target. Repeat for more than one. Choices: {}. Default: universal.", skill_studio_core::install_targets::INSTALL_TARGET_IDS.join(", ")))]
-        #[arg(long = "agent", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT", value_parser = agent_arg)]
         harnesses: Vec<String>,
         /// Put a real copy in each agent's folder, not a link to the shared
         /// copy.
@@ -610,7 +610,7 @@ enum Command {
         /// Only links from or to this skill.
         skill: Option<String>,
         /// Only this agent's view, for example `claude-code`.
-        #[arg(long)]
+        #[arg(long, value_parser = agent_arg)]
         agent: Option<String>,
         /// Only links that need or run a skill an agent cannot reach.
         #[arg(long)]
@@ -645,7 +645,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         /// Show declarations for one agent (compact JSON only).
-        #[arg(long, requires = "json")]
+        #[arg(long, requires = "json", value_parser = agent_arg)]
         agent: Option<String>,
         #[command(flatten)]
         answer: AnswerArgs,
@@ -717,7 +717,7 @@ enum Command {
         target: BatchTargets,
         /// Agent that keeps the skill. Repeat for more than one. Not with
         /// compact --json, where each agent that reads the skill keeps it.
-        #[arg(long = "agent", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT", value_parser = agent_arg)]
         harnesses: Vec<String>,
         #[command(flatten)]
         write: WriteArgs,
@@ -728,7 +728,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         /// Restrict to these agents.
-        #[arg(long = "agent", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT", value_parser = agent_arg)]
         harnesses: Vec<String>,
         /// Also probe the machine (config presence, runner binary).
         #[arg(long)]
@@ -1005,7 +1005,7 @@ enum PackCommand {
     /// Restore this project's declared skills and pins through npx skills.
     Restore {
         /// Agent to restore for. Repeat to use more than one.
-        #[arg(long = "agent", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT", value_parser = agent_arg)]
         agents: Vec<String>,
         #[command(flatten)]
         args: PackWriteArgs,
@@ -1023,7 +1023,7 @@ enum PackCommand {
         ref_pin: Option<String>,
         /// Agent to install for, as in add. Repeat for more than one.
         /// Default: universal (the shared folder).
-        #[arg(long = "agent", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT", value_parser = agent_arg)]
         harnesses: Vec<String>,
         #[command(flatten)]
         args: PackChangeArgs,
@@ -2315,13 +2315,23 @@ fn parse_library_copy_status(
     }
 }
 
+/// An agent id as typed, in its current spelling.
+#[allow(clippy::unnecessary_wraps)]
+fn agent_arg(raw: &str) -> Result<String, std::convert::Infallible> {
+    Ok(AgentId::current(raw).to_owned())
+}
+
 fn parse_agent_mode(
     value: &str,
 ) -> Result<(String, skill_studio_core::ops_invocation::InvocationMode), String> {
     use skill_studio_core::ops_invocation::InvocationMode;
     match value.split_once('=') {
-        Some((agent, "manual")) if !agent.is_empty() => Ok((agent.into(), InvocationMode::Manual)),
-        Some((agent, "auto")) if !agent.is_empty() => Ok((agent.into(), InvocationMode::Auto)),
+        Some((agent, "manual")) if !agent.is_empty() => {
+            Ok((AgentId::current(agent).into(), InvocationMode::Manual))
+        }
+        Some((agent, "auto")) if !agent.is_empty() => {
+            Ok((AgentId::current(agent).into(), InvocationMode::Auto))
+        }
         _ => Err("expected AGENT=manual or AGENT=auto".into()),
     }
 }

@@ -1,5 +1,6 @@
 // ============================================================================
-// SkillLocationExceptions - under the Global block of the Locations card: one
+// SkillLocationExceptions - under the Global block of the Locations card, or
+// under the first project of a skill that has no global copy: one
 // line for each project where an agent has the global skill otherwise than
 // everywhere else, and the settings file that says so, and for each agent
 // whose app and terminal command differ.
@@ -36,7 +37,9 @@ export function SkillLocationExceptions({
         const harness = by.agent as AgentId;
         // The agent's switch shows the app, so the terminal's setting is taken back here.
         const offInTerminal =
-          by.app && by.file ? group.rows.find((row) => row.harness === harness) : undefined;
+          by.app && by.file && group.isGlobal
+            ? group.rows.find((row) => row.harness === harness)
+            : undefined;
         return (
           <li
             key={`${by.agent}-${by.project}-${text}`}

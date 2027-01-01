@@ -1166,7 +1166,10 @@ fn scan_inventory(
                 }
             }
         }
-        if has_grok && crate::ops_agent_off::only_in_app(rt, &skill.deployments) {
+        if has_grok
+            && !skill.exceptions.iter().any(|by| by.app)
+            && crate::ops_agent_off::only_in_app(rt, &skill.deployments)
+        {
             let agent = AgentId::from(AgentId::GROK_BUILD);
             skill
                 .exceptions

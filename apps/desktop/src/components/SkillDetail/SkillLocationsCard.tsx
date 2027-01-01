@@ -93,6 +93,7 @@ export function SkillLocationsCard({
   const link = titleLink(skill, hasDrift);
   const promote = link ? null : promoteToGlobal(groups);
   const showEyebrows = groups.some((g) => !g.isGlobal);
+  const hasGlobal = groups.some((g) => g.isGlobal);
   const presence = scopePresence(skill.deployments);
 
   const meta = (link || promote) && (
@@ -163,6 +164,13 @@ export function SkillLocationsCard({
                     showEyebrow={showEyebrows}
                     onAction={actions.run}
                   />
+                  {!hasGlobal && group === groups[0] && (
+                    <SkillLocationExceptions
+                      group={group}
+                      exceptions={(skill.exceptions ?? []).filter((by) => by.app)}
+                      onAction={actions.run}
+                    />
+                  )}
                   {group.isGlobal && (
                     <>
                       <SkillLocationExceptions
@@ -233,7 +241,7 @@ export function SkillLocationsCard({
             skillName={skill.name}
             request={actions.turnOffRequest}
             onClose={() => actions.closeTurnOffRequest()}
-            onTurnedOff={() => actions.closeTurnOffRequest(true)}
+            onTurnedOff={actions.closeTurnOffRequest}
             onOffEverywhere={({ shared, scopeLabel, projectPath }) => {
               actions.closeTurnOffRequest();
               void actions.run({ kind: "park", deployment: shared, scopeLabel, projectPath });

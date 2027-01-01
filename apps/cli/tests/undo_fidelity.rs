@@ -529,9 +529,27 @@ fn a_home_of_0_5_6_that_names_cursor_reads_as_grok_build_and_its_changes_undo() 
     let home = home.path();
     write_home_of_0_5_6(home);
 
-    let scan = cli(home, &["scan"]).to_string();
-    assert!(!scan.contains(r#""harness":"cursor""#), "{scan}");
-    assert!(scan.contains(r#""harness":"grok-build""#), "{scan}");
+    let scan = cli(home, &["scan"]);
+    let text = scan.to_string();
+    assert!(!text.contains(r#""harness":"cursor""#), "{scan}");
+    let team = scan["data"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|skill| skill["deployments"].as_array().unwrap())
+        .find(|copy| {
+            copy["path"]
+                .as_str()
+                .unwrap()
+                .ends_with(".cursor/skills/team")
+        })
+        .unwrap();
+    assert_eq!(team["harness"], "grok-build");
+    let id = team["id"].as_str().unwrap();
+    assert!(
+        id.starts_with("dep:v1/global/cursor/per-harness/team/"),
+        "{id}"
+    );
 
     cli(home, &["unpark", "solo"]);
     assert!(home.join(".cursor/skills/solo/SKILL.md").is_file());

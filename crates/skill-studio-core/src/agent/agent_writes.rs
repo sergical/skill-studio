@@ -517,8 +517,9 @@ fn plan_turn_off(
     let mut settings = SwitchPlan::new(true);
     let mut steps = Vec::new();
     for copy in copies {
-        // An agent with a setting for this copy uses it or says why not; it
-        // never falls back to moving folders.
+        // An agent with a setting for this copy uses it or says why not. Only
+        // the one copy in Grok Build's own folder is parked instead: its app
+        // does not read the setting.
         let switch = Switch::find(rt, skill, copy, agent);
         if let Some(switch) = switch.filter(|_| !parks_own_copy(rt, skill, agent)) {
             if settings

@@ -34,8 +34,8 @@ pub struct SkillRoot {
 /// Every global and project skill root for the first-class agents plus the
 /// shared root: each first-class agent's own directory (from `AgentId`'s
 /// path methods, the single source of truth), `OpenCode`'s older singular
-/// `skill/` directory (kept as a fallback alongside `skills/`), and the
-/// shared `.agents/skills` root that Codex, `OpenCode`, pi and Grok
+/// `skill/` directory (kept as a fallback alongside `skills/`), Grok Build's
+/// second folder, `.cursor/skills`, and the shared `.agents/skills` root that Codex, `OpenCode`, pi and Grok
 /// Build all read.
 pub fn skill_roots(home: &Path, project_paths: &[PathBuf]) -> Vec<SkillRoot> {
     let mut roots = Vec::new();
@@ -52,6 +52,11 @@ pub fn skill_roots(home: &Path, project_paths: &[PathBuf]) -> Vec<SkillRoot> {
         label: AgentId::OpenCode.display_name().to_string(),
         project_path: None,
         path: skill_studio_host::agent_path(home, ".config/opencode/skill"),
+    });
+    roots.push(SkillRoot {
+        label: AgentId::GrokBuild.display_name().to_string(),
+        project_path: None,
+        path: skill_studio_host::agent_path(home, ".cursor/skills"),
     });
     roots.push(SkillRoot {
         label: "shared".to_string(),
@@ -79,6 +84,11 @@ pub fn skill_roots(home: &Path, project_paths: &[PathBuf]) -> Vec<SkillRoot> {
             label: AgentId::OpenCode.display_name().to_string(),
             project_path: Some(project.clone()),
             path: project.join(".opencode/skill"),
+        });
+        roots.push(SkillRoot {
+            label: AgentId::GrokBuild.display_name().to_string(),
+            project_path: Some(project.clone()),
+            path: project.join(".cursor/skills"),
         });
         roots.push(SkillRoot {
             label: "shared".to_string(),

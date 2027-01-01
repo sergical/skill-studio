@@ -150,6 +150,7 @@ pub fn mcp_connections(rt: &Runtime) -> Result<McpConnections, String> {
 /// dialog, and the app writes the entry when the user confirms. Commands run in the home folder, so a project's own config or
 /// `package.json` cannot change what they do.
 pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
+    let harness = AgentId::current(harness);
     let home = rt.scope.home.lexical.clone();
     let before = mcp_connections(rt)?;
     let in_app = before.opens_app.iter().any(|agent| agent == harness);

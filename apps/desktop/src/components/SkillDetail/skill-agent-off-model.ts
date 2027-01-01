@@ -270,7 +270,7 @@ export function undoneSwitchToast(
   if (!movedCopy) {
     // By a rule for everywhere the undo changed nothing for the agent.
     const isStill = exceptions?.some(
-      (by) => !by.project && !by.in_home && !by.own_agents?.length && !by.unread,
+      (by) => !by.project && !by.in_home && !by.own_agents?.length && !by.unread && !by.app,
     );
     const state = `${isStill ? "still " : ""}${on ? "on" : "off"}`;
     const title = `${switchedSkillName(skillName, plugin)} is ${state} for ${agentLabel}`;
