@@ -256,6 +256,7 @@
         right: 0;
         top: 50%;
         transform: translateY(-50%);
+        z-index: 1;
       }
 
       .rail a {
@@ -276,6 +277,13 @@
       .rail a[aria-current="true"]::before {
         background: var(--text);
         transform: scale(1.35);
+      }
+
+      /* A finger needs a taller target than a mouse pointer. */
+      @media (pointer: coarse) {
+        .rail a {
+          height: 44px;
+        }
       }
 
       a:focus-visible {
@@ -432,6 +440,14 @@
     </style>
   </head>
   <body>
+    <nav class="rail" aria-label="Slides">
+      <a href="#s1" aria-label="Slide 1"></a>
+      <a href="#s2" aria-label="Slide 2"></a>
+      <a href="#s3" aria-label="Slide 3"></a>
+      <a href="#s4" aria-label="Slide 4"></a>
+      <a href="#s5" aria-label="Slide 5"></a>
+    </nav>
+
     <main>
       <section class="slide" id="s1" aria-label="Skill Studio">
         <div class="stage">
@@ -910,24 +926,39 @@
       </section>
     </main>
 
-    <nav class="rail" aria-label="Slides">
-      <a href="#s1" aria-label="Slide 1"></a>
-      <a href="#s2" aria-label="Slide 2"></a>
-      <a href="#s3" aria-label="Slide 3"></a>
-      <a href="#s4" aria-label="Slide 4"></a>
-      <a href="#s5" aria-label="Slide 5"></a>
-    </nav>
-
     <script>
       const slides = [...document.querySelectorAll(".slide")];
       const dots = [...document.querySelectorAll(".rail a")];
       const stacked = matchMedia("(max-width: 760px) and (orientation: portrait)");
+      const root = document.documentElement;
       let current = 0;
+      // True from the moment the page itself moves to a slide (a key, a dot, a resize) until the
+      // visitor scrolls. Meanwhile the scroll position does not choose the slide: a smooth scroll
+      // passes other slides, and on an upright phone a short last slide never reaches the middle.
+      let held = false;
 
       const mark = (index) => {
         if (index < 0) return;
         current = index;
         dots.forEach((dot, at) => dot.setAttribute("aria-current", String(at === current)));
+      };
+
+      const hold = (index) => {
+        held = true;
+        mark(index);
+      };
+
+      const goTo = (index, behavior = "auto") => {
+        hold(index);
+        slides[index].scrollIntoView({ behavior });
+      };
+
+      const slideInView = () => {
+        if (scrollY + innerHeight >= root.scrollHeight - 1) return slides.length - 1;
+        return slides.findIndex((slide) => {
+          const box = slide.getBoundingClientRect();
+          return box.top <= innerHeight / 2 && box.bottom > innerHeight / 2;
+        });
       };
 
       const steps = {
@@ -939,57 +970,66 @@
         ArrowUp: -1,
         PageUp: -1,
       };
+      const ends = { Home: 0, End: slides.length - 1 };
       addEventListener("keydown", (event) => {
         if (event.metaKey || event.ctrlKey || event.altKey || stacked.matches) return;
         const step = event.key === " " && event.shiftKey ? -1 : steps[event.key];
-        if (!step) return;
-        const next = slides[current + step];
-        if (!next) return;
+        const next = ends[event.key] ?? current + step;
+        if (!slides[next]) return;
         event.preventDefault();
-        next.scrollIntoView();
+        goTo(next);
       });
+      dots.forEach((dot, at) =>
+        dot.addEventListener("click", (event) => {
+          // With one of these keys the link opens somewhere else and this page stays.
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+          hold(at);
+        }),
+      );
+
+      for (const type of ["wheel", "touchmove", "pointerdown"]) {
+        addEventListener(type, () => (held = false), { passive: true });
+      }
 
       // CSS scroll snap pulls a single wheel notch back to the slide it left. So when a scroll
       // ends between two slides, go on to the slide in the direction of travel.
       let lastY = scrollY;
       let direction = 0;
-
-      // Turning a phone swaps the scrolling page for the 16:9 slides. Stay on the slide that
-      // was in the middle of the screen.
-      const slideAtCenter = () =>
-        slides.findIndex((slide) => {
-          const box = slide.getBoundingClientRect();
-          return box.top <= innerHeight / 2 && box.bottom > innerHeight / 2;
-        });
-      let wasStacked = stacked.matches;
-      stacked.addEventListener("change", () => {
-        wasStacked = stacked.matches;
-        const kept = current;
-        requestAnimationFrame(() => {
-          slides[kept].scrollIntoView({ behavior: "instant" });
-          mark(kept);
-        });
-      });
       addEventListener(
         "scroll",
         () => {
           if (scrollY !== lastY) direction = Math.sign(scrollY - lastY);
           lastY = scrollY;
-          if (stacked.matches === wasStacked) mark(slideAtCenter());
+          if (!held) mark(slideInView());
         },
         { passive: true },
       );
-      mark(slideAtCenter());
+      mark(slideInView());
       addEventListener("scrollend", () => {
+        if (held) {
+          // As far as the page can scroll towards the slide. This check comes before the one for
+          // an upright phone, because WebKit updates `stacked` only after this event.
+          const end = Math.min(slides[current].offsetTop, root.scrollHeight - innerHeight);
+          if (Math.abs(scrollY - end) < 2) return;
+          // The visitor stopped the move in a way that sends no event, such as the scroll bar.
+          held = false;
+          mark(slideInView());
+        }
         if (stacked.matches) return;
         const position = scrollY / innerHeight;
         if (Math.abs(position - Math.round(position)) < 0.01) return;
         const target = direction > 0 ? Math.ceil(position) : Math.floor(position);
-        scrollTo({ top: target * innerHeight });
+        if (slides[target]) goTo(target);
       });
+
+      // Turning a phone swaps the scrolling page for the 16:9 slides, and any resize moves the
+      // slides under the same scroll position. Go back to the slide that was selected.
+      let width = innerWidth;
       addEventListener("resize", () => {
-        if (stacked.matches || stacked.matches !== wasStacked) return;
-        scrollTo({ top: current * innerHeight, behavior: "instant" });
+        // On an upright phone, a change of height alone is the browser's bar, not a new layout.
+        if (stacked.matches && innerWidth === width) return;
+        width = innerWidth;
+        goTo(current, "instant");
       });
     </script>
   </body>
