@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "3343657caf4b4ff8774098e30d875a9531ddb848",
+  "accepted_on_top_of": "2b8bda87be426fc6e66421bbf9cb6a5d8f1b5ca5",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -385,7 +385,7 @@
         "RecoveryClosesPlan",
         "RecoveryEnds"
       ],
-      "sha256": "3a278c4c522f045c2d5013106cfa752c03ec4457344f85edde5feb1d67ac0670"
+      "sha256": "d1c5c566ec7918595df97e4a36e1bd832fb654364f2e5e53a64c8da3474e24b1"
     },
     {
       "file": "crates/skill-studio-core/src/journal.rs",

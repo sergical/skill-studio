@@ -10,20 +10,14 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 40 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 23 tools
 published by default and their input schemas:
 
 ```text
-check_updates  diagnose  doctor
-export_pack  extras  fix  fork  history  install  invocation
-library  listing
-overview  pack_restore  pack_switch_source
-packs  park  pull_upstream  recovery_drop
-recovery_list  remove  remove_pack  report_problem  restore_event
-scan  set_mode
-set_review  skill  skill_links  skill_lists
-skill_sessions  skills  split  turn_off
-turn_on  undo  unfork  unpark  update  usage
+check_updates  export_pack  extras  fix  history  install
+overview  packs  park  remove  remove_pack  set_mode
+set_review  skill  skill_lists  skills  split  turn_off
+turn_on  undo  unpark  update  usage
 ```
 
 Call `skills` with `{"conflicts":[]}` to compare all copies or
@@ -44,8 +38,8 @@ in name order without reading sessions. The same agent can appear on both
 sides if two copies differ. Add `"count_by":"manual"` or `"count_by":"auto"`
 for per-agent totals in `page.counts` and `"limit":0` to leave out rows.
 
-Use `report_problem` with a failed call’s correlation ID to save its diagnostic
-details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
+Run `skill-studio report-problem` with a failed call’s correlation ID to save its
+diagnostic details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
 and in the MCP response metadata. The report contains the ID, binary
 version, and any supplied operation and error code.
 
@@ -58,7 +52,13 @@ Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
 `pack_list`, `pack_show`, `skill_usage`, `list_events`, `invocation_mismatches`,
-`diagnose_conflict` and `outdated` tools.
+`diagnose_conflict`, `outdated`,
+`scan`, `library`, `diagnose`, `doctor`, `listing`, `invocation`, `skill_links`,
+`skill_sessions`, `restore_event`, `recovery_list`, `recovery_drop`, `report_problem`,
+`fork`, `unfork`, `pull_upstream`, `pack_restore` and `pack_switch_source` tools.
+Without the switch, use the CLI for the jobs only those do: `fork`, `links`,
+`listing`, `doctor`, `recovery`, `pack restore`, `pack switch-source` and
+`report-problem`.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -153,7 +153,7 @@ tools keep the schema 1 envelope until later slices replace them.
   incoming links, even when only the installation record remains. `mentions`
   lists outgoing links. Follow each list's pages and check `partial` and
   `notes` for gaps.
-  Before removing, parking or turning off a copy, use `skill_links` to see
+  Before removing, parking or turning off a copy, run `skill-studio links` to see
   the source lines and which agents can follow each link in each project.
   An empty list of known dependents alone cannot establish that a copy
   is safe to remove.
@@ -168,7 +168,7 @@ tools keep the schema 1 envelope until later slices replace them.
   count in `overview`. Full detail includes the folder `path` for repeated
   names. An `invocation_mismatch` flag means Codex can choose a skill
   that Claude Code keeps manual-only.
-  Use `listing` for project scope, budget predictions, settings, exact
+  Run `skill-studio listing` for project scope, budget predictions, settings, exact
   description previews or a comparison with a saved Claude Code or Codex session.
 - `extras`: hook events, MCP server names and instruction files per agent
   and place. Names only, never config values or file contents.
@@ -197,9 +197,9 @@ tools keep the schema 1 envelope until later slices replace them.
   stales the cursor. Pass `{"since":"1970-01-01","detail":"full"}` for all
   dates, event IDs, restore status, project paths and backup directories.
   Add `check_drift: true` to see whether the files still match each change
-  (`clean`, `drifted` or `unchecked`). Give the `undo` handle to `undo` or
-  use it as the `event_id` for `restore_event`. For pending recovery plans,
-  affected files and saved copies, use `recovery_list`.
+  (`clean`, `drifted` or `unchecked`). Give the `undo` handle to `undo`. For
+  pending recovery plans, affected files and saved copies, run
+  `skill-studio recovery list`.
 - `packs` reads local files only. Pass `{"source":"owner/repo","detail":"full"}`
   for the readers and path of each copy and any available commands. For
   dotagents, share the source, pin and skill names. A wildcard source on the
@@ -368,7 +368,7 @@ command can also refresh the external tool's own caches. External commands
 whose writes cannot be previewed return `unsupported`. A new event id in a
 path shows as `<new id>`, and
 `files_total` counts the paths when `files` was cut. Another tool given
-`dry_run: true`, such as `restore_event`, refuses the call and runs nothing.
+`dry_run: true`, such as the developer tool `restore_event`, refuses the call and runs nothing.
 The real call acts on the disk as it finds it, so a change made after the
 dry run can change what it does.
 
@@ -469,7 +469,7 @@ hook event (with its handler count), MCP server name or instruction file, with
 its `where`; `detail: "full"` adds each file. It returns no config values or
 instruction contents.
 
-The read-only `listing` tool returns, for each agent and scope, the state of
+The read-only developer tool `listing` returns, for each agent and scope, the state of
 each skill in the model's skill list: `described`, `truncated`,
 `name_and_path` (all that Codex 0.176 and later shows of any skill by default), `name_only`,
 `omitted` or `hidden`. Optional `claude_budget_fraction`,
@@ -480,7 +480,7 @@ full and names-only costs, the distance to the next tier, the cap) and
 `invocation_mismatch` on skills Claude Code keeps manual-only that Codex
 lists. It writes no agent settings.
 
-The read-only `skill_sessions` tool reads each agent's newest sessions (100 by
+The read-only developer tool `skill_sessions` reads each agent's newest sessions (100 by
 default, `sessions` up to 500) and returns three lists: `skills`, one row per
 agent and skill with counts of sessions that listed it `described`,
 `truncated`, `name_and_path` or `name_only`, used it, or possibly missed it, plus `flags` and

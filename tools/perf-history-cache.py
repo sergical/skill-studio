@@ -87,7 +87,9 @@ def main():
     with tempfile.TemporaryDirectory() as root:
         home = Path(root).resolve() / "home"
         make_home(home, args.megabytes)
-        env = {"HOME": str(home), "PATH": os.environ["PATH"], "SKILL_STUDIO_TELEMETRY": "0"}
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "SKILL_STUDIO_TELEMETRY": "0",
+               # `library` is listed only with this switch.
+               "SKILL_STUDIO_MCP_DEV_TOOLS": "1"}
         for _ in range(args.runs):
             for build, cli in (("base", args.base.resolve()), ("change", args.change.resolve())):
                 for tool in TOOLS:

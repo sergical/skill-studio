@@ -398,12 +398,14 @@ class Run:
                                                       "harnesses": ["claude-code", "codex"]})
             self.mcp(server, "split_restore", "restore_event", {"event_id": event_ids(out)[0]})
             repaired(self.mcp(server, "fix", "fix", {"skill": "broken-yaml-mcp"}))
-        self.mcp(server, "invocation_check", "invocation", {"skill": d})
-        out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
-        self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})
         if "set_mode" in self.tool_names:
             out = self.mcp(server, "set_mode", "set_mode", {"skills": [d], "mode": "manual"})
             self.mcp(server, "set_mode_undo", "undo", {"handle": out["undo"]})
+        else:
+            # Before `set_mode`, `invocation` checked and set the mode.
+            self.mcp(server, "invocation_check", "invocation", {"skill": d})
+            out = self.mcp(server, "invocation_set", "invocation", {"skill": d, "policy": "user-only"})
+            self.mcp(server, "invocation_restore", "restore_event", {"event_id": event_ids(out)[0]})
         # Before schema 2 `undo`, unpark was the way to undo a park.
         self.mcp(server, "park", "park", {"skills": [a]})
         out = self.mcp(server, "unpark", "unpark", {"skills": [a]})

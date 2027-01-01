@@ -114,7 +114,7 @@ pub fn update(
             let files = step.conflicts.join(", ");
             let skill = &step.skill;
             answer.warnings.push(if matches!(step.state, PackStepState::Skipped { .. }) {
-                format!("Resolve the conflicts in {skill} ({place}): {files}. `pull_upstream` gives the draft to edit.")
+                format!("Resolve the conflicts in {skill} ({place}): {files}. `skill-studio fork pull <skill>` gives the draft to edit.")
             } else {
                 format!("Check {files} in {skill} ({place}): both sides changed it and it could not be merged.")
             });

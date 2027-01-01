@@ -451,7 +451,10 @@ different names or expose a separate action for one operation:
 `review_set` and `review_clear` tools call the same `review` operation and
 require `SKILL_STUDIO_MCP_DEV_TOOLS=1`. The older `add`, `pack_add`,
 `pack_remove`, `pack_export`, `pack_list`, `pack_show`, `invocation_mismatches`,
-`diagnose_conflict` and `outdated` calls also require that setting.
+`diagnose_conflict` and `outdated` calls also require that setting, and so do
+`scan`, `library`, `diagnose`, `doctor`, `listing`, `invocation`, `skill_links`,
+`skill_sessions`, `restore_event`, `recovery_list`, `recovery_drop`, `report_problem`,
+`fork`, `unfork`, `pull_upstream`, `pack_restore` and `pack_switch_source`.
 
 These MCP tool names were removed: `turn_off_check`, `turn_off_for_agent`,
 `preview_frontmatter_repair` and `apply_frontmatter_repair`. `turn_off` and

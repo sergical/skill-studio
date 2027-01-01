@@ -89,6 +89,9 @@ The [launch run notes](../../docs/perf/launch-2026-12-02/README.md) link the 73 
 
 `bench.py report` writes `packages/marketing/src/data/agent-benchmark.json`.
 Generate the CLI, MCP and budget examples with `python3 tools/agent-bench/homepage_examples.py`.
+The MCP examples on the homepage are from the 0.5 release. Before the next recording,
+move the script's `library`, `listing` and `diagnose` calls, and the homepage panel that
+shows them, to `usage`, `skill_lists` and `skills`: the server no longer lists the old three.
 Both generators and the paid runner verify the CLI’s release stamp against HEAD.
 When using an analysis branch with an earlier release, pass the same explicit
 `--revision <product commit>` to all three commands. Start from clean native

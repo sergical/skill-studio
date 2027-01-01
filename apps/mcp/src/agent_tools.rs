@@ -529,7 +529,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Skill details",
-        description = "One skill by name or copy ref. Source, description, uses, copies with agent modes and status, fixes, review date, saved eval scores per model and last 3 changes with Undo. Known dependents and mentions span copies. Use skill_links to check reachability per agent.",
+        description = "One skill by name or copy ref. Source, description, uses, copies with agent modes and status, fixes, review date, saved eval scores per model and last 3 changes with Undo. Known dependents and mentions span copies. `skill-studio links` checks each agent.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillAnswer>()
     )]

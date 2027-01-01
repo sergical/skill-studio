@@ -187,6 +187,8 @@ async fn skill_studio_home_env_var_never_touches_the_real_data_root() {
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
         ("HOME", ambient_home.to_str().unwrap()),
         ("XDG_DATA_HOME", ""),
+        // `scan` names the history root the server resolved.
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
     ];
     let (client, _) = connect(&env).await;
     let scan = call_scan(&client).await;
@@ -1265,21 +1267,8 @@ const READ_TOOLS: &[&str] = &[
     "history",
     "packs",
     "check_updates",
-    "listing",
-    "skill_links",
-    "skill_sessions",
-    "doctor",
-    "scan",
-    "diagnose",
-    "library",
-    "recovery_list",
 ];
 const WRITE_TOOLS: &[&str] = &[
-    "unfork",
-    "pull_upstream",
-    "fork",
-    "invocation",
-    "restore_event",
     "fix",
     "update",
     "remove",
@@ -1292,15 +1281,19 @@ const WRITE_TOOLS: &[&str] = &[
     "unpark",
     "undo",
     "set_review",
-    "report_problem",
     "remove_pack",
-    "pack_switch_source",
-    "pack_restore",
     "export_pack",
-    "recovery_drop",
 ];
 
 const DEV_READS: &[&str] = &[
+    "listing",
+    "skill_links",
+    "skill_sessions",
+    "doctor",
+    "scan",
+    "diagnose",
+    "library",
+    "recovery_list",
     "outdated",
     "diagnose_conflict",
     "invocation_mismatches",
@@ -1347,6 +1340,15 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         "pack_add",
         "pack_remove",
         "pack_export",
+        "invocation",
+        "restore_event",
+        "recovery_drop",
+        "report_problem",
+        "fork",
+        "unfork",
+        "pull_upstream",
+        "pack_restore",
+        "pack_switch_source",
     ]
     .into_iter()
     .chain(DEV_READS.iter().copied())
@@ -1357,7 +1359,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             .unwrap_or_else(|| panic!("missing developer tool {name}"))
     });
 
-    let library_rule = tools
+    let library_rule = dev_tools
         .iter()
         .find(|tool| tool.name == "library")
         .unwrap()
@@ -1406,11 +1408,14 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             assert_eq!(serde_json::json!(tool.input_schema), expected);
         } else if name == "outdated" {
             // Both tools take the same viewed scan input, pinned in the scan snapshot.
-            let scan = tools.iter().find(|t| t.name == "scan").unwrap();
+            let scan = dev_tools.iter().find(|t| t.name == "scan").unwrap();
             assert_eq!(tool.input_schema, scan.input_schema);
         } else if name == "invocation_mismatches" {
             // Both take the same view of a list without any tool-specific input.
-            let recovery = tools.iter().find(|t| t.name == "recovery_list").unwrap();
+            let recovery = dev_tools
+                .iter()
+                .find(|t| t.name == "recovery_list")
+                .unwrap();
             assert_eq!(tool.input_schema, recovery.input_schema);
         } else if name == "review_due" {
             assert_eq!(
