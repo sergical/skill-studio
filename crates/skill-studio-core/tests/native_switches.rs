@@ -76,14 +76,6 @@ fn codex_root() -> RootKind {
     RootKind::Harness(AgentId::from(AgentId::CODEX).into())
 }
 
-/// The overlay's question, asked the way the desktop asks it: does Codex's
-/// config turn off the `SKILL.md` under `skill_dir`?
-fn codex_config_turns_off(home: &Path, skill_dir: &Path) -> bool {
-    let fs = RealFs::new();
-    ops::codex_disabled_skill_md_paths(&fs, &home.join(".codex"))
-        .contains(&ops::codex_path_form(&fs, &skill_dir.join("SKILL.md")))
-}
-
 #[cfg(unix)]
 #[test]
 fn codex_row_codex_wrote_through_a_symlinked_skills_folder_reads_as_off_or_names_the_missed_canonical_path(
@@ -115,7 +107,7 @@ fn codex_row_codex_wrote_through_a_symlinked_skills_folder_reads_as_off_or_names
 
 #[cfg(unix)]
 #[test]
-fn codex_row_for_a_skill_in_a_symlinked_universal_folder_reads_as_off_in_the_overlay_check() {
+fn codex_row_for_a_skill_in_a_symlinked_universal_folder_reads_as_off_for_codex() {
     let home = unique_temp_dir("codex_symlinked_universal");
     let real_root = home.join("dotfiles/agents-skills");
     write_skill(&real_root.join("gamma"), "gamma");
@@ -133,9 +125,13 @@ fn codex_row_for_a_skill_in_a_symlinked_universal_folder_reads_as_off_in_the_ove
     )
     .unwrap();
 
+    let inventory = scan(&runtime_for(&home));
+
     assert!(
-        codex_config_turns_off(&home, &universal_dir),
-        "the overlay check does not see the Universal skill as off for Codex"
+        deployment_in(&inventory, "gamma", &RootKind::Universal)
+            .disabled_readers
+            .contains(&AgentId::from(AgentId::CODEX)),
+        "the scan does not see the Universal skill as off for Codex"
     );
     std::fs::remove_dir_all(&home).ok();
 }

@@ -317,9 +317,8 @@ saved by Undo and checks the literal targets before removing any links.
 On retry, only unfinished moves and writes run again. The first backup
 still covers all copies.
 
-Turning a shared skill off for one agent can split it and then park that
-agent's copy. The turn-off entry covers both changes. Undo also moves the
-parked copy into quarantine and removes its origin note, and Redo writes
+A turn-off that version 0.5.6 or older wrote can be a Split that also parked
+that agent's copy, in one entry. Undo also moves the parked copy into quarantine and removes its origin note, and Redo writes
 both back. The agent's own slot must be empty and the parked copy unchanged.
 
 An update to split copies records the agent folders it changed. Each needs

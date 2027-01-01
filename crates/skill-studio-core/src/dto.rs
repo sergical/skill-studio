@@ -1236,9 +1236,6 @@ pub struct SplitOutcome {
 pub enum TurnOffWay {
     /// One entry in the agent's own settings; no file moves.
     Setting,
-    /// The shared folder is split into a copy per agent, and this agent's
-    /// copy is parked.
-    Split,
     /// The copy in the agent's own folder is parked.
     Park,
 }
@@ -1438,8 +1435,7 @@ pub enum OpenSessions {
 /// Result of `turn_off_for_agent`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffOutcome {
-    /// The one event Activity can undo. For a split, it puts the shared
-    /// folder back and removes the per-agent copies and the parked copy.
+    /// The event Activity can undo.
     pub event_id: EventId,
     /// The copy that was turned off.
     pub deployment_id: DeploymentId,
@@ -1451,16 +1447,10 @@ pub struct AgentOffOutcome {
     /// agent has no such setting and a copy was parked instead.
     #[schemars(extend("x-untrusted" = true))]
     pub settings_file: Option<PathBuf>,
-    /// After a split, one entry per agent that got its own copy, including
-    /// `agent`.
-    pub copies: Vec<SplitCopy>,
     /// Where `agent`'s copy now lives, under the parked root, if it was
     /// parked.
     #[schemars(extend("x-untrusted" = true))]
     pub parked_path: Option<PathBuf>,
-    /// After a split: `npx skills update` updates only a Universal copy, so
-    /// these copies no longer get updates from it.
-    pub update_note: Option<String>,
     /// What the agent's sessions that are already open do now.
     pub open_sessions: OpenSessions,
     /// Where the agent's settings have the skill otherwise after this.
@@ -1499,7 +1489,7 @@ pub struct AgentOffRefusal {
     /// One plain line a person can act on.
     #[schemars(extend("x-untrusted" = true))]
     pub reason: String,
-    /// True when parking the shared copy for every agent is the way out.
+    /// True when parking the copy for every agent is the way out.
     pub off_everywhere: bool,
 }
 

@@ -157,7 +157,7 @@ export const AGENT_SETUP_PROMPT = [
     setup.commandOnlyInTerminal
       ? [
           `   - ${setup.name} in the terminal: ${setup.command}`,
-          `   - ${setup.name} in its app: do not run that command, the app does not read it. Add the server under \`mcpServers\` in \`${setup.configFile?.path}\`.`,
+          `   - The ${setup.name} app: do not run that command, the app does not read it. Add the server under \`mcpServers\` in \`${setup.configFile?.path}\`.`,
         ]
       : [`   - ${setup.name}: ${setup.command}`],
   ),

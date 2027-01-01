@@ -15,7 +15,7 @@ use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{parked_label, Change, Failed, Left, Unchanged, WriteAnswer};
 use crate::dto::{
     AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, OpenSessions, ScanRequest,
-    TurnOffWay, UnparkRequest,
+    UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
@@ -24,7 +24,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
-use crate::ops_agent_off::{is_link, off_by_project, parks_own_copy, turn_off_way, PendingLinks};
+use crate::ops_agent_off::{app_only_refusal, is_link, off_by_project, parks_own_copy};
 use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::{agent_loads_copy, plugin_is_off};
@@ -543,29 +543,19 @@ fn plan_turn_off(
         if is_link(copy) || settings.hides(rt, skill, copy, facts) {
             continue;
         }
-        let refusal = crate::ops_agent_off::refusal_in(
-            rt,
-            targets,
-            &AgentOffRequest {
-                project_path: None,
-                deployment_id: copy.id.clone(),
-                agent: agent.clone(),
-            },
-            PendingLinks::Ignore,
-        )?;
-        if let Some(refused) = refusal {
-            return Err(named(&refused.reason));
+        crate::ops_agent_off::check_project_agent(rt, copy, agent)
+            .map_err(|refused| named(&refused.message))?;
+        if !parks_own_copy(rt, skill, agent) {
+            continue;
         }
-        let to = match turn_off_way(rt, skill, agent, copy) {
-            TurnOffWay::Park => parked_label(copy),
-            TurnOffWay::Setting | TurnOffWay::Split => format!("parked/{agent}"),
-        };
+        refuse_shared_park(rt, targets, skill, copy, agent)
+            .map_err(|refused| named(&refused.message))?;
         steps.push((
             Step::TurnOff {
                 copy: copy.id.clone(),
                 agent: agent.clone(),
             },
-            change(copy, to),
+            change(copy, parked_label(copy)),
         ));
     }
     if !steps.is_empty() {
@@ -972,11 +962,7 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                     agent: agent.clone(),
                 },
             )?;
-            // Keep the planned `kept_by` (from reconciled inventory keepers),
-            // including agents that already had their own copy and are not in
-            // the split's newly created rows.
             Ran {
-                warning: outcome.update_note,
                 open_sessions: Some(outcome.open_sessions),
                 notes: exception_notes(rt, &outcome.skill, &outcome.exceptions),
                 ..Ran::wrote(vec![outcome.event_id])
@@ -1201,9 +1187,13 @@ fn check_projects(
     targets: &Targets,
     agent: &AgentId,
     req: &AgentWriteRequest,
+    off: bool,
 ) -> Result<(), CoreError> {
     for (name, only) in &targets.items {
         let skill = skill_in(&targets.inventory, name)?;
+        if let Some(why) = off.then(|| app_only_refusal(rt, skill, agent)).flatten() {
+            return Err(CoreError::new(ErrorCode::Unsupported, why));
+        }
         let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref());
         // Grok Build has one setting by name. It covers the repo copies too,
         // but a request for only a repo copy must still be refused.
@@ -1296,7 +1286,7 @@ fn turn(
             })
             .collect::<Result<Vec<_>, CoreError>>()?
     } else {
-        check_projects(rt, ctx, &targets, &agent, req)?;
+        check_projects(rt, ctx, &targets, &agent, req, off)?;
         let plan = if off { plan_turn_off } else { plan_turn_on };
         targets
             .items

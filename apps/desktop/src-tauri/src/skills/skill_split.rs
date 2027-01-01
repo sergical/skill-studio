@@ -118,8 +118,9 @@ fn agent_off_request(
     })
 }
 
-/// Turn the skill off in `agent`'s own settings, or, when it has no switch
-/// there, give every agent its own copy and park `agent`'s. One undo.
+/// Turn the skill off in `agent`'s own settings, or park the one copy it reads
+/// when that copy is in its own folder and its app ignores the setting. One
+/// undo.
 #[tauri::command]
 pub async fn turn_off_for_agent(
     trace: crate::timing_log::IpcTrace,

@@ -3287,29 +3287,6 @@ pub(crate) fn skill_copy<'a>(
     }
 }
 
-/// Every `SKILL.md` path `<codex_home>/config.toml` turns off, in
-/// [`codex_path_form`]. Follows Codex's own rule (`codex-rs/config`
-/// `resolve_disabled_paths`): rows apply in order, `enabled = false` turns a
-/// path off, and a later `enabled = true` (also the default when the key is
-/// missing) turns it back on. A missing or unparsable file yields an empty
-/// set. The scan and the desktop overlay both read through here, so they
-/// agree with the switch writer on what "off" means.
-pub fn codex_disabled_skill_md_paths(
-    fs: &dyn ScopeFs,
-    codex_home: &Path,
-) -> std::collections::BTreeSet<PathBuf> {
-    read_codex_skill_config(fs, codex_home)
-        .map(|doc| codex_disabled_forms(fs, &doc))
-        .unwrap_or_default()
-}
-
-fn read_codex_skill_config(fs: &dyn ScopeFs, codex_home: &Path) -> Option<toml_edit::DocumentMut> {
-    let bytes = fs
-        .read_capped(&codex_config_path(codex_home), SKILL_MD_MAX_BYTES)
-        .ok()?;
-    String::from_utf8(bytes).ok()?.parse().ok()
-}
-
 /// Whether the `[[skills.config]]` rows of `doc` turn off the skill at
 /// `skill_md`, or named `name`.
 pub(crate) fn codex_disables(
@@ -3332,28 +3309,6 @@ pub(crate) fn codex_disables(
         };
         if matches {
             disabled = row.get("enabled").and_then(toml_edit::Item::as_bool) == Some(false);
-        }
-    }
-    disabled
-}
-
-fn codex_disabled_forms(
-    fs: &dyn ScopeFs,
-    doc: &toml_edit::DocumentMut,
-) -> std::collections::BTreeSet<PathBuf> {
-    let mut disabled = std::collections::BTreeSet::new();
-    for row in codex_skills_config_rows(doc) {
-        if row.get("name").is_some() {
-            continue;
-        }
-        let Some(path) = row.get("path").and_then(toml_edit::Item::as_str) else {
-            continue;
-        };
-        let form = codex_path_form(fs, Path::new(path));
-        if row.get("enabled").and_then(toml_edit::Item::as_bool) == Some(false) {
-            disabled.insert(form);
-        } else {
-            disabled.remove(&form);
         }
     }
     disabled
@@ -3382,11 +3337,6 @@ pub fn codex_path_form(fs: &dyn ScopeFs, path: &Path) -> PathBuf {
             _ => return path.to_path_buf(),
         }
     }
-}
-
-/// `<codex_home>/config.toml`.
-fn codex_config_path(codex_home: &Path) -> PathBuf {
-    codex_home.join("config.toml")
 }
 
 /// Iterates `[[skills.config]]` rows in a `toml_edit` document, tolerating a
@@ -9794,9 +9744,6 @@ impl Outcome for TakenOutOfDotagents {
 pub(crate) struct ParkedCopy {
     pub event_id: EventId,
     pub parked_dir: PathBuf,
-    /// The `.origin` note written next to the parked copy, when its origin
-    /// folder is one the catalog names.
-    pub origin_note: Option<PathBuf>,
 }
 
 fn park_destination(
@@ -10085,11 +10032,6 @@ pub(crate) fn park_found_copy(
     Ok(ParkedCopy {
         event_id: id,
         parked_dir,
-        origin_note: origin_root_relative.map(|_| {
-            slot_dir
-                .join(crate::park_layout::COPY_ORIGIN_DIR)
-                .join(&skill.name.0)
-        }),
     })
 }
 

@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - Dev Harness Personas
-// `?persona=<id>` swaps the harness estate for one of twenty very different
-// setups, from an empty first run to 250 skills on five agents, so every
+// `?persona=<id>` swaps the harness estate for one of many very different
+// setups, from an empty first run to hundreds of skills, so every
 // screen can be checked against states a real user can be in. Each persona
 // also names the one thing Home's prompt should put first for it (`expectTop`).
 // ============================================================================

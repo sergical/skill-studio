@@ -113,9 +113,9 @@ npx skill-studio@latest turn-off my-skill --agent codex
 npx skill-studio@latest turn-on my-skill --agent codex
 ```
 
-For Codex, Claude Code and OpenCode this changes one line in that agent's settings. For Claude Code and OpenCode it applies in every project.
+This changes one line in that agent's settings and moves no files. For Claude Code and OpenCode it applies in every project. Add `--dry-run` to see the change first.
 
-For other agents, add `--dry-run` to see what would happen, then `--confirm`. This splits a shared skill into one copy for each agent, then parks the copy of the agent you name. After this, `npx skills update` does not update these copies.
+The Grok Build app has no such setting. The answer says when the app still loads the skill. A skill that is only in Grok Build's own folder is parked instead, which turns it off in the app and the terminal.
 
 ## Undo
 

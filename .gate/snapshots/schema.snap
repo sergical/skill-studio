@@ -9,7 +9,7 @@
         "description": "Why `turn_off_for_agent` would write nothing.",
         "properties": {
           "off_everywhere": {
-            "description": "True when parking the shared copy for every agent is the way out.",
+            "description": "True when parking the copy for every agent is the way out.",
             "type": "boolean"
           },
           "reason": {
@@ -90,11 +90,6 @@
           {
             "const": "setting",
             "description": "One entry in the agent's own settings; no file moves.",
-            "type": "string"
-          },
-          {
-            "const": "split",
-            "description": "The shared folder is split into a copy per agent, and this agent's\ncopy is parked.",
             "type": "string"
           },
           {
@@ -300,25 +295,6 @@
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
         "x-untrusted": true
-      },
-      "SplitCopy": {
-        "description": "One folder `split` wrote.",
-        "properties": {
-          "harness": {
-            "$ref": "#/$defs/AgentIdentity",
-            "description": "The harness that reads this copy."
-          },
-          "path": {
-            "description": "The copy's folder.",
-            "type": "string",
-            "x-untrusted": true
-          }
-        },
-        "required": [
-          "harness",
-          "path"
-        ],
-        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -328,20 +304,13 @@
         "$ref": "#/$defs/AgentIdentity",
         "description": "The agent the skill is now off for."
       },
-      "copies": {
-        "description": "After a split, one entry per agent that got its own copy, including\n`agent`.",
-        "items": {
-          "$ref": "#/$defs/SplitCopy"
-        },
-        "type": "array"
-      },
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",
         "description": "The copy that was turned off."
       },
       "event_id": {
         "$ref": "#/$defs/EventId",
-        "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy."
+        "description": "The event Activity can undo."
       },
       "exceptions": {
         "description": "Where the agent's settings have the skill otherwise after this.",
@@ -373,13 +342,6 @@
       "skill": {
         "$ref": "#/$defs/SkillName",
         "description": "The skill's name."
-      },
-      "update_note": {
-        "description": "After a split: `npx skills update` updates only a Universal copy, so\nthese copies no longer get updates from it.",
-        "type": [
-          "string",
-          "null"
-        ]
       }
     },
     "required": [
@@ -387,7 +349,6 @@
       "deployment_id",
       "skill",
       "agent",
-      "copies",
       "open_sessions"
     ],
     "title": "AgentOffOutcome",

@@ -211,7 +211,7 @@ fn an_agent_that_does_not_read_the_shared_folder_is_refused() {
     let error = turn_off_for_agent(&rt, &ctx(), &request(id, "claude-code")).unwrap_err();
 
     assert!(
-        error.message.contains("does not read the shared folder"),
+        error.message.contains("does not read this copy"),
         "{}",
         error.message
     );

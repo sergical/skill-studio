@@ -261,9 +261,7 @@ worked, the answer is that `error` and the command exits with its status.
 `update` and `remove` still try the other skills, and name a later failure
 under `skipped` or `warnings`.
 
-`turn-off --json` asks for `--confirm` only for a shared settings file. It can
-split a shared skill without asking, as the MCP tool does, because `undo` puts
-it back. The text and `--json=full` ask first. `split --json` gives every agent
+`turn-off` asks for `--confirm` only for a shared settings file. `split --json` gives every agent
 that reads the skill its own copy; to choose the agents, use
 `--agent` with the text or `--json=full`. `fix --all` fixes every skill
 that has a problem.

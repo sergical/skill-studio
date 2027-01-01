@@ -24,6 +24,7 @@ import {
 import type {
   AddSkillOperationEvent,
   AgentId,
+  AgentOffCheck,
   AgentOffOutcome,
   RestoreOutcome,
   AgentOnOutcome,
@@ -80,12 +81,6 @@ function splitCopyPath(harness: string, skillName: string, projectPath: string |
           : ".pi/skills"
         : `.${harness.replace(/-code$|-build$/, "")}/skills`;
   return `${projectPath ?? HARNESS_HOME}/${root}/${skillName}`;
-}
-
-/** Mirrors `ops_agent_off::join_labels`: "Codex", "Codex and Claude Code", "A, B and C". */
-function joinLabels(labels: string[]): string {
-  if (labels.length < 2) return labels.join("");
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
 }
 
 /** Mirrors `frontmatter_repair::propose_colon_scalar_repair` for the case the fixture has: the one
@@ -660,17 +655,16 @@ export function installMockTauri(
       : deploymentMatchesHarness(copy, deploymentLabelFromAgentId(agent));
   }
 
-  /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
-   * switch for it, or the only copy Grok Build reads, whose app ignores its switch. */
+  /** Whether a turn-off parks `copy`: the only copy Grok Build reads, in its own folder. Its app
+   * ignores the switch. */
   function parksOwnCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
-    if (copy.destination !== "per-harness" || copy.is_symlink) return false;
     const owner = agentIdFromDeploymentLabel(copy.agent);
+    if (agent !== "grok-build" || owner !== agent || copy.is_symlink) return false;
     const label = deploymentLabelFromAgentId(agent);
-    const read = item.deployments.filter(
-      (d) => d.scope !== "parked" && deploymentMatchesHarness(d, label),
+    return (
+      item.deployments.filter((d) => d.scope !== "parked" && deploymentMatchesHarness(d, label))
+        .length === 1
     );
-    const isOnlyGrokCopy = agent === "grok-build" && owner === agent && read.length === 1;
-    return isOnlyGrokCopy || !agentSwitch(copy, agent);
   }
 
   /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
@@ -685,57 +679,24 @@ export function installMockTauri(
     };
   }
 
-  /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
-   * manages, an agent that does not read the shared folder, an agent that also reads another
-   * agent's folder the split would leave a copy in, and a parked copy from that agent already
-   * there. */
-  function turnOffRefusal(
+  /** Mirrors `ops_agent_off::app_only_refusal`: of these folders only the Grok Build app, not its
+   * terminal command, reads Codex's. */
+  function appOnlyRefusal(
     item: InstalledSkill,
-    shared: Deployment,
+    copy: Deployment,
     agent: AgentId,
   ): AgentOffRefusal | null {
     const label = deploymentLabelFromAgentId(agent);
-    if (shared.owner_kind === "dotagents") {
-      return {
-        reason: `dotagents manages this skill, and \`dotagents install\` would undo a change for ${label} only. Turn it off for every agent instead.`,
-        off_everywhere: true,
-      };
-    }
-    const readers = new Set(sharedReaders(item, shared));
-    if (!readers.has(agent)) {
-      return {
-        reason: `${label} does not read the shared folder here, so there is nothing to turn off for it`,
-        off_everywhere: false,
-      };
-    }
-    const realCopyPaths = new Set(item.deployments.flatMap((d) => (d.is_symlink ? [] : [d.path])));
-    const alsoReads = (
-      HARNESS_CATALOG.find((row) => row.id === agent)?.readsFoldersOf ?? []
-    ).filter(
-      (other) =>
-        readers.has(other) ||
-        realCopyPaths.has(splitCopyPath(other, item.name, shared.project_path ?? null)),
-    );
-    if (alsoReads.length > 0) {
-      const folders = alsoReads.map(deploymentLabelFromAgentId);
-      return {
-        reason: `${label} also reads the ${joinLabels(folders)} ${folders.length === 1 ? "folder" : "folders"}, so it would still load ${item.name}. Turn it off for every agent instead.`,
-        off_everywhere: true,
-      };
-    }
-    const alreadyParked = item.deployments.some(
-      (d) =>
-        d.parked_origin?.kind === agent &&
-        d.parked_origin.scope === shared.scope &&
-        (d.parked_origin.project_path ?? null) === (shared.project_path ?? null),
-    );
-    if (alreadyParked) {
-      return {
-        reason: `a parked copy of this skill from ${label} already exists; turn it on or delete it first`,
-        off_everywhere: false,
-      };
-    }
-    return null;
+    const read = item.deployments.filter((d) => d.scope !== "parked" && readsCopy(item, d, agent));
+    const isOnlyInApp =
+      agent === "grok-build" &&
+      read.length > 0 &&
+      read.every((d) => agentIdFromDeploymentLabel(d.agent) === "codex");
+    if (!isOnlyInApp) return null;
+    return {
+      reason: `${label} loads ${item.name} in the app only, and the app has no setting for one skill.`,
+      off_everywhere: !copy.is_symlink,
+    };
   }
 
   /** The plugin whose copy a switch event changed, by event id. */
@@ -2042,39 +2003,31 @@ export function installMockTauri(
           );
           const own = agentSwitch(shared, agent);
           const park = parksOwnCopy(item, shared, agent);
-          if (own && !park && readsCopy(item, shared, agent)) {
-            return {
-              exceptions: appStillLoads(agent, own.file),
-              refusal: null,
-              way: "setting",
-              settings_file: own.file,
-              git_tracked: Boolean(shared.project_path && agent === "pi"),
-              project: shared.project_path ?? null,
-            };
-          }
-          if (shared.project_path)
-            throw new Error(`${agentDisplayName(agent)} has no setting for one repo.`);
+          const appOnly = appOnlyRefusal(item, shared, agent);
+          if (!park && !appOnly && !(own && readsCopy(item, shared, agent)))
+            throw new Error(`${agentDisplayName(agent)} does not read this copy.`);
+          const file = park || appOnly ? null : (own?.file ?? null);
           return {
-            refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),
-            way: park ? "park" : "split",
-            settings_file: null,
-            git_tracked: false,
+            exceptions: file ? appStillLoads(agent, file) : [],
+            refusal: park ? ownCopyRefusal(shared, agent) : appOnly,
+            way: park ? "park" : "setting",
+            settings_file: file,
+            git_tracked: Boolean(shared.project_path && agent === "pi"),
             project: shared.project_path ?? null,
-          };
+          } satisfies AgentOffCheck;
         }
         case "turn_off_for_agent": {
-          // Mirrors `ops_agent_off::turn_off_for_agent`: the agent's own switch, or, for an agent
-          // with none, split the shared folder into one copy
-          // per agent that read it, then park `agent`'s copy. The split's row is the one Activity
-          // shows and undoes; the park adds a row of its own.
+          // Mirrors `ops_agent_off::turn_off_for_agent`: the agent's own switch, or a park of the
+          // only copy in Grok Build's own folder.
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = switchCopy(
             deployment_id,
             z.string().nullish().parse(payload.projectPath),
           );
-          const park = parksOwnCopy(item, shared, agent);
-          if (agentSwitch(shared, agent) && !park && readsCopy(item, shared, agent)) {
+          if (!parksOwnCopy(item, shared, agent)) {
+            const refused = appOnlyRefusal(item, shared, agent);
+            if (refused) throw new Error(refused.reason);
             const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {
               event_id: event.id,
@@ -2082,60 +2035,26 @@ export function installMockTauri(
               skill: item.name,
               agent,
               settings_file: file,
-              copies: [],
               parked_path: null,
-              update_note: null,
               open_sessions: openSessionsAfter("setting", agent),
               exceptions: appStillLoads(agent, file),
             } satisfies AgentOffOutcome;
           }
-          if (park) {
-            const refusedPark = ownCopyRefusal(shared, agent);
-            if (refusedPark) throw new Error(refusedPark.reason);
-            const event = await moveCopies(item.name, true, new Set([shared.id]));
-            event.harness = agent;
-            const [parkedId] = movedCopies.get(event.id) ?? [];
-            const parkedCopy = currentSnapshot.skills
-              .find((each) => each.name === item.name)
-              ?.deployments.find((d) => d.id === parkedId);
-            return {
-              event_id: event.id,
-              deployment_id: shared.id,
-              skill: item.name,
-              agent,
-              copies: [],
-              settings_file: null,
-              parked_path: parkedCopy?.path ?? null,
-              update_note: null,
-              open_sessions: openSessionsAfter("folder", agent),
-            } satisfies AgentOffOutcome;
-          }
-          const refused = turnOffRefusal(item, shared, agent);
+          const refused = ownCopyRefusal(shared, agent);
           if (refused) throw new Error(refused.reason);
-          const split = splitShared(item, shared, sharedReaders(item, shared));
-          const agentCopy = split.next.deployments.find(
-            (d) => d.path === splitCopyPath(agent, item.name, shared.project_path ?? null),
-          );
-          if (!agentCopy) throw new Error(`harness: the split wrote no ${agent} copy`);
-          const next = parkCopies(split.next, new Set([agentCopy.id]));
-          const beforePark = new Set(split.next.deployments);
-          const parked = next.deployments.find((d) => !beforePark.has(d));
-          if (!parked) throw new Error(`harness: the ${agent} copy was not parked`);
-          await updateSkill(item.name, () => next);
-          // The core refuses when a parked copy is already there, so undo removes this one.
-          split.files.set(`${parked.path}/SKILL.md`, undefined);
-          const event = recordEvent("split", item.name, true, agent);
-          rememberInverse(event.id, item, next, split.files);
-          recordEvent("park", item.name, false, agent);
+          const event = await moveCopies(item.name, true, new Set([shared.id]));
+          event.harness = agent;
+          const [parkedId] = movedCopies.get(event.id) ?? [];
+          const parkedCopy = currentSnapshot.skills
+            .find((each) => each.name === item.name)
+            ?.deployments.find((d) => d.id === parkedId);
           return {
             event_id: event.id,
             deployment_id: shared.id,
             skill: item.name,
             agent,
-            copies: split.copies,
             settings_file: null,
-            parked_path: parked.path,
-            update_note: SPLIT_UPDATE_NOTE,
+            parked_path: parkedCopy?.path ?? null,
             open_sessions: openSessionsAfter("folder", agent),
           } satisfies AgentOffOutcome;
         }

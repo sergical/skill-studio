@@ -25,8 +25,8 @@ core.
   `SKILL.md` in the app or in your editor.
 - **Park a skill.** Parking moves a skill out of the folders that agents read,
   so it is off for every agent. Unpark puts it back. To turn a shared skill off
-  for one agent only, Skill Studio splits it into one copy per agent and parks
-  the copy of that agent.
+  for one agent only, Skill Studio adds a line to the settings of that agent and
+  moves no files.
 - **Install and update.** Search the [skills.sh](https://skills.sh) store,
   install a skill to global or project scope, update one skill or all of them,
   and remove skills you do not need.

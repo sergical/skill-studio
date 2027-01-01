@@ -262,8 +262,7 @@ installer-managed skills. Update pulls upstream into a detached fork using
 its saved base. A fork whose edits overlap upstream's is skipped and stays as it
 was; the result lists the files to resolve in its draft. The event of a finished
 pull restores the fork to its state before the merge. Remove and Move leave forks in place. Update also skips a skills.sh skill
-with no shared copy in `.agents/skills` (turned off for an agent, split, or
-deleted), because `npx skills update` updates only that copy.
+with no shared copy in `.agents/skills` (split or deleted), because `npx skills update` updates only that copy.
 
 An update also skips a skill when it would replace an agent's own copy
 that differs from the shared copy. `npx skills update` writes every such copy,
