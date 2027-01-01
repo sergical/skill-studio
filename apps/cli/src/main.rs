@@ -226,7 +226,7 @@ enum Command {
     /// List installed skills with their source and number of copies.
     ///
     /// Shows 10 skills; --limit shows more. Add --skill to see where each copy
-    /// of one skill is, with its id.
+    /// of one skill is, with its ref.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {

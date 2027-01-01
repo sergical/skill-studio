@@ -11,7 +11,7 @@ Remove deletes the shared copy of a skill in `.agents/skills`. A skill installed
 
 ## How to get to it (user POV)
 
-- `skill-studio remove <skill>` (when the name matches more than one copy, add `--ref <ref>`, or `--where <place>` with `--json`).
+- `skill-studio remove <skill>` (when the name matches more than one copy, use `remove --ref <ref>`, or add `--where <place>` with `--json`).
 - MCP `remove` with the name or the shared copy ref from `skill`, then `undo`.
 - Desktop: Remove on the Skills selection bar or the skill page, then Undo on the toast or Restore in Activity.
 
