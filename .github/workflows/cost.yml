@@ -11,7 +11,8 @@ on:
   # Main runs are what pull requests compare their timings with.
   push:
     branches: [main]
-  # Monday report: the issue labelled cost-report names this week's pick.
+  # Monday report, in the run's summary. It opens an issue only when a cost
+  # rose past its limit.
   schedule:
     - cron: "17 7 * * 1"
   workflow_dispatch:
@@ -178,7 +179,7 @@ jobs:
           exit "${PIPESTATUS[0]}"
 
   weekly-report:
-    # Only main's numbers go to the issue, also after a failed check in ui.
+    # Only main's numbers are reported, also after a failed check in ui.
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && !cancelled()
     needs: [flows, ui]
     runs-on: ubuntu-latest
@@ -195,7 +196,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: now
-      - name: Write the report and update the cost-report issue
+      - name: Write the report, and open an issue when a cost rose past its limit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -205,14 +206,18 @@ jobs:
           ui_run=$(tools/cost-earlier-results.sh schedule cost-ui before-ui) || [ $? -eq 1 ]
           python3 tools/cost-report.py --flows now/cost-flows/flows.json --ui now/cost-ui/ui.json \
             --flows-before before-flows/flows.json --ui-before before-ui/ui.json \
-            --flows-before-run "${flows_run:-}" --ui-before-run "${ui_run:-}" --out report.md
+            --flows-before-run "${flows_run:-}" --ui-before-run "${ui_run:-}" --out report.md \
+            --issue-title title.txt
           printf '\n' >> report.md
           python3 tools/merge-times.py >> report.md || printf '## Time to merge\n\nNot measured: the GitHub search failed.\n\n' >> report.md
           echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
-          issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')
-          if [ -n "$issue" ]; then
-            gh issue comment "$issue" --body-file report.md
+          title=$(cat title.txt)
+          if [ -z "$title" ]; then
+            echo "No cost rose past its limit: no issue."
+          elif gh issue list --label cost-report --state open --limit 100 --json title --jq '.[].title' | grep -Fxq -- "$title"; then
+            echo "An open issue already has this title."
           else
-            gh issue create --title "Weekly cost report" --label cost-report --body-file report.md
+            printf '\nThe pull request that brings this down closes this issue. If the rise stays, close it with the reason.\n' >> report.md
+            gh issue create --title "$title" --label cost-report --body-file report.md
           fi
