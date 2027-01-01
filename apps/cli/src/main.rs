@@ -161,10 +161,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Prepare a Claude Code comparison or read local scores offline.
+    /// Prepare a Claude Code comparison of a skill, and keep its scores.
     ///
-    /// Use --prepare with a skill and --model to create a new plugin folder,
-    /// or --result to read existing reports. Neither mode starts a run.
+    /// --prepare makes a new plugin folder and prints the commands to run,
+    /// a rough cost and the cap. --save keeps the scores once you ran them.
+    /// --result reads any report without saving it. None of these starts a run.
     Eval(eval::Args),
     /// Show everything about one skill.
     ///

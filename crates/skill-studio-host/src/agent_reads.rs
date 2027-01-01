@@ -426,6 +426,13 @@ fn one_skill(
 ) -> Result<SkillAnswer, CoreError> {
     let found = find_skill(&data.inputs(rt), input)?;
     let name = found.map_or_else(|| input.trim().to_owned(), |skill| skill.name.0.clone());
+    let copies = found.into_iter().flat_map(|skill| &skill.deployments);
+    let evals = skill_studio_core::skill_evals::latest(
+        rt.ports.fs.as_ref(),
+        &rt.scope.home.canonical,
+        &name,
+        copies.map(|copy| copy.path.as_path()),
+    );
     let events = skill_studio_core::ops::list_events(
         rt,
         ctx,
@@ -442,7 +449,14 @@ fn one_skill(
             .push(format!("Past changes could not be read: {}", error.text()));
         Vec::new()
     });
+    let evals = evals.unwrap_or_else(|error| {
+        data.partial = true;
+        data.notes
+            .push(format!("Eval scores could not be read: {}", error.text()));
+        Vec::new()
+    });
     let records = SkillDetailRecords {
+        evals: &evals,
         events: &events,
         review_date: data.review_dates.get(&name).copied(),
     };

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- See if a skill still helps on each model. `skill-studio eval <skill> --prepare <folder> --model opus,sonnet --max-cost-usd 5` prints the exact Claude Code commands, a rough cost and the cap. After you run them, `skill-studio eval --save <folder>` keeps the scores with and without the skill, and `skill-studio show <skill>` and the MCP tool `skill` list the newest per model. Skill Studio starts no model runs and keeps no prompts or answers.
 - Ask MCP `usage` with `actions: true` and `days: 7` which skills loaded before confirmed pull requests and Git pushes in the last seven days. It reads local Claude Code and Codex history without contacting GitHub.
 - A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
 - A skill you wrote or copied can take updates from any GitHub repo, also when it has another name there: `skill-studio fork my-review --from owner/repo/skills/code-review`. Your text stays as it is, and later changes there arrive with `fork pull`. Agents do the same with `from` on the `fork` MCP tool.

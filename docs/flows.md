@@ -153,6 +153,7 @@ and tool names checked against these tables. Developer tools require
 | Read runtime health                                     | `health`                                            | CLI only                                                |                                                             |
 | Read local comparison scores                            | `eval --result`                                     | CLI only                                                | [Private results](../apps/cli/tests/eval.rs)                |
 | Prepare a local skill comparison                        | `eval --prepare`                                    | CLI only                                                | [Confined export](../apps/cli/tests/eval.rs)                |
+| Save the scores of a comparison you ran, and see them   | `eval --save`, `show`                               | `skill` shows them. Saving is CLI only                  | [Private results](../apps/cli/tests/eval.rs)                |
 | Export the JSON schemas                                 | `schema`                                            | CLI only                                                |                                                             |
 | Start the MCP server                                    | `mcp`                                               | The stdio transport                                     | [Initialize and list tools](../apps/cli/tests/mcp_stdio.rs) |
 | Turn crash reports on or off                            | `telemetry on`, `telemetry off`, `telemetry status` | No tool. The server instructions name the same switch   | [CLI notice and saved off](../apps/cli/tests/telemetry.rs)  |
@@ -370,6 +371,7 @@ sessions in the last 30 days, the `usage` default window. The due list refreshes
 `skill-studio usage` and includes every usage observation when counts are
 partial. A removed skill leaves the due list, and its date can still be cleared.
 Review dates are Skill Studio data in `~/.agents/review-dates.json`.
+Saved eval scores are in `~/.agents/skill-evals.json`.
 
 Scan source inventory uses CLI `scan --json --source <owner/repo|manual> --root library` and MCP `scan` with `source` and `root`. Each skill reports `source`; `lock_only` lists ledger entries with no folder.
 
