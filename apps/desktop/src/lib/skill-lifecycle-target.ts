@@ -814,11 +814,12 @@ export async function editedUpdateCopies(
 
 /**
  * The one copy Fork accepts, by the rules of `ops_fork.rs`: the Global Universal folder of a skill
- * that skills.sh or dotagents installed, while no agent or plugin has a separate global copy.
+ * that skills.sh or dotagents installed, while no agent has a separate global copy.
  */
 export function forkSource(skill: Pick<InstalledSkill, "deployments">): Deployment | undefined {
   const global = skill.deployments.filter((deployment) => deployment.scope === "global");
-  if (global.some((deployment) => deployment.backing.kind === "independent")) return undefined;
+  if (global.some(({ backing, plugin }) => backing.kind === "independent" && !plugin))
+    return undefined;
   return global.find(
     (deployment) =>
       deployment.destination === "universal" &&
