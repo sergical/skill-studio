@@ -758,13 +758,18 @@ pub(crate) fn skills_sh_agent_copy(
             .into_iter()
             .map(|path| crate::ops_remove::cli_folder(&rt.scope, scope, path))
             .collect();
-    // The CLI also acts on agents that Skill Studio does not scan, so a
-    // folder of any of them counts as another copy.
-    let mut copies: Vec<PathBuf> = crate::ops::harness_own_skill_roots(rt, scope)
+    let scanned: Vec<PathBuf> = crate::ops::harness_own_skill_roots(rt, scope)
         .into_iter()
         .map(|root| root.join(&skill.0))
-        .chain(cli_folders.iter().cloned())
+        .collect();
+    // The CLI also acts on agents that Skill Studio does not scan. A folder of
+    // any of them counts as another copy, but is never the one returned: an
+    // edit in it would go unseen.
+    let mut copies: Vec<PathBuf> = scanned
+        .iter()
+        .chain(&cli_folders)
         .filter(|path| is_folder(path))
+        .cloned()
         .collect();
     copies.sort_unstable();
     copies.dedup();
@@ -775,7 +780,8 @@ pub(crate) fn skills_sh_agent_copy(
         RootScope::Global => crate::lock_file::global_lock_file_path(&rt.scope),
         RootScope::Project(project) => crate::lock_file::project_lock_file_path(&project.0),
     };
-    let installed = cli_folders.contains(copy)
+    let installed = scanned.contains(copy)
+        && cli_folders.contains(copy)
         && copy.parent().is_some_and(is_folder)
         && crate::lock_file::read_lock_rows(fs, &lock)
             .is_ok_and(|rows| rows.get(&skill.0).is_some());
