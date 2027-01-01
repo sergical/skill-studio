@@ -2089,7 +2089,7 @@ fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
     sqlite_history: bool,
 ) -> Result<Runtime, ExitCode> {
     let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
-    read_runtime(scope, &runtime_scope, lease_root, sqlite_history)
+    read_runtime(scope, &runtime_scope, lease_root, operation, sqlite_history)
         .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
 
@@ -2097,13 +2097,17 @@ fn read_runtime(
     scope: &ScopeArgs,
     runtime_scope: &skill_studio_core::RuntimeScope,
     lease_root: PathBuf,
+    operation: Operation,
     sqlite_history: bool,
 ) -> Result<Runtime, skill_studio_core::CoreError> {
     let catalog = Arc::new(HarnessCatalog::builtin());
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     if sqlite_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
-        ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+        ports.history = Arc::new(
+            skill_studio_host::SqliteHistoryOpener::new(db_path)
+                .with_desktop_backups_for(operation, scope.platform_data_root()),
+        );
     } else {
         ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
             runtime_scope.history_root.clone(),
@@ -4439,7 +4443,13 @@ impl<'a> CompactRead<'a> {
         } else {
             OpContext::uncancellable(correlation)
         };
-        let runtime = read_runtime(self.scope, &raw, lease_root.clone(), self.history);
+        let runtime = read_runtime(
+            self.scope,
+            &raw,
+            lease_root.clone(),
+            self.operation,
+            self.history,
+        );
         let (scope, result) = match runtime {
             Ok(mut rt) => {
                 // As in MCP, only open existing locks and flag a read through a busy writer.

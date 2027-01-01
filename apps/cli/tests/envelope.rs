@@ -217,6 +217,7 @@ fn home_flag_writes_nothing_outside_the_given_directory() {
         "--detail",
         "full",
     ]);
+    assert_eq!(events.status, 0, "{:?}", events.json);
     assert!(events.json["changes"]
         .as_array()
         .unwrap()
