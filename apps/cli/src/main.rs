@@ -1156,7 +1156,7 @@ struct UsageArgs {
     /// Count uses before this date (YYYY-MM-DD or RFC 3339).
     #[arg(long)]
     until: Option<UsageTime>,
-    /// Show only the N most used skills. With compact --json, use --limit.
+    /// Show only the N most used skills. Needs text or --json=full.
     #[arg(long, value_name = "N")]
     top: Option<usize>,
     /// With compact --json: one row per skill (default), agent or project.
@@ -3443,14 +3443,17 @@ fn run_usage(scope: &ScopeArgs, args: UsageArgs, answer: AnswerArgs, time: bool)
     let projects = scope.project_paths();
     if answer.format.is_compact() {
         if args.top.is_some() {
-            refuse_arguments("--top does not work with compact --json; use --limit");
+            refuse_arguments("--top needs text or --json=full; --limit prints the first N rows");
         }
         // Comparing agents reads every project in the scope.
         let project = match projects {
             _ if args.compare => None,
             [] => None,
             [project] => Some(project.clone()),
-            _ => refuse_arguments("compact --json counts uses in one --project; use --by project"),
+            _ => refuse_arguments(
+                "compact --json counts uses in one --project; use --json=full for several, \
+                 or --by project for one row each",
+            ),
         };
         let cache = scope.desktop_usage_cache();
         let request = args.request(project, answer.format.detail.unwrap_or_default());
