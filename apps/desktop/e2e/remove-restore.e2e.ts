@@ -265,6 +265,21 @@ test("Activity shows the revision held by an Undo after the forked skill changed
   ).toBeVisible();
 });
 
+test("Fork in the skill page forks the shared folder of a skill that Claude Code links to", async ({
+  page,
+}) => {
+  // The scanner lists Claude Code's link before the shared folder.
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("code-review", (skill) => ({
+      ...skill,
+      deployments: [...skill.deployments].reverse(),
+    })),
+  );
+  await openSkillPage(page, "code-review");
+  await page.getByRole("button", { name: "Fork", exact: true }).click();
+  await expect(toasts(page).getByText("Forked", { exact: true })).toBeVisible();
+});
+
 test("Un-fork in the skill page and restore the editable fork from Activity", async ({ page }) => {
   // The scanner gives a fork's folder an owner id (crates/skill-studio-core/src/ops.rs, `classify_owner`).
   const owner = scannerOwnerId("global", null, "code-review");

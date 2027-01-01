@@ -35,19 +35,24 @@ import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { gitWarningText } from "./skill-location-helpers";
+import { hasUpstreamOwner } from "./skill-location-status";
 import { removeFromSkillPage } from "../SkillList/skill-removal";
 import type { RemovalPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 
 /**
- * The one deployment `forkSkill` will accept: the shared-folder copy at
- * `~/.agents/skills/<name>`, or the Claude Code whole-dir symlink to it.
- * `undefined` when neither is deployed, in which case Fork has nothing
- * forkable to point at.
+ * The one copy `fork_selected` in `ops_fork.rs` accepts: the Global Universal folder of a skill
+ * that skills.sh or dotagents installed. An agent's link to that folder is another copy, and the
+ * backend refuses it. `undefined` means the skill cannot be forked, so the page shows no Fork.
  */
-function sharedFolderDeployment(skill: InstalledSkill) {
+function forkableFolder(skill: InstalledSkill) {
   return skill.deployments.find(
-    (d) => d.path.includes("/.agents/skills/") || d.path.includes("/.claude/skills/"),
+    (d) =>
+      d.scope === "global" &&
+      d.destination === "universal" &&
+      d.backing.kind === "canonical" &&
+      !d.plugin &&
+      hasUpstreamOwner(d),
   );
 }
 
@@ -432,7 +437,7 @@ export function useSkillPageActions(
 
   const togglePark = () => runParkAction(skill, addToast, setIsParking);
 
-  const forkDeployment = sharedFolderDeployment(skill);
+  const forkDeployment = forkableFolder(skill);
 
   const doFork = () => {
     if (!forkDeployment) return;
