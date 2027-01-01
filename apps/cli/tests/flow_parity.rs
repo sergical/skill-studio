@@ -238,7 +238,10 @@ test -f node_modules/team-pack/skills/bundled/SKILL.md
 mkdir -p .agents/skills
 ln -s ../../node_modules/team-pack/skills/bundled .agents/skills/bundled
 cp "$HOME/owner-lock" skills-lock.json
+printf '\n# skills:start\n/.agents/skills/bundled\n# skills:end\n' >> .gitignore
 "#;
+    let ignore = project.join(".gitignore");
+    std::fs::write(&ignore, "node_modules\n").unwrap();
     for (name, script) in [("npx", sync), ("node", "#!/bin/sh\nexit 0\n")] {
         let file = bin.join(name);
         std::fs::write(&file, script).unwrap();
@@ -296,25 +299,43 @@ cp "$HOME/owner-lock" skills-lock.json
     let event = result["data"]["steps"][0]["state"]["event_id"]
         .as_str()
         .unwrap();
-    let undo = f.raw_with_env(
-        &[
-            "restore",
-            "--event-id",
-            event,
-            "--project",
-            project.to_str().unwrap(),
-        ],
-        "restore_event",
-        "restore_event",
-        &json!({"event_id":event}),
-        &env,
-    );
-    assert_eq!(undo["status"], "ok", "{undo}");
-    assert!(!installed.is_symlink());
+    let undo = |event: &str| {
+        let undo = f.raw_with_env(
+            &[
+                "restore",
+                "--event-id",
+                event,
+                "--project",
+                project.to_str().unwrap(),
+            ],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":event}),
+            &env,
+        );
+        assert_eq!(undo["status"], "ok", "{undo}");
+        undo["data"]["restore_event_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let state = || {
+        let lock: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+        (
+            std::fs::read_link(&installed).ok(),
+            lock["skills"]["bundled"].clone(),
+            std::fs::read_to_string(&ignore).unwrap(),
+        )
+    };
+    let restored = state();
+    let undone = undo(event);
+    assert_eq!(state(), (None, Value::Null, "node_modules\n".into()));
     assert_eq!(
         std::fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
         contents
     );
+    undo(&undone);
+    assert_eq!(state(), restored);
 }
 
 fn pack_installer_env(home: &std::path::Path, installer: &str) -> [(String, String); 1] {

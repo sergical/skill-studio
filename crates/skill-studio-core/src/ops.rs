@@ -7677,11 +7677,8 @@ fn restore_event_body(
     }
     let saved_dotagents =
         crate::dotagents_saved_entries::prepare_saved_entry_restore(rt, &target, req.force)?;
-    let dotagents_paths: Vec<_> = saved_dotagents
-        .files
-        .iter()
-        .map(|(path, _)| path.clone())
-        .collect();
+    // Also the files whose entry is already as wanted: never put their whole backup back.
+    let dotagents_paths = crate::dotagents_saved_entries::saved_entry_paths(inverse);
     let secondary_post = crate::events::parse_restore_secondary_post(inverse);
     let invocation_files = inverse["invocation_files"] == true;
     if invocation_files {
@@ -7724,10 +7721,16 @@ fn restore_event_body(
     }
     // What this restore takes down is recorded as what its own undo puts
     // back: only links that are live links now, and the live target text.
+    // The path itself can be a link too: `skills sync` links a skill into `node_modules`.
+    let removed_link = (pre.is_none() && !older_folder)
+        .then(|| fs.read_link(&path).ok())
+        .flatten()
+        .map(|target| (path.clone(), target));
     let links_to_remove: Vec<(PathBuf, PathBuf)> = remove_links
         .iter()
         .map(|(link, _)| link)
         .chain(copied_links.iter().map(|(link, _)| link))
+        .filter(|link| removed_link.is_none() || **link != path)
         .filter_map(|link| {
             let facts = fs.symlink_metadata(link).ok()?;
             if facts.kind != FileKind::Symlink {
@@ -7997,12 +8000,19 @@ fn restore_event_body(
         })
         .cloned()
         .collect();
+    let saved_links: Vec<_> = links_to_remove
+        .iter()
+        .chain(&removed_link)
+        .cloned()
+        .collect();
     let mut restore_inverse = crate::events::with_write_back(
         crate::events::restore_backup_inverse_with_links(
             &path,
-            restore_pre_fingerprint.as_ref(),
+            restore_pre_fingerprint
+                .as_ref()
+                .filter(|_| removed_link.is_none()),
             None,
-            &links_to_remove,
+            &saved_links,
         ),
         &removed_copies,
     );

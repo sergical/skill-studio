@@ -309,6 +309,9 @@ fn run_restore(
         .filter(|row| row.dependency && !row.missing.is_empty())
         .map(|row| row.step.skill.as_str())
         .collect();
+    let fs = rt.ports.fs.as_ref();
+    let ignore_before =
+        crate::dotagents_saved_entries::IgnoreBeforeSync::read(fs, &req.project_path);
     let mut result = Ok(());
     if !new_names.is_empty() {
         result = run_owner(rt, ctx, &req.project_path, &req.agents, true, &new_names);
@@ -322,8 +325,7 @@ fn run_restore(
     }
     let failure = result.err();
     let lock = crate::lock_file::project_lock_file_path(&req.project_path);
-    let after =
-        crate::lock_file::read_project_lock_entries::<LockedSkill>(rt.ports.fs.as_ref(), &lock);
+    let after = crate::lock_file::read_project_lock_entries::<LockedSkill>(fs, &lock);
     for (index, id) in pending {
         let row = &mut rows[index];
         let result = after
@@ -366,20 +368,29 @@ fn run_restore(
             });
         row.step.state = match result {
             Ok(()) => {
-                let patch = crate::ops_install::written_inverse_patch(
-                    rt.ports.fs.as_ref(),
-                    &row.missing[0],
-                    &row.missing,
-                );
+                let mut patch =
+                    crate::ops_install::written_inverse_patch(fs, &row.missing[0], &row.missing);
+                if row.dependency {
+                    // The skill had no lock row. `sync` added it, with the ignore lines.
+                    let skill = &row.step.skill;
+                    let scope = &row.step.scope;
+                    let mut lock =
+                        crate::lock_file::LockRowUndo::before_write(fs, &rt.scope, scope, skill)?;
+                    lock.expected = lock.previous.take();
+                    patch["lock_row_undo"] = serde_json::json!(lock);
+                    if let Some(lines) = ignore_before.added_for(fs, skill) {
+                        patch["dotagents_saved_entries"] = serde_json::json!(lines);
+                    }
+                }
                 session.store.patch_inverse(&session.guard, &id, patch)?;
-                let post = events::fingerprint_path(rt.ports.fs.as_ref(), &row.missing[0])?;
+                let post = events::fingerprint_path(fs, &row.missing[0])?;
                 session
                     .store
                     .finish(&session.guard, &id, EventStatus::Done, post)?;
                 PackStepState::Done { event_id: id }
             }
             Err(error) => {
-                crate::ops_install::remove_written(rt, session, rt.ports.fs.as_ref(), &row.missing);
+                crate::ops_install::remove_written(rt, session, fs, &row.missing);
                 session
                     .store
                     .finish(&session.guard, &id, EventStatus::Failed, None)?;
