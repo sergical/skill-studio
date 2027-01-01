@@ -521,7 +521,11 @@ cp "$HOME/kept" "$HOME/.agents/.skill-lock.json"
     );
     let draft = || std::fs::read_to_string(f.path("draft")).unwrap();
     assert_eq!(draft(), Fixture::md("draft", "My edits"));
-    f.undo(&removed);
+    match f.surface {
+        // `undo` alone reverses the whole pack.
+        Surface::Cli => f.write(&["undo"], "undo", "undo", &json!({})),
+        Surface::Mcp => f.undo(&removed),
+    };
     for name in ["review", "triage"] {
         assert_eq!(
             std::fs::read_to_string(f.path(name)).unwrap(),
