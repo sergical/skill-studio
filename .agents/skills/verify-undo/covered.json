@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "08b8c3dcecffe5618b2104c29fd580cb0b1ebfb0",
+  "accepted_on_top_of": "1638e9a3e833a5b0dcaef88696bf602d50384395",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -206,13 +206,13 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "split_copy_matches",
       "mirrors": ["CoreChecks"],
-      "sha256": "402af1ac8550380dd673c3dbb2c0b1f2fecc9d8a1513f546f8bf7705def3e117"
+      "sha256": "6d497c50cd754fec125fe23771db675c0d5580ff90d5ab86de8ca1b259d63772"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "registered_split",
       "mirrors": ["CoreChecks"],
-      "sha256": "b6f4811118ce727bb0fb14e04a6c79ac2081163132eafca65b70939401734e1d"
+      "sha256": "62886925f6435348843528e7303ce163f627776385f3b76381fc5d264c32ee91"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
@@ -290,7 +290,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "converted_link",
       "mirrors": ["CoreChecks", "CoreResumesLinkUndo"],
-      "sha256": "4780b98ab71b416792d70bed50a6905c2ccbd59bb8e7b81a9000735f7e88e4ea"
+      "sha256": "deab018a1406661cdd08bd0ea4b75831fdec25de36da08f76c24d463d2b35061"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
@@ -302,7 +302,7 @@
       "file": "crates/skill-studio-core/src/ops_independent_copy.rs",
       "function": "previous_copy_matches",
       "mirrors": ["CoreChecks"],
-      "sha256": "0aafe8d94b696281250af9da9d4896ed8f3053a546882cd3fb4c58d18e31d99d"
+      "sha256": "59bb912b030c561e22f277713affa43de538c5cf426628fde57556415c2f7642"
     },
     {
       "file": "crates/skill-studio-core/src/ops_independent_copy.rs",
@@ -490,7 +490,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "original_agent_folder",
       "mirrors": ["CoreChecks"],
-      "sha256": "61ccf8a0588a0f4b5eb465e3cebf84dcc280105c91f696074b8814a67e5ff164"
+      "sha256": "3d43758ebda8299e6e633b6ca5f44c69062e980bc63c43ca96ad95ceb6fdaf7f"
     },
     {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
