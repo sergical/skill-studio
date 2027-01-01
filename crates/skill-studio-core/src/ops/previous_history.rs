@@ -780,13 +780,10 @@ fn folder_inverse(
             let Ok(locks) = crate::lock_file::LockRowUndo::from_inverse(inverse) else {
                 return false;
             };
+            // Releases up to 0.5.6 did not save the lock file entry of a project skill
+            // they removed. Undo could not put it back.
             let [lock] = locks.as_slice() else {
-                // Removing a project skill left its lock file row alone.
-                return locks.is_empty()
-                    && scope != RootScope::Global
-                    && origin.kind() == Some(EventKind::Remove)
-                    && inverse.get("lock_row_undo").is_none()
-                    && inverse["registry_undo"].is_null();
+                return false;
             };
             let slots_match = if install {
                 // A local Git pack records an empty lock slot on both sides.
@@ -1823,25 +1820,29 @@ pub fn previous_history_refusal(
                     "The original agent copies or their source could not be verified.",
                 Some(EventKind::Update) =>
                     "Restoring an older update requires its original folders and a verified backup of each.",
+                Some(EventKind::Remove)
+                    if row.project_path.is_some()
+                        && origin.payload["owner_kind"] == "skills_sh"
+                        && inverse["lock_row_undo"].is_null() =>
+                    "This older removal did not save the skill’s skills-lock.json entry. Add the skill again instead.",
                 _ => READ_ONLY,
             }));
         };
         let split =
             origin.kind() == Some(EventKind::Update) && origin.payload["split_copies"] == true;
-        if origin.kind() == Some(EventKind::Install) || split {
-            if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
-                return Ok(Some(reason));
-            }
-            let retry =
-                history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
-            let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
-                && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
-            return Ok((!matches).then_some(if split {
-                "A copy, its backup or its registration changed since this update."
-            } else {
-                "The added skill, its agent links or its installation record changed."
-            }));
+        if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
+            return Ok(Some(reason));
         }
+        let retry = history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
+        let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
+            && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
+        return Ok((!matches).then_some(match origin.kind() {
+            Some(EventKind::Install) => {
+                "The added skill, its agent links or its installation record changed."
+            }
+            _ if split => "A copy, its backup or its registration changed since this update.",
+            _ => "The skill, its links or its installation record changed since.",
+        }));
     }
     let watch = if origin.kind() == Some(EventKind::ListingSettingChange) {
         Watch::Settings(&inverse["path"])

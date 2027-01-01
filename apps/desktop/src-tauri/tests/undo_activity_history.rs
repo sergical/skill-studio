@@ -1366,61 +1366,80 @@ fn activity_retries_an_older_change_and_can_redo_it() {
 
     // A v0.5.6 pack Add stored a link fingerprint alongside the new folder.
     // Retrying after both went away must keep the link text for Redo.
-    let name = "older-pack-add";
-    let add = allocate_id();
-    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
-    let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
-    let target = format!("../../.agents/skills/{name}");
-    history
-        .backup_paths(&add, &[folder.clone(), link.clone()])
-        .unwrap();
-    write_manual_universal_skill(&home, name);
-    mark_skills_sh(&home, name);
-    let installed = read_lock()["skills"][name].clone();
-    std::os::unix::fs::symlink(&target, &link).unwrap();
-    history
-        .record(
-            &add,
-            &EventDraft {
-                kind: "install".into(),
-                skill: name.into(),
-                harness: None,
-                scope: Some("global".into()),
-                project_path: None,
-                payload: serde_json::json!({
-                    "method": "skills_sh", "destination": folder, "source": installed["source"],
-                    "harnesses": ["universal", "claude-code"], "link_mode": "link",
-                }),
-                inverse: Some(serde_json::json!({
-                    "op": "restore_backup", "path": folder,
-                    "pre_fingerprint": "absent", "post_fingerprint": fingerprint_path(&folder),
-                    "remove_copies": [{"path": link, "fingerprint": fingerprint_path(&link)}],
-                    "registry_undo": [
-                        {"root": home, "key": "preferred_method", "id": null, "previous": null},
-                        {"root": home, "key": "preferred_harnesses", "id": null, "previous": null},
-                    ],
-                    "installer_origin": {
-                        "source": installed["source"], "url": installed["sourceUrl"],
-                        "path": null, "ref": null,
-                    },
-                    "lock_row_undo": {
-                        "path": lock, "skill": name, "version": 3,
-                        "previous": null, "expected": installed,
-                    },
-                })),
-                backup_dir: Some(format!("backups/{add}")),
-                restorable: true,
-            },
-        )
-        .unwrap();
-    history.finish(&add, EventStatus::Done).unwrap();
-    let first = restore(&add);
-    assert!(!folder.exists() && !link.is_symlink() && !lock_has_skill(&home, name));
-    interrupt(&first);
-    restore(&restore(&add));
-    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(&target));
-    assert!(link.join("SKILL.md").is_file());
-    assert_eq!(read_lock()["skills"][name], installed);
+    let saved_choice = ["preferred_method", "preferred_harnesses"]
+        .map(|key| serde_json::json!({"root": home, "key": key, "id": null, "previous": null}));
+    for (name, preferences) in [
+        ("older-pack-add", serde_json::json!([])),
+        (
+            "older-pack-add-with-agents",
+            serde_json::json!(saved_choice),
+        ),
+    ] {
+        let add = allocate_id();
+        let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+        let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+        let target = format!("../../.agents/skills/{name}");
+        history
+            .backup_paths(&add, &[folder.clone(), link.clone()])
+            .unwrap();
+        write_manual_universal_skill(&home, name);
+        mark_skills_sh(&home, name);
+        let installed = read_lock()["skills"][name].clone();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        history
+            .record(
+                &add,
+                &EventDraft {
+                    kind: "install".into(),
+                    skill: name.into(),
+                    harness: None,
+                    scope: Some("global".into()),
+                    project_path: None,
+                    payload: serde_json::json!({
+                        "method": "skills_sh", "destination": folder, "source": installed["source"],
+                        "harnesses": ["universal", "claude-code"], "link_mode": "link",
+                    }),
+                    inverse: Some(serde_json::json!({
+                        "op": "restore_backup", "path": folder,
+                        "pre_fingerprint": "absent", "post_fingerprint": fingerprint_path(&folder),
+                        "remove_copies": [{"path": link, "fingerprint": fingerprint_path(&link)}],
+                        "registry_undo": preferences,
+                        "installer_origin": {
+                            "source": installed["source"], "url": installed["sourceUrl"],
+                            "path": null, "ref": null,
+                        },
+                        "lock_row_undo": {
+                            "path": lock, "skill": name, "version": 3,
+                            "previous": null, "expected": installed,
+                        },
+                    })),
+                    backup_dir: Some(format!("backups/{add}")),
+                    restorable: true,
+                },
+            )
+            .unwrap();
+        history.finish(&add, EventStatus::Done).unwrap();
+        // The person chose other agents after the Add. Undo and Redo keep that choice.
+        let registry = home.join(".agents/skill-studio.json");
+        let mut chosen = read_lock_at(&registry);
+        chosen["preferred_harnesses"] = serde_json::json!(["pi"]);
+        std::fs::write(&registry, chosen.to_string()).unwrap();
+        let choice_kept = || {
+            assert_eq!(
+                read_lock_at(&registry)["preferred_harnesses"],
+                chosen["preferred_harnesses"]
+            );
+        };
+        let first = restore(&add);
+        assert!(!folder.exists() && !link.is_symlink() && !lock_has_skill(&home, name));
+        choice_kept();
+        interrupt(&first);
+        restore(&restore(&add));
+        assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(&target));
+        assert!(link.join("SKILL.md").is_file());
+        assert_eq!(read_lock()["skills"][name], installed);
+        choice_kept();
+    }
 
     // Restoring the file from before the first date would lose the second.
     let set_date = |skill: &str, date: &str| {
