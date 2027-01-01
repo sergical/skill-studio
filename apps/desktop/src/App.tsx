@@ -328,7 +328,10 @@ function App() {
         <AddSkillSheet skills={snapshot?.skills ?? []} />
         <CommandPalette snapshot={snapshot} requestRescan={requestRescan} />
         <Toaster
-          position="bottom-right"
+          // In the sidebar's empty space: over the page, a toast takes the click meant for the
+          // switch under it.
+          position="bottom-left"
+          offset={{ left: 8, bottom: 40 }}
           theme={resolvedTheme}
           toastOptions={{
             style: {

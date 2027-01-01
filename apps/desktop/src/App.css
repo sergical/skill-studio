@@ -383,18 +383,18 @@ details[open] > summary:not([data-own-marker])::before {
     box-shadow 200ms !important;
 }
 
-/* Toast layout. Sonner centers the icon and squeezes buttons beside the text, which leaves a long
-   message a narrow column. Here the icon sits on the title's line, and a toast with a message puts
-   its buttons on their own row, so the message gets the full width. */
+/* Toast layout. A toast fits inside the 240px sidebar, 8px from each side, so it covers no control
+   on the page. Sonner centers the icon and squeezes buttons beside the text. Here the icon sits on
+   the title's line and the buttons have their own row, so the text gets the full width. */
 [data-sonner-toaster] {
   /* Sonner sets its 356px inline. */
-  --width: 380px !important;
+  --width: 224px !important;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px 8px;
-  padding: 14px 16px;
+  padding: 12px;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   font-family: var(--font-sans);
@@ -423,9 +423,7 @@ details[open] > summary:not([data-own-marker])::before {
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-icon] svg {
   margin-inline: 0;
 }
-[data-sonner-toaster]
-  [data-sonner-toast][data-styled="true"]:has([data-description])
-  [data-content] {
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
   flex-basis: calc(100% - 24px);
 }
 /* The same shape as the app's small outline button. */
@@ -461,11 +459,6 @@ details[open] > summary:not([data-own-marker])::before {
   [data-button][data-cancel]
   + [data-button] {
   margin-left: 0;
-}
-[data-sonner-toaster]
-  [data-sonner-toast][data-styled="true"]:not(:has([data-description]))
-  [data-button] {
-  margin-block: -4px;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover {
   background: var(--color-bg-hover);

@@ -450,7 +450,12 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   const shown = await openUpdatesFromHome(page);
   const { name, edit } = await outdatedSkillsShSkill(page);
   await edit("an edit on the lines upstream changed");
-  const copyPrompt = page.getByRole("button", { name: "Copy prompt", exact: true });
+  // The toast before may still be fading out, so each click names its own toast.
+  const copyPrompt = (text: string) =>
+    page
+      .getByRole("listitem")
+      .filter({ hasText: text })
+      .getByRole("button", { name: "Copy prompt", exact: true });
   const other = await page.evaluate((fork) => {
     const harness = window.__harness!;
     harness.holdPull(fork, true);
@@ -489,8 +494,7 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
     name,
   );
   await update.click();
-  await expect(page.getByText(/choose Pull latest again/)).toBeVisible();
-  await copyPrompt.click();
+  await copyPrompt("choose Pull latest again").click();
   await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
   await expect(updated).toHaveCount(0);
 
@@ -502,7 +506,7 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   const pullLatest = page.getByRole("button", { name: "Pull latest", exact: true });
   await pullLatest.click();
   await expect(pullLatest).toHaveCount(0);
-  await copyPrompt.last().click();
+  await copyPrompt("Your dotfiles").click();
   await expect.poll(() => copiedText(page)).toContain(`chezmoi add`);
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
