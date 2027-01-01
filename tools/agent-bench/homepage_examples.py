@@ -124,7 +124,7 @@ def record(revision):
             if key in ("diagnose", "recheck"):
                 data = {"problems": [problem["code"] for problem in data.get("problems", [])]}
             report["mcp"][key] = {"tool": tool, "arguments": arguments, "data": data}
-        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json"], env=env, cwd=home)
+        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json=full"], env=env, cwd=home)
         listing = next(row for row in json.loads(raw)["data"]["listings"] if row["harness"] == "claude-code")
         report["listing_states"] = dict(Counter(entry["state"] for entry in listing["entries"]))
         # Readers see the fixture path as ~, regardless of the temporary directory.
