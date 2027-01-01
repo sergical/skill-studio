@@ -20,9 +20,6 @@ export const MAX_PROJECT_SKILLS = 100;
 const CHARS_PER_TOKEN = 4;
 const NAME = examples.budget.name_chars;
 const DESCRIPTION = examples.budget.description_chars;
-// `- name: (file: r0/name/SKILL.md)` plus its newline, with Codex's short root alias.
-const exampleName = "x".repeat(NAME);
-const CODEX_LINE = `- ${exampleName}:  (file: r0/${exampleName}/SKILL.md)\n`.length;
 
 /** `skillListingBudgetFraction`: Claude Code's default, and the stops the calculator offers. */
 const CLAUDE_DEFAULT_FRACTION = 0.01;
@@ -55,12 +52,7 @@ export interface CodexEstimate {
   /** The `skills.max_context_tokens` in use, or null for 2% of the window. */
   override: number | null;
   budget: number;
-  needed: number;
-  full: number;
-  shortened: number;
   leftOut: number;
-  /** Characters each shortened description keeps. */
-  kept: number;
 }
 
 /** Claude Code lists every name first, then adds descriptions until its budget runs out. */
@@ -87,33 +79,18 @@ function codexBudget(contextTokens: number, override: number | null) {
   return Math.max(1, Math.floor(contextTokens * CODEX_SHARE));
 }
 
-/** Codex trims every description by the same amount, then leaves whole skills out. */
+/** Codex 0.176 and later list names and paths, and leave whole skills out past the budget. */
 export function estimateCodex(
   contextTokens: number,
   total: number,
   override: number | null = null,
 ): CodexEstimate {
   const budget = codexBudget(contextTokens, override);
-  const thresholds = examples.budget.codex.thresholds;
-  const rootCost = thresholds.roots_table_cost;
-  const available = Math.max(0, budget - rootCost);
-  const fullLine = (thresholds.full_cost - rootCost) / examples.budget.skills;
-  const nameLine = (thresholds.names_only_cost - rootCost) / examples.budget.skills;
-  const needed = rootCost + total * fullLine;
-  const base = { agent: "codex" as const, total, override, budget, needed };
-  if (needed <= budget)
-    return { ...base, full: total, shortened: 0, leftOut: 0, kept: DESCRIPTION };
-  if (total * nameLine > available) {
-    const listed = Math.floor(available / nameLine);
-    return { ...base, full: 0, shortened: 0, leftOut: total - listed, kept: 0 };
-  }
-  // The release rounds each rendered line to tokens. Equal-width lines take
-  // turns spending the remaining tokens, so their allocations differ by at most one.
-  const perLine = Math.floor(available / total);
-  const extra = available % total;
-  const full = perLine + 1 === fullLine ? extra : 0;
-  const kept = Math.max(0, Math.round((available / total) * CHARS_PER_TOKEN) - CODEX_LINE);
-  return { ...base, full, shortened: total - full, leftOut: 0, kept };
+  const { roots_table_cost: rootCost, names_only_cost: listCost } =
+    examples.budget.codex.thresholds;
+  const line = (listCost - rootCost) / examples.budget.skills;
+  const listed = Math.min(total, Math.floor(Math.max(0, budget - rootCost) / line));
+  return { agent: "codex", total, override, budget, leftOut: total - listed };
 }
 
 const NUMBER = new Intl.NumberFormat("en-US");
@@ -135,9 +112,8 @@ export function claudeFollowUp(result: ClaudeEstimate, contextTokens: number) {
 }
 
 export function codexSentence(result: CodexEstimate) {
-  if (result.full === result.total) return `All ${format(result.total)} descriptions fit.`;
-  if (result.shortened > 0)
-    return `${format(result.shortened)} descriptions are shortened to about ${format(result.kept)} characters.`;
+  if (result.leftOut === 0)
+    return `Codex lists all ${format(result.total)} skills by name and path, without descriptions.`;
   return `${format(result.leftOut)} of ${format(result.total)} skills are left out of the list.`;
 }
 
@@ -154,4 +130,5 @@ export function codexBudgetLine(result: CodexEstimate, windowLabel: string) {
   return `${format(result.budget)} tokens at any context window. Codex caps this setting at ${format(CODEX_MAX_CONTEXT_TOKENS)}.`;
 }
 
-export const ESTIMATE_NOTE = `Assumes ${format(NAME)}-character names and ${format(DESCRIPTION)}-character descriptions.`;
+export const CLAUDE_NOTE = `Assumes ${format(NAME)}-character names and ${format(DESCRIPTION)}-character descriptions.`;
+export const CODEX_NOTE = `Assumes ${format(NAME)}-character names. Codex before 0.176 lists descriptions too.`;
