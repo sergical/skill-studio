@@ -21,7 +21,7 @@ AGENT_FOLDERS = {
     "codex": ".codex/skills",
     "opencode": ".config/opencode/skills",
     "pi": ".pi/agent/skills",
-    "cursor": ".cursor/skills",
+    "grok-build": ".cursor/skills",
 }
 SESSION_FOLDERS = {
     "claude-code": (".claude/projects", "*.jsonl"),

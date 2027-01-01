@@ -157,7 +157,7 @@ def as_int(value) -> int | None:
     return None
 
 
-AGENT_ALIASES = {"claude": "claude-code", "claude code": "claude-code", "open-code": "opencode", "pi-agent": "pi", "cursor-agent": "cursor"}
+AGENT_ALIASES = {"claude": "claude-code", "claude code": "claude-code", "open-code": "opencode", "pi-agent": "pi", "cursor": "grok-build", "cursor-agent": "grok-build", "grok": "grok-build"}
 
 
 def norm(value) -> str:

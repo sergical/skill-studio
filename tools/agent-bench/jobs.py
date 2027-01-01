@@ -32,15 +32,15 @@ JOB_METHODS = {"mcp": "job_method_mcp.md", "cli": "job_method_cli.md"}
 # "Discovery paths"). A skill is visible to an agent when one of its folders
 # holds `<name>/SKILL.md`, through a link or not.
 GLOBAL_ROOTS = {
-    ".agents/skills": ("codex", "opencode", "pi", "cursor", "grok"),
-    ".claude/skills": ("claude-code", "opencode", "cursor", "grok"),
-    ".codex/skills": ("codex", "cursor"),
+    ".agents/skills": ("codex", "opencode", "pi", "grok-build"),
+    ".claude/skills": ("claude-code", "opencode", "grok-build"),
+    ".codex/skills": ("codex", "grok-build"),
     ".config/opencode/skills": ("opencode",),
     ".pi/agent/skills": ("pi",),
-    ".cursor/skills": ("cursor",),
-    ".grok/skills": ("grok",),
+    ".cursor/skills": ("grok-build",),
+    ".grok/skills": ("grok-build",),
 }
-AGENTS = ("claude-code", "codex", "opencode", "pi", "cursor", "grok")
+AGENTS = ("claude-code", "codex", "opencode", "pi", "grok-build")
 PROJECT_ROOTS = (".claude/skills", ".agents/skills", ".codex/skills", ".opencode/skills", ".pi/skills",
                  ".cursor/skills", ".grok/skills")
 PARKED_ROOT = ".agents/skills-parked"

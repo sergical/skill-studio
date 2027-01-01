@@ -307,8 +307,8 @@ AGENT_COPIES = [
     ("codex", ".codex/skills", "pr-summary", True),
     ("codex", ".codex/skills", "flaky-test-hunter", False),
     ("opencode", ".config/opencode/skills", "test-triage", False),
-    ("cursor", ".cursor/skills", "sql-review", False),
-    ("cursor", ".cursor/skills", "docs-sync", False),
+    ("grok-build", ".cursor/skills", "sql-review", False),
+    ("grok-build", ".cursor/skills", "docs-sync", False),
 ]
 # The user made the agent copies ten days ago: after the other packs' last update, before this one.
 COPIES_MADE_DAYS_AGO = 10
