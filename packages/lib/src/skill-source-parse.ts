@@ -26,6 +26,10 @@ export interface ParsedSkillSource {
 }
 
 const PARSE_ERROR = "Enter owner/repo, a GitHub URL, a skills.sh URL, or a local path";
+/** dotagents and the `skills` tool get only the repo from `add_skill`, so a pin would be dropped
+ * and the default branch installed in its place. */
+const PINNED_ERROR =
+  "A version or commit after @ can't be added here. Enter owner/repo for the latest";
 
 /** After an `@`, a version or a full commit pins the repo; any other text names a skill. The same
  * rule as `skill_in_the_source` in ops_install.rs. */
@@ -35,10 +39,10 @@ const PIN = /^(?:v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?|[0-9a-
  * Parses `input`, trimmed, into a `ParsedSkillSource`, or `{ error }` when
  * none of the accepted forms match. Accepted forms: `owner/repo`,
  * `owner/repo/<path>`, `owner/repo@<skill>` as the `skills` tool writes it,
- * `owner/repo@<version or commit>`, a `github.com` URL (bare, `/tree/<ref>/<path>`, or
+ * a `github.com` URL (bare, `/tree/<ref>/<path>`, or
  * `/blob/<ref>/<path>/SKILL.md`), a `skills.sh/<owner>/<repo>/<skill>` URL,
  * `git:<url>` or a `https://.../*.git` URL, and an absolute or `~/` local
- * path.
+ * path. `owner/repo@<version or commit>` gets an error of its own.
  */
 export function parseSkillSource(input: string): ParsedSkillSource | { error: string } {
   const trimmed = input.trim();
@@ -93,9 +97,7 @@ export function parseSkillSource(input: string): ParsedSkillSource | { error: st
   const atSource = trimmed.match(/^([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)@([A-Za-z0-9._+-]+)$/);
   if (atSource) {
     const [, repo, name] = atSource;
-    return PIN.test(name)
-      ? { kind: "github", repo, ref: name }
-      : { kind: "github", repo, skillName: name };
+    return PIN.test(name) ? { error: PINNED_ERROR } : { kind: "github", repo, skillName: name };
   }
 
   const bareRepo = trimmed.match(
@@ -134,7 +136,7 @@ export function toWireParsedSkillSource(
 
 /**
  * The source to reinstall `skillName` from, read from the source text an
- * installer recorded, or `null` when that text names no GitHub repo.
+ * installer recorded, or `null` when that text names no GitHub repo or pins a version.
  * dotagents records a branch as `owner/repo@main`, which reads as a skill
  * name here: refused, because a reinstall without it takes another branch.
  */
