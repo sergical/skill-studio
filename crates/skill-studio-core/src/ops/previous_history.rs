@@ -124,9 +124,288 @@ pub(super) fn guarded_inverse<'a>(
 }
 
 // A linked parent could now route the same name to a different installation.
-fn original_parent(rt: &Runtime, path: &Path) -> bool {
+pub(super) fn original_parent(rt: &Runtime, path: &Path) -> bool {
     crate::ports::confine(&rt.scope, rt.ports.fs.as_ref(), path)
         .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
+}
+
+fn split_copy_matches(
+    rt: &Runtime,
+    skill: &SkillName,
+    path: &Path,
+    id: &str,
+    copy: &serde_json::Value,
+) -> bool {
+    let Some(slot) = copy["slot"].as_str() else {
+        return false;
+    };
+    let Ok(agent) = crate::identity::AgentId::parse(slot) else {
+        return false;
+    };
+    crate::ops_split::split_target_root(rt, &RootScope::Global, &agent)
+        .is_some_and(|root| root.join(&skill.0) == path)
+        && crate::ops_install::copy_deployment_id(
+            &RootScope::Global,
+            skill,
+            path,
+            SkillDestination::PerHarness,
+            slot,
+        ) == id
+        && copy["deployment_id"] == id
+        && copy["path"] == serde_json::json!(path)
+        && copy["name"] == skill.0
+        && copy["scope"] == "global"
+        && copy["project_path"].is_null()
+        && matches!(
+            copy["destination"].as_str(),
+            Some("per_harness" | "per-harness")
+        )
+        && copy["disabled"] != true
+}
+
+// Split and its reversal leave the copy registrations in place. The
+// saved deployment, each registered agent and the shared source must agree.
+fn registered_split(rt: &Runtime, origin: &EventRecord, paths: &[PathBuf], content: &str) -> bool {
+    let Ok(copies) =
+        serde_json::from_value::<Vec<crate::dto::SplitCopy>>(origin.payload["copies"].clone())
+    else {
+        return false;
+    };
+    let home = &rt.scope.home.lexical;
+    let fs = rt.ports.fs.as_ref();
+    let lock_path = crate::lock_file::global_lock_file_path(&rt.scope);
+    if copies.len() != paths.len()
+        || !original_file(rt, &crate::ops_install::registry_path(home))
+        || !original_file(rt, &lock_path)
+    {
+        return false;
+    }
+    let Ok(registry) = crate::ops_install::read_registry_document(fs, home) else {
+        return false;
+    };
+    let Ok(lock) = crate::lock_file::read_lock_entry_value(fs, &lock_path, &origin.skill.0) else {
+        return false;
+    };
+    let source = match &lock {
+        Some(entry)
+            if entry["source"]
+                .as_str()
+                .is_some_and(|source| !source.is_empty()) =>
+        {
+            &entry["source"]
+        }
+        Some(_) => return false,
+        None => &serde_json::Value::Null,
+    };
+    copies.iter().zip(paths).all(|(copy, path)| {
+        let slot = super::harness_slot(&copy.harness);
+        let id = crate::ops_install::copy_deployment_id(
+            &RootScope::Global,
+            &origin.skill,
+            path,
+            SkillDestination::PerHarness,
+            &slot,
+        );
+        let Some(entry) = registry.get("copies").and_then(|rows| rows.get(&id)) else {
+            return false;
+        };
+        copy.path == *path
+            && original_parent(rt, path)
+            && split_copy_matches(rt, &origin.skill, path, &id, entry)
+            && entry["content_hash"] == content
+            && entry["split_source"] == *source
+    })
+}
+
+fn original_file(rt: &Runtime, file: &Path) -> bool {
+    original_parent(rt, file)
+        && crate::ports::resolve_config_link(rt.ports.fs.as_ref(), file)
+            .is_ok_and(|path| path == file)
+}
+
+fn saved_folder(rt: &Runtime, backup: &Path, entry: &crate::events::BackupEntry) -> bool {
+    entry.is_dir
+        && entry.fingerprint.is_some()
+        && crate::events::fingerprint_path(rt.ports.fs.as_ref(), &backup.join(&entry.relative))
+            .is_ok_and(|hash| hash == entry.fingerprint)
+}
+
+// A Split exchanges a shared folder and its links for real copies. A
+// copy can occupy the very slot to which a link must return. Retry does
+// only the unfinished work, but the next reversal needs the whole set.
+pub(super) struct SplitRestore {
+    pub work: serde_json::Value,
+    pub reverse: serde_json::Value,
+}
+
+pub(super) fn split_restore(
+    rt: &Runtime,
+    previous_root: &Path,
+    store: &dyn HistoryStore,
+    origin: &EventRecord,
+    row: &EventRecord,
+    retry: bool,
+) -> Option<SplitRestore> {
+    use crate::events::{
+        fingerprint_path, link_fingerprint, parse_restore_links, parse_restore_remove_copies,
+        restore_backup_inverse, restore_backup_inverse_with_links, with_remove_copies,
+        with_remove_links, with_write_back,
+    };
+    use serde_json::json;
+
+    let saved = origin.inverse.as_ref()?;
+    let inverse = row.inverse.as_ref()?;
+    let (shared, Some(hash), None) = parse_restore_backup_inverse(saved)? else {
+        return None;
+    };
+    let before = Fingerprint::parse(&hash).ok()?;
+    let home = &rt.scope.home.lexical;
+    if [origin, row].iter().any(|event| {
+        event.scope.as_deref() != Some("global")
+            || event.project_path.is_some()
+            || event.harness.is_some()
+            || !event.payload["agent_off"].is_null()
+    }) || shared != home.join(UNIVERSAL_ROOT_RELATIVE).join(&row.skill.0)
+        || origin.payload["from"] != saved["path"]
+        || !original_global_copy(rt, origin, &shared)
+        || !original_parent(rt, &shared)
+    {
+        return None;
+    }
+    let copies = parse_restore_remove_copies(saved)
+        .into_iter()
+        .map(|(path, hash)| Some((path, Fingerprint::parse(&hash).ok()?)))
+        .collect::<Option<Vec<_>>>()?;
+    let paths: Vec<_> = copies.iter().map(|(path, _)| path.clone()).collect();
+    let links = parse_restore_links(saved);
+    let link_paths: Vec<_> = links.iter().map(|(path, _)| path).collect();
+    let undo = with_remove_copies(
+        restore_backup_inverse_with_links(&shared, Some(&before), None, &links),
+        &copies,
+    );
+    let redo = with_remove_links(
+        with_write_back(restore_backup_inverse(&shared, None, Some(&before)), &paths),
+        &links,
+    );
+    let restoring_shared = *inverse == undo;
+    if *saved != undo
+        || (!restoring_shared && *inverse != redo)
+        || paths.is_empty()
+        || paths.iter().collect::<HashSet<_>>().len() != paths.len()
+        || link_paths.iter().collect::<HashSet<_>>().len() != links.len()
+        || origin.payload["links"] != json!(link_paths)
+    {
+        return None;
+    }
+
+    let dir = row.backup_dir.as_deref()?;
+    let manifest = store.read_manifest(dir).ok()?;
+    let fs = rt.ports.fs.as_ref();
+    let entry = |path: &Path| manifest.entries.iter().find(|e| e.original == path);
+    let backup = previous_root.join(dir);
+    let original = entry(&shared)?;
+    // Earlier Redos also backed up the slots a copy would occupy. Their
+    // links come from the literal targets, never from file backups.
+    if manifest
+        .entries
+        .iter()
+        .any(|e| e.original != shared && !paths.contains(&e.original))
+    {
+        return None;
+    }
+    let sample = if restoring_shared {
+        if original.fingerprint.as_ref() != Some(&before) || !saved_folder(rt, &backup, original) {
+            return None;
+        }
+        original
+    } else {
+        if original.fingerprint.is_some() {
+            return None;
+        }
+        for (path, expected) in &copies {
+            let copy = entry(path)?;
+            if copy.fingerprint.as_ref() != Some(expected) || !saved_folder(rt, &backup, copy) {
+                return None;
+            }
+        }
+        entry(paths.first()?)?
+    };
+    let ctx = OpContext::uncancellable(crate::identity::CorrelationId(row.id.0.clone()));
+    let content = super::skill_content_hash(fs, &ctx, &backup.join(&sample.relative)).ok()?;
+    if !registered_split(rt, origin, &paths, &content) {
+        return None;
+    }
+
+    let roots = super::skills_folders(rt);
+    let mut remaining_links = Vec::new();
+    let mut remaining_copies = Vec::new();
+    let mut write_back = Vec::new();
+    let mut work = inverse.clone();
+    let live = fingerprint_path(fs, &shared).ok()?;
+    if live.as_ref() != (!restoring_shared).then_some(&before) {
+        if !retry || live.as_ref() != restoring_shared.then_some(&before) {
+            return None;
+        }
+        work["post_fingerprint"] = inverse["pre_fingerprint"].clone();
+    }
+    for (link, target) in &links {
+        let parent = link.parent()?;
+        if !original_parent(rt, link)
+            || link.file_name() != shared.file_name()
+            || !roots.iter().any(|(scope, kind, root)| {
+                *scope == RootScope::Global
+                    && root == parent
+                    && matches!(kind, RootKind::Harness(_) | RootKind::Legacy(_))
+            })
+            || crate::fsops::join_lexical(parent, target) != shared
+        {
+            return None;
+        }
+    }
+    for path in paths
+        .iter()
+        .chain(link_paths.into_iter().filter(|p| !paths.contains(p)))
+    {
+        let live = fingerprint_path(fs, path).ok()?;
+        let link = links.iter().find(|(p, _)| p == path);
+        let copy = copies.iter().find(|(p, _)| p == path);
+        let linked = link.map(|(_, target)| link_fingerprint(target));
+        let copied = copy.map(|(_, fingerprint)| fingerprint);
+        let (start, end) = if restoring_shared {
+            (copied, linked.as_ref())
+        } else {
+            (linked.as_ref(), copied)
+        };
+        if live.as_ref() != start && !(retry && (live.is_none() || live.as_ref() == end)) {
+            return None;
+        }
+        if restoring_shared {
+            if let Some(copy) = copy.filter(|_| live.as_ref() == copied) {
+                remaining_copies.push(copy.clone());
+            }
+        } else {
+            if let Some(link) = link.filter(|_| live == linked) {
+                remaining_links.push(link.clone());
+            }
+            if copy.is_some() && live.as_ref() != copied {
+                write_back.push(path.clone());
+            }
+        }
+    }
+    if retry {
+        let obj = work.as_object_mut()?;
+        obj.remove("remove_copies");
+        obj.remove("remove_links");
+        obj.remove("write_back");
+        work = with_remove_copies(
+            with_remove_links(with_write_back(work, &write_back), &remaining_links),
+            &remaining_copies,
+        );
+    }
+    Some(SplitRestore {
+        work,
+        reverse: if restoring_shared { redo } else { undo },
+    })
 }
 
 // A split update changes only the content hash of each registered copy
@@ -185,35 +464,13 @@ fn split_update_matches(
     }
     for (edit, &path) in edits.iter().zip(paths) {
         let copy = &edit["previous"];
-        let Some(slot) = copy["slot"].as_str() else {
+        let Some(id) = edit["id"].as_str() else {
             return false;
         };
-        let Ok(agent) = crate::identity::AgentId::parse(slot) else {
-            return false;
-        };
-        let id = crate::ops_install::copy_deployment_id(
-            &RootScope::Global,
-            &origin.skill,
-            path,
-            SkillDestination::PerHarness,
-            slot,
-        );
-        if crate::ops_split::split_target_root(rt, &RootScope::Global, &agent)
-            .is_none_or(|root| root.join(name) != *path)
+        if !split_copy_matches(rt, &origin.skill, path, id, copy)
             || edit["root"] != serde_json::json!(home)
             || edit["key"] != "copies"
-            || edit["id"] != id
-            || copy["deployment_id"] != id
-            || copy["path"] != serde_json::json!(path)
-            || copy["name"] != *name
-            || copy["scope"] != "global"
-            || !copy["project_path"].is_null()
-            || !matches!(
-                copy["destination"].as_str(),
-                Some("per_harness" | "per-harness")
-            )
             || copy["split_source"] != source
-            || copy["disabled"] == true
             || !only_hash_changed(edit, "content_hash")
         {
             return false;
@@ -317,10 +574,6 @@ fn folder_inverse(
         .chain(links.iter().chain(&remove).map(|(p, _)| p))
         .collect();
     let fs = rt.ports.fs.as_ref();
-    let original_file = |file: &Path| {
-        original_parent(rt, file)
-            && crate::ports::resolve_config_link(fs, file).is_ok_and(|path| path == file)
-    };
     if distinct.len() != 1 + copies.len() + links.len() + remove.len()
         || distinct
             .iter()
@@ -357,8 +610,8 @@ fn folder_inverse(
             let paths = std::iter::once(&path)
                 .chain(copies.iter().map(|(p, _)| p))
                 .collect::<Vec<_>>();
-            return original_file(&crate::ops_install::registry_path(home))
-                && original_file(&crate::lock_file::global_lock_file_path(&rt.scope))
+            return original_file(rt, &crate::ops_install::registry_path(home))
+                && original_file(rt, &crate::lock_file::global_lock_file_path(&rt.scope))
                 && split_update_matches(rt, origin, inverse, &paths);
         }
         if !copies.is_empty() {
@@ -427,7 +680,7 @@ fn folder_inverse(
             };
             slots_match
                 && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
-                && original_file(&lock.path)
+                && original_file(rt, &lock.path)
                 && lock.version == 3
                 && lock.skill == *name
                 && lock
@@ -463,7 +716,7 @@ fn folder_inverse(
                 })
             };
             inverse["lock_row_undo"].is_null()
-                && original_file(&crate::ops_install::registry_path(home))
+                && original_file(rt, &crate::ops_install::registry_path(home))
                 && (!update || copies.is_empty())
                 && count("registry_undo") == Some(1)
                 && edit["root"] == serde_json::json!(home)
@@ -1307,6 +1560,16 @@ pub fn previous_history_refusal(
         }
     } else if !owns_backup(previous, row)? {
         return Ok(Some(READ_ONLY));
+    } else if origin.kind() == Some(EventKind::Split) {
+        if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
+            return Ok(Some(reason));
+        }
+        let retry = history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
+        return Ok(
+            split_restore(rt, previous_root, previous, &origin, row, retry)
+                .is_none()
+                .then_some("The shared skill, its copies, links or backups could not be verified."),
+        );
     } else if matches!(
         origin.kind(),
         Some(EventKind::InvocationChange | EventKind::ListingSettingChange)
@@ -1722,12 +1985,7 @@ pub(super) fn verify_folders(
         let saved = entry.fingerprint.as_ref().map(Fingerprint::bare_hex);
         if saved.is_some() != pre.is_some()
             || (&path == p && saved != pre.as_deref())
-            || (saved.is_some()
-                && (!entry.is_dir
-                    || crate::events::fingerprint_path(
-                        fs,
-                        &previous_root.join(dir).join(&entry.relative),
-                    )? != entry.fingerprint))
+            || (saved.is_some() && !saved_folder(rt, &previous_root.join(dir), entry))
         {
             return Err(refused());
         }
