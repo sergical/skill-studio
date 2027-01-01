@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use skill_studio_core::agent::copy_ref::copy_ref;
 use skill_studio_core::agent::skill_lists::ListedAs;
 use skill_studio_core::agent::usage::UsageAnswer;
 use skill_studio_core::agent::usage_compare::{SkillCompare, UsageAdvice};
@@ -88,7 +89,7 @@ pub(super) fn scan_text(inventory: &Inventory, asked: bool, view: &View<'_>) -> 
                 let _ = writeln!(
                     out,
                     "    {}",
-                    view.style.dim(&format!("--id {}", copy.id.as_str()))
+                    view.style.dim(&format!("--ref {}", copy_ref(&copy.id)))
                 );
             }
             out.push_str(&more(view.style, shown, skill.deployments.len()));

@@ -17,8 +17,9 @@ Run `skill-studio <command> --help` for each command's flags.
   agents can follow each link before removing a copy.
 - `park` and `unpark` take up to 100 skill names in one call, and so does
   `remove --json`. When a name matches more than one copy, the command names
-  each copy and exits 2; run it again with `--id`. `scan` prints the id of
-  each copy. `remove --json` also takes the place, as in `--where global`.
+  each copy and exits 2; run it again with `--ref` and the ref of one. `scan
+  --skill <name>` prints the ref of each copy. `remove --json` also takes the place, as in
+  `--where global`.
 - Repeating `park` on a copy already parked returns its parked path and
   `already_parked: true` with `--json=full`, and lists the skill under
   `unchanged` with `--json`. Only a copy moved by this request gets a new event id.
@@ -251,7 +252,7 @@ under `skipped` or `warnings`.
 `turn-off --json` asks for `--confirm` only for a shared settings file. It can
 split a shared skill without asking, as the MCP tool does, because `undo` puts
 it back. The text and `--json=full` ask first. `split --json` gives every agent
-that reads the skill its own copy; to choose the agents, use `--deployment-id`
+that reads the skill its own copy; to choose the agents, use `--ref`
 and `--harness` with the text or `--json=full`. `fix --all` fixes every skill
 that has a problem.
 

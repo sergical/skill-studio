@@ -317,9 +317,9 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
     ) {
         (0, 0) => {}
         (0, 1) => row("Turn it on again", "unpark"),
-        (0, _) => row("IDs of its copies, for unpark --id", "scan --skill"),
+        (0, _) => row("Refs of its copies, for unpark --ref", "scan --skill"),
         (1, _) => row("Turn it off for all agents", "park"),
-        _ => row("IDs of its copies, for park --id", "scan --skill"),
+        _ => row("Refs of its copies, for park --ref", "scan --skill"),
     }
     if !skill.mentions.is_empty() || !skill.mentioned_by.is_empty() || !skill.dependents.is_empty()
     {

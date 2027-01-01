@@ -211,7 +211,7 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
             home.path(),
             &[
                 "split",
-                "--deployment-id",
+                "--ref",
                 &deployment("universal"),
                 "--harness",
                 "codex",
@@ -220,7 +220,7 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
             ],
         );
         let split_id = split["event_id"].as_str().unwrap();
-        cli(home.path(), &["park", "--id", &deployment("pi")]);
+        cli(home.path(), &["park", "--ref", &deployment("pi")]);
         assert!(!shared.exists());
         let conn =
             rusqlite::Connection::open(home.path().join(".skill-studio/history/events.sqlite3"))

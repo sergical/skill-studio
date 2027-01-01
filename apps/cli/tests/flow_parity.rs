@@ -2410,7 +2410,7 @@ esac
                 (vec!["park", "gamma"], json!({"skills":["gamma"]}))
             } else {
                 (
-                    vec!["park", "--id", live.as_str()],
+                    vec!["park", "--ref", live.as_str()],
                     json!({"skills":[live]}),
                 )
             };
@@ -2428,7 +2428,7 @@ esac
             assert_eq!(f.events(), before);
             let id = f.deployment("parked");
             f.write(
-                &["unpark", "--id", &id],
+                &["unpark", "--ref", &id],
                 "unpark",
                 "unpark",
                 &json!({"skills":[id]}),
@@ -2472,7 +2472,7 @@ esac
                     ("turn-on", "turn_on", "turn_on_for_agent", false),
                 ] {
                     let answer = f.write(
-                        &[args, "--id", &id, "--agent", agent],
+                        &[args, "--ref", &id, "--agent", agent],
                         tool,
                         operation,
                         &input,
@@ -2706,7 +2706,7 @@ esac
             undo_fixtures::stuck_plan(f.home.path(), foreign.path());
             let id = f.deployment("universal");
             let remove = |expect_ok: bool| {
-                let args = ["remove", "--id", id.as_str()];
+                let args = ["remove", "--ref", id.as_str()];
                 let input = json!({"skills":["gamma"],"where":"global"});
                 if expect_ok {
                     f.write(&args, "remove", "remove", &input)
@@ -2862,7 +2862,7 @@ esac
             } else {
                 let id = f.deployment("universal");
                 let preview = f.call(
-                    &["preview-repair", "--deployment-id", &id],
+                    &["preview-repair", "--ref", &id],
                     "preview_frontmatter_repair",
                     "preview_frontmatter_repair",
                     &json!({"deployment_id":id}),

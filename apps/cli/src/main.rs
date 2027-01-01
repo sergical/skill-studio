@@ -60,6 +60,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
+use skill_studio_core::agent::copy_ref::{copy_ref, looks_like_copy_ref, resolve_copy};
 use skill_studio_core::agent::export_pack::{export_pack, ExportPackRequest};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
 use skill_studio_core::agent::history::HistoryRequest;
@@ -225,7 +226,7 @@ enum Command {
     /// List installed skills with their source and number of copies.
     ///
     /// Shows 10 skills; --limit shows more. Add --skill to see where each copy
-    /// of one skill is, with its id.
+    /// of one skill is, with its ref.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
@@ -452,7 +453,7 @@ enum Command {
             long = "where",
             value_name = "PLACE",
             requires = "json",
-            conflicts_with = "id"
+            conflicts_with = "copy"
         )]
         place: Option<String>,
         #[command(flatten)]
@@ -716,17 +717,18 @@ enum Command {
         /// shared copy gets its own.
         #[arg(
             value_name = "SKILL",
-            required_unless_present = "deployment_id",
-            conflicts_with = "deployment_id",
+            required_unless_present = "copy",
+            conflicts_with = "copy",
             requires = "json"
         )]
         skills: Vec<String>,
-        /// Universal deployment to split, as printed by `scan`.
-        #[arg(long)]
-        deployment_id: Option<String>,
+        /// Shared copy to split: its ref, as scan and show --json print it,
+        /// or its full ID.
+        #[arg(long = "ref", value_name = "REF")]
+        copy: Option<String>,
         /// A harness that keeps the skill. Repeat for more than one. Needs
         /// the text or --json=full.
-        #[arg(long = "harness", requires = "deployment_id")]
+        #[arg(long = "harness", requires = "copy")]
         harnesses: Vec<String>,
         #[command(flatten)]
         write: WriteArgs,
@@ -762,9 +764,10 @@ enum Command {
     PreviewRepair {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Deployment to repair.
-        #[arg(long)]
-        deployment_id: String,
+        /// Copy to repair: its ref, as scan and show --json print it, or its
+        /// full ID.
+        #[arg(long = "ref", value_name = "REF")]
+        copy: String,
         #[arg(long)]
         json: bool,
     },
@@ -881,29 +884,22 @@ enum Command {
     },
 }
 
-/// The copy `park`, `unpark` and `remove` act on: a skill name, or the id
-/// `scan` prints when the name matches more than one copy.
-#[derive(clap::Args)]
+/// The one copy a change acts on: by skill name, or by the ref or full ID of
+/// the copy when the name matches more than one.
 struct TargetArgs {
-    /// Name of the skill.
-    #[arg(required_unless_present = "id", conflicts_with = "id")]
     skill: Option<String>,
-    /// Id of one copy, as printed by `scan`. Use it when the name matches
-    /// more than one copy.
-    // `--deployment-id` is the flag's name before names were accepted;
-    // scripts and the test suite still pass it.
-    #[arg(long, alias = "deployment-id")]
-    id: Option<String>,
+    copy: Option<String>,
 }
 
 #[derive(clap::Args)]
 struct BatchTargets {
     /// Skills to change. With compact --json, also a copy's ref.
-    #[arg(required_unless_present = "id", conflicts_with = "id")]
+    #[arg(required_unless_present = "copy", conflicts_with = "copy")]
     skills: Vec<String>,
-    /// Id of one copy, as printed by scan.
-    #[arg(long, alias = "deployment-id")]
-    id: Option<String>,
+    /// One copy, when a name matches several: its ref, as scan and show
+    /// --json print it, or its full ID.
+    #[arg(long = "ref", value_name = "REF")]
+    copy: Option<String>,
 }
 
 #[derive(clap::Subcommand)]
@@ -1392,7 +1388,7 @@ impl WriteArgs {
 impl BatchTargets {
     /// Every named skill, or the one copy.
     fn skills(self) -> Vec<String> {
-        self.id.map_or(self.skills, |id| vec![id])
+        self.copy.map_or(self.skills, |copy| vec![copy])
     }
 
     /// The one skill or copy that the text and the envelope of `turn-off`
@@ -1400,7 +1396,7 @@ impl BatchTargets {
     fn one(self) -> TargetArgs {
         TargetArgs {
             skill: only_skill(self.skills),
-            id: self.id,
+            copy: self.copy,
         }
     }
 }
@@ -1654,11 +1650,9 @@ fn dispatch(cli: Cli) -> ExitCode {
             json,
         } => run_capabilities(&scope, harnesses, observe, tools, json, time),
         Command::Harnesses { scope, json } => run_harnesses(&scope, json, time),
-        Command::PreviewRepair {
-            scope,
-            deployment_id,
-            json,
-        } => run_preview_repair(&scope, &deployment_id, json, time),
+        Command::PreviewRepair { scope, copy, json } => {
+            run_preview_repair(&scope, &copy, json, time)
+        }
         Command::ApplyRepair {
             scope,
             preview_json,
@@ -2005,10 +1999,10 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Split {
             scope,
             skills,
-            deployment_id,
+            copy,
             harnesses,
             write,
-        } => run_split(&scope, skills, deployment_id, &harnesses, write, time),
+        } => run_split(&scope, skills, copy, &harnesses, write, time),
         Command::Unpark {
             scope,
             target,
@@ -2575,7 +2569,7 @@ fn run_harnesses(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
     })
 }
 
-fn run_preview_repair(scope: &ScopeArgs, deployment_id: &str, json: bool, time: bool) -> ExitCode {
+fn run_preview_repair(scope: &ScopeArgs, copy: &str, json: bool, time: bool) -> ExitCode {
     let rt = match build_runtime::<skill_studio_core::dto::FrontmatterRepairPreview>(
         scope,
         Operation::PreviewFrontmatterRepair,
@@ -2585,7 +2579,7 @@ fn run_preview_repair(scope: &ScopeArgs, deployment_id: &str, json: bool, time: 
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let deployment_id = match DeploymentId::parse(deployment_id) {
+    let deployment_id = match copy_id(&rt, &ctx, copy) {
         Ok(id) => id,
         Err(err) => {
             let envelope =
@@ -3243,9 +3237,22 @@ impl TargetKind<'_> {
     }
 }
 
-/// Turns `--id`, or a skill name, into the id of the one copy to act on.
+/// The full ID of the copy that `--ref` names, by its ref or its full ID.
+fn copy_id(rt: &Runtime, ctx: &OpContext, input: &str) -> Result<DeploymentId, CoreError> {
+    if !looks_like_copy_ref(input) {
+        return DeploymentId::parse(input);
+    }
+    let every = ScanRequest {
+        timings: false,
+        ..Default::default()
+    };
+    let inventory = ops::scan(rt, ctx, &every)?;
+    resolve_copy(&inventory, input).map(|(_, copy)| copy.id.clone())
+}
+
+/// Turns `--ref`, or a skill name, into the id of the one copy to act on.
 /// A name that matches more than one copy is an `ambiguous_target` error
-/// whose message lists each match's path and id.
+/// whose message lists each match's path and ref.
 fn resolve_target(
     rt: &Runtime,
     ctx: &OpContext,
@@ -3253,8 +3260,8 @@ fn resolve_target(
     kind: TargetKind<'_>,
 ) -> Result<DeploymentId, skill_studio_core::CoreError> {
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-    if let Some(id) = &target.id {
-        return DeploymentId::parse(id);
+    if let Some(copy) = &target.copy {
+        return copy_id(rt, ctx, copy);
     }
     let name = target.skill.as_deref().unwrap_or_default();
     let inventory = ops::scan(
@@ -3295,12 +3302,12 @@ fn resolve_target(
         [only] => Ok(only.id.clone()),
         several => {
             let mut message =
-                format!("{name} has more than one copy. Pass --id with one of these ids:");
+                format!("{name} has more than one copy. Pass --ref with one of these refs:");
             for deployment in several {
                 message.push_str("\n  ");
                 message.push_str(&deployment.path.display().to_string());
-                message.push_str("  id ");
-                message.push_str(deployment.id.as_str());
+                message.push_str("  ref ");
+                message.push_str(&copy_ref(&deployment.id));
             }
             Err(skill_studio_core::CoreError::new(
                 skill_studio_core::ErrorCode::AmbiguousTarget,
@@ -3368,7 +3375,7 @@ fn run_park_targets(
             scope,
             &TargetArgs {
                 skill: target.skills.first().cloned(),
-                id: target.id.clone(),
+                copy: target.copy.clone(),
             },
             json,
             time,
@@ -3435,7 +3442,7 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
 fn run_split(
     scope: &ScopeArgs,
     skills: Vec<String>,
-    deployment_id: Option<String>,
+    copy: Option<String>,
     harnesses: &[String],
     write: WriteArgs,
     time: bool,
@@ -3447,7 +3454,7 @@ fn run_split(
             );
         }
         let request = SplitSkillsRequest {
-            skills: deployment_id.map_or(skills, |id| vec![id]),
+            skills: copy.map_or(skills, |copy| vec![copy]),
             detail: write.format.detail.unwrap_or_default(),
             dry_run: write.dry_run,
         };
@@ -3456,9 +3463,9 @@ fn run_split(
     }
     let json = write.envelope((!skills.is_empty()).then_some("Naming a skill to split"));
     if harnesses.is_empty() {
-        refuse_arguments("--deployment-id requires --harness, or compact --json");
+        refuse_arguments("--ref requires --harness, or compact --json");
     }
-    let deployment_id = deployment_id.unwrap_or_default();
+    let copy = copy.unwrap_or_default();
     let rt = match build_runtime_write::<skill_studio_core::dto::SplitOutcome>(
         scope,
         Operation::Split,
@@ -3468,7 +3475,7 @@ fn run_split(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let parsed = DeploymentId::parse(&deployment_id).and_then(|deployment_id| {
+    let parsed = copy_id(&rt, &ctx, &copy).and_then(|deployment_id| {
         let harnesses = harnesses
             .iter()
             .map(|raw| AgentId::parse_harness(raw))
@@ -3504,7 +3511,7 @@ fn run_unpark_targets(
             scope,
             &TargetArgs {
                 skill: target.skills.first().cloned(),
-                id: target.id.clone(),
+                copy: target.copy.clone(),
             },
             json,
             time,
@@ -4407,8 +4414,8 @@ fn run_turn_off(
         return finish(&envelope, json, time, |envelope| {
             output::print_data(envelope, None, |check, view| {
                 let name = target.skill.as_deref().unwrap_or("this skill");
-                let picked = match (&target.skill, &target.id) {
-                    (_, Some(id)) => format!("--id {}", text::shell_word(id)),
+                let picked = match (&target.skill, &target.copy) {
+                    (_, Some(copy)) => format!("--ref {}", text::shell_word(copy)),
                     (Some(skill), None) => text::shell_word(skill),
                     (None, None) => String::new(),
                 };

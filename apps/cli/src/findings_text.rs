@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
+use skill_studio_core::agent::copy_ref::copy_ref;
 use skill_studio_core::dto::{
     ConflictReport, DeploymentDto, Diagnosis, Issue, IssueKind, Severity, SkillIssues,
     SkillsByProblem,
@@ -303,13 +304,13 @@ fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Optio
             "Install the skill it names, or change the line. Every skill it names: {}",
             command(&format!("links {name}"))
         )),
-        // By id: the name can match another copy from another source.
+        // By ref: the name can match another copy from another source.
         IssueKind::ReportedSource => {
             let advice = "Do not use it until you have checked what it does, or remove it";
             Some(match copy.filter(|copy| copy.removable()) {
                 Some(copy) => format!(
                     "{advice}: {}",
-                    command(&format!("remove --id {}", shell_word(copy.id.as_str())))
+                    command(&format!("remove --ref {}", copy_ref(&copy.id)))
                 ),
                 None => format!("{advice}."),
             })

@@ -28,7 +28,7 @@ npx -y skill-studio@latest turn-off example-review --agent cursor --dry-run
 npx -y skill-studio@latest turn-off example-review --agent cursor --confirm
 ```
 
-Run `scan` to check the parked copy and the active ones. For a skill that already has separate copies, use `park --id` or `unpark --id` with the chosen copy's ID. Use `restore --event-id` to undo the split itself.
+Run `scan` to check the parked copy and the active ones. For a skill that already has separate copies, use `park --ref` or `unpark --ref` with the chosen copy's ref. Use `restore --event-id` to undo the split itself.
 
 ## MCP
 

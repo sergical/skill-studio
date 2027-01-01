@@ -179,7 +179,7 @@ fn home_flag_writes_nothing_outside_the_given_directory() {
         "preview-repair",
         "--home",
         home.to_str().unwrap(),
-        "--deployment-id",
+        "--ref",
         &deployment_id,
         "--json",
     ]);

@@ -86,10 +86,10 @@ To use the skill again, or to undo a park:
 npx skill-studio@latest unpark my-skill
 ```
 
-If more than one copy has the same name, the CLI lists each copy with its path and id. Run the command again with the id:
+If more than one copy has the same name, the CLI lists each copy with its path and its ref, a short code. Run the command again with the ref:
 
 ```sh
-npx skill-studio@latest park --id <id>
+npx skill-studio@latest park --ref <ref>
 ```
 
 ## Turn a skill off

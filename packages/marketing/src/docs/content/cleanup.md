@@ -13,11 +13,11 @@ You need write access to change files. Removing a managed skill needs its instal
 
 ## CLI
 
-Start with `npx -y skill-studio@latest diagnose`. For an opening YAML repair, copy the deployment ID from `scan` and use it in place of `DEPLOYMENT_ID`. Use `jq` to extract the preview data. Check the diff in the file before you apply it.
+Start with `npx -y skill-studio@latest diagnose`. For a skill whose opening YAML does not load, look at the files that `fix` would change, then repair it.
 
 ```sh
-npx -y skill-studio@latest preview-repair --deployment-id DEPLOYMENT_ID --json | jq .data > repair.json
-npx -y skill-studio@latest apply-repair --preview-json repair.json
+npx -y skill-studio@latest fix fixture-greeting --dry-run --json
+npx -y skill-studio@latest fix fixture-greeting
 ```
 
 For a single unambiguous skill name, the following commands show the park and remove paths. The second command reverses the first. The last command reverses the remove if it is the latest change.
@@ -39,4 +39,4 @@ Use `overview` or `skill` to find a broken skill, then `fix` with `{"skills":["f
 
 Run the scan again. A repair should clear its finding. A parked skill should be shown as parked. A removed skill should leave the installed list, then reappear after restore. In the fixture run, unpark printed `Turned on again.` followed by the restored path.
 
-If a name matches multiple copies, take the ID from `scan` and pass `--id` to park or unpark, or the copy's `ref` (from MCP `skill`) in `skills` to the MCP tool. History restore can refuse if later edits changed the target or if its backup expired. Skill Studio keeps the newest 20 completed backups per target and backups younger than 30 days.
+If a name matches multiple copies, take the copy's ref from `scan` and pass it with `--ref` to park, unpark or remove. In MCP, take the `ref` from `skill` and pass it in `skills`. History restore can refuse if later edits changed the target or if its backup expired. Skill Studio keeps the newest 20 completed backups per target and backups younger than 30 days.
