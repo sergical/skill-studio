@@ -18,6 +18,7 @@ import type { Toast, TrackedProjects, SkillSnapshot, SkillHistory } from "@skill
 import type {
   ListingReport,
   UsageAnswer,
+  EvalScore,
   SessionActionReport,
   SkillSessionsReport,
   SkillSessionsRequest,
@@ -45,6 +46,7 @@ import {
   skillListing,
   skillUsageCompare,
   sessionActions,
+  skillEvalScores,
   skillSessions,
   packRemove,
   packRestore,
@@ -406,6 +408,8 @@ interface AppState extends SkillCommands {
   refreshListing: (request: ListingRequest) => void;
   /** Per-session listing states and uses, rolled up per skill. Reads only. */
   sessionsReports: Record<string, ReportRead<SkillSessionsReport>>;
+  /** Saved eval scores of a skill, the newest per model. Reads only. */
+  readEvalScores: (name: string, path: string) => Promise<EvalScore[]>;
   readSessionActions: (
     harness: string,
     request: SkillSessionsRequest,
@@ -747,6 +751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
   sessionsReports: {},
+  readEvalScores: (name, path) => withCommandMessage(skillEvalScores(name, path)),
   readSessionActions: (harness, request) => withCommandMessage(sessionActions(harness, request)),
   readSkillSessions: (request) => withCommandMessage(skillSessions(request)),
   refreshSkillSessions: (request) => {

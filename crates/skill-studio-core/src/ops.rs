@@ -7514,6 +7514,24 @@ fn restore_event_body(
         .is_some_and(|row| row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter));
     let published_retry = current.is_some()
         && previous_history::published_retry(session.store.as_ref(), &target, repair)?;
+    let split_reverse = if let Some(split) = origin
+        .as_ref()
+        .filter(|event| current.is_some() && event.kind() == Some(crate::events::EventKind::Split))
+    {
+        let plan = previous_history::split_restore(
+            rt,
+            &rt.scope.history_root,
+            session.store.as_ref(),
+            split,
+            &target,
+            published_retry,
+        )
+        .ok_or_else(|| CoreError::restore_conflict("The split copies or their backups changed."))?;
+        recovered_inverse = plan.work;
+        Some(plan.reverse)
+    } else {
+        None
+    };
     let older_folder = current.is_some()
         && matches!(
             origin.as_ref().and_then(crate::events::EventRecord::kind),
@@ -7521,6 +7539,7 @@ fn restore_event_body(
                 crate::events::EventKind::Remove
                     | crate::events::EventKind::Update
                     | crate::events::EventKind::Install
+                    | crate::events::EventKind::Split
             )
         );
     let older_listing = current.is_some()
@@ -7530,7 +7549,7 @@ fn restore_event_body(
     let older_paths = older_folder
         || older_listing
         || (current.is_some() && recovered_inverse["invocation_files"] == true);
-    if older_folder {
+    if older_folder && split_reverse.is_none() {
         previous_history::verify_folders(
             rt,
             &rt.scope.history_root,
@@ -7540,7 +7559,7 @@ fn restore_event_body(
             published_retry,
         )?;
     }
-    if older_paths && published_retry {
+    if older_paths && published_retry && split_reverse.is_none() {
         recovered_inverse = recover_saved_entries(
             &mut live,
             session.store.as_ref(),
@@ -7786,7 +7805,10 @@ fn restore_event_body(
         (&original_manifest, target.backup_dir.as_deref())
     {
         for other in &original_manifest.entries {
-            if !restores_extra_path(&other.original, inverse, &write_back, &dotagents_paths) {
+            // Split handles each agent slot as a copy or a literal link.
+            if split_reverse.is_some()
+                || !restores_extra_path(&other.original, inverse, &write_back, &dotagents_paths)
+            {
                 continue;
             }
             if other.fingerprint.is_none() {
@@ -7859,7 +7881,9 @@ fn restore_event_body(
     restore_backup_targets.extend(extra_plans.iter().map(|(extra, _)| extra.clone()));
     // A forced write over a real folder quarantines it; the backup keeps it
     // restorable.
-    restore_backup_targets.extend(write_back.iter().cloned());
+    if split_reverse.is_none() {
+        restore_backup_targets.extend(write_back.iter().cloned());
+    }
     // Keep the registry rows from before any Git wait as the guard for the write.
     let registry_mirror = if let Some(edits) = inverse
         .get("registry_undo")
@@ -7913,7 +7937,20 @@ fn restore_event_body(
         session
             .store
             .backup_paths(&session.guard, &restore_id, &restore_backup_targets)?;
-    if older_paths && changed_since(&mut LivePaths::new(rt), inverse)?.is_some() {
+    // Unlike ordinary Undo, an older Split needs every copy for Redo,
+    // even if a folder disappeared while its backup was being made.
+    let missing_copy = split_reverse.is_some()
+        && remove_copies.iter().any(|(copy, hash)| {
+            !manifest.entries.iter().any(|entry| {
+                entry.original == *copy
+                    && entry.is_dir
+                    && entry
+                        .fingerprint
+                        .as_ref()
+                        .is_some_and(|f| f.bare_hex() == hash)
+            })
+        });
+    if missing_copy || (older_paths && changed_since(&mut LivePaths::new(rt), inverse)?.is_some()) {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "This skill changed during Restore.",
@@ -8346,6 +8383,14 @@ fn restore_event_body(
             .map_or(Ok(()), |root| ensure_dir_all(rt, &session, fs, root));
         let written = written.and_then(|()| match copy_plan {
             RestorePlan::Restore(content) => {
+                if older_folder
+                    && (!previous_history::original_parent(rt, copy)
+                        || crate::events::fingerprint_path(fs, copy)?.is_some())
+                {
+                    return Err(CoreError::restore_conflict(
+                        "The agent copy was replaced during Restore.",
+                    ));
+                }
                 let scoped = crate::ports::confine(&rt.scope, fs, copy)?;
                 apply_backup_content(rt, &session.guard, copy, &scoped, content)
             }
@@ -8354,6 +8399,7 @@ fn restore_event_body(
             }
         });
         if let Err(error) = written {
+            unrestored.extend(older_folder.then(|| copy.clone()));
             copy_errors.push(error.message);
         }
     }
@@ -8362,6 +8408,12 @@ fn restore_event_body(
     // replaced has to come back. Before the extra paths too: one of them can be
     // a user folder a forced restore backed up, which goes back last.
     for (copy, _) in &remove_copies {
+        if older_folder {
+            if previous_history::quarantine_folder(rt, &session.guard, copy, &manifest).is_err() {
+                unrestored.push(copy.clone());
+            }
+            continue;
+        }
         let Ok(facts) = fs.symlink_metadata(copy) else {
             continue;
         };
@@ -8565,32 +8617,34 @@ fn restore_event_body(
     // What only the writes above can say: the restore's own undo takes back
     // exactly the links it created and puts back exactly the rows it removed
     // and the copies it wrote, so a chain of undos replays.
-    let written_back: Vec<(PathBuf, Fingerprint)> = write_back_plans
-        .iter()
-        .filter(|(copy, _)| project_marker.as_ref() != Some(copy))
-        .filter_map(|(copy, _)| {
-            let fingerprint = crate::events::fingerprint_path(fs, copy).ok().flatten()?;
-            Some((copy.clone(), fingerprint))
-        })
-        .collect();
-    // The extra paths as this restore left them: its own undo refuses when
-    // one was edited since, like any other undo.
-    let extra_post: Vec<(PathBuf, Result<Option<Fingerprint>, CoreError>)> = extra_plans
-        .iter()
-        .filter(|(extra, _)| !dotagents_paths.contains(extra))
-        .map(|(extra, _)| {
-            // An unreadable path gets a value no live state matches, so its
-            // undo needs `force` rather than skipping the check.
-            (extra.clone(), crate::events::fingerprint_path(fs, extra))
-        })
-        .collect();
-    let mirror_patch = crate::events::with_secondary_post(
-        crate::events::with_remove_copies(
-            crate::events::with_remove_links(serde_json::json!({}), &recreated_links),
-            &written_back,
-        ),
-        &extra_post,
-    );
+    let mirror_patch = split_reverse.unwrap_or_else(|| {
+        let written_back: Vec<(PathBuf, Fingerprint)> = write_back_plans
+            .iter()
+            .filter(|(copy, _)| project_marker.as_ref() != Some(copy))
+            .filter_map(|(copy, _)| {
+                let fingerprint = crate::events::fingerprint_path(fs, copy).ok().flatten()?;
+                Some((copy.clone(), fingerprint))
+            })
+            .collect();
+        // The extra paths as this restore left them: its own undo refuses when
+        // one was edited since, like any other undo.
+        let extra_post: Vec<(PathBuf, Result<Option<Fingerprint>, CoreError>)> = extra_plans
+            .iter()
+            .filter(|(extra, _)| !dotagents_paths.contains(extra))
+            .map(|(extra, _)| {
+                // An unreadable path gets a value no live state matches, so its
+                // undo needs `force` rather than skipping the check.
+                (extra.clone(), crate::events::fingerprint_path(fs, extra))
+            })
+            .collect();
+        crate::events::with_secondary_post(
+            crate::events::with_remove_copies(
+                crate::events::with_remove_links(serde_json::json!({}), &recreated_links),
+                &written_back,
+            ),
+            &extra_post,
+        )
+    });
     let _ = session
         .store
         .patch_inverse(&session.guard, &restore_id, mirror_patch);

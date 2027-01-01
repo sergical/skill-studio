@@ -418,18 +418,18 @@ fn run_owner(
             "This host cannot run the skills CLI",
         )
     })?;
-    let (command, frozen) = if sync {
-        ("sync", "--no-frozen-lockfile")
+    // The tool refuses an option its command does not have. `install` never
+    // prompts and takes neither `-y` nor `--no-cleanup`.
+    let (command, options): (_, &[&str]) = if sync {
+        ("sync", &["--no-frozen-lockfile", "--no-cleanup", "-y"])
     } else {
-        ("install", "--frozen-lockfile")
+        ("install", &["--frozen-lockfile"])
     };
     let mut args = vec![
         crate::skills_cli_agents::SKILLS_CLI_PACKAGE.into(),
         command.into(),
-        frozen.into(),
-        "--no-cleanup".into(),
-        "-y".into(),
     ];
+    args.extend(options.iter().map(|option| (*option).to_string()));
     for name in names {
         args.extend([
             "--include".into(),

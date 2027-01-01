@@ -167,6 +167,7 @@ function App() {
         projects={snapshot?.projects}
         upstreamAhead={snapshot?.update_check.upstream_ahead}
         history={snapshot}
+        skillsRevision={skillsRevision}
         deploymentPath={view.deploymentPath}
         onBack={closeSkill}
         onRemoveComplete={closeSkill}

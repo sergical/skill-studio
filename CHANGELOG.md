@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- See if a skill still helps on each model. `skill-studio eval <skill> --prepare <folder> --model opus,sonnet --max-cost-usd 5` prints the exact Claude Code commands, a rough cost and the cap. After you run them, `skill-studio eval --save <folder>` keeps the scores with and without the skill, and `skill-studio show <skill>`, the skill’s page in the app and the MCP tool `skill` list the newest per model. Skill Studio starts no model runs and keeps no prompts or answers.
 - Ask MCP `usage` with `actions: true` and `days: 7` which skills loaded before confirmed pull requests and Git pushes in the last seven days. It reads local Claude Code and Codex history without contacting GitHub.
 - A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
 - A skill you wrote or copied can take updates from any GitHub repo, also when it has another name there: `skill-studio fork my-review --from owner/repo/skills/code-review`. Your text stays as it is, and later changes there arrive with `fork pull`. Agents do the same with `from` on the `fork` MCP tool.
@@ -16,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Forking a skill and pulling its upstream changes download all of the skill's files in one request instead of one request per file.
+- `skill-studio extras`, `outdated`, `pack list` and `pack show` print the same short JSON as the MCP tools `extras`, `check_updates` and `packs` with `--json`. Add `--detail full` for file paths, versions, copies and install commands. Scripts that read the old fields under `data` should use `--json=full`.
 - Use MCP `check_updates` with `skills: []` for every skill's status or pass a list of names to check just those skills. Both skip pack lookups. The older `outdated` tool requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `skills` with `conflicts: []` to compare every skill or pass a list of names to compare just those. Each folder appears once, grouped by identical content. The older `diagnose_conflict` tool remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `skills` with `mismatches: true` shows which agents require a request and which can load a skill automatically, including parked and disabled copies. Use `status: "mode_mismatch"` for active readers. The old `invocation_mismatches` call requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
@@ -33,12 +36,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
 - Installing, updating and removing skills.sh skills starts about half a second sooner. The app and the MCP server download the `skills` tool from npm once and run that copy instead of starting `npx` each time. `SKILL_STUDIO_AUTO_UPDATE=0` stops the download; a copy that is already there is still used.
 - In the app, a skill you remove leaves the list as soon as you confirm, and the work goes on behind the page. Removing several skills at once is one step instead of one per skill. A message says when it is done and offers Undo; a skill that could not be removed comes back, with the reason.
-- Skill Studio uses version 1.12.2 of the `skills` tool, up from 1.8.1. It fixes security problems in how downloads are unpacked. The tool refuses to update a skill from a public GitHub repo when skills.sh answers that the skill is a critical security risk; it does not ask when you turned its telemetry off. Adding a skills.sh skill by a pattern such as `core-*` is refused: name each skill. A skills.sh skill for Grok Build now goes in the shared `.agents/skills` folder, which Grok reads. Removing a skill no longer deletes a separate copy in the folder of an agent that reads the shared one, such as Cursor or Grok Build; the copy stays on the skill's page.
+- Skill Studio uses version 1.13.1 of the `skills` tool, up from 1.8.1. It fixes security problems in how downloads are unpacked. The tool refuses to update a skill from a public GitHub repo when skills.sh answers that the skill is a critical security risk; it does not ask when you turned its telemetry off. Adding a skills.sh skill by a pattern such as `core-*` is refused: name each skill. A skills.sh skill for Grok Build now goes in the shared `.agents/skills` folder, which Grok reads. Removing a skill no longer deletes a separate copy in the folder of an agent that reads the shared one, such as Cursor or Grok Build; the copy stays on the skill's page.
 
 ### Fixed
 
+- Add skill takes `owner/repo@skill`, as the `skills` tool writes it, and a skills.sh link for a skill in any folder of its repository. The link said "No SKILL.md found" unless the folder was at the top.
+- When the installer crashes partway through an MCP `remove` of many skills, the answer gives the reason once and names every skill it did not remove. Before, the reason filled the answer and pushed the names out.
 - On a network that takes connections and never answers, such as a Wi-Fi sign-in page or a VPN that is down, adding, updating or removing a skills.sh skill from the command line no longer waits 2 minutes and then fails with "timed out". Once the `skills` tool has been downloaded, it starts from npm's cache as fast as with internet. The first download still needs npm.
-- Update no longer asks about, or skips a skill for, an agent's separate copy that the update leaves alone. When a skills.sh skill is installed as links to the shared copy, the `skills` tool updates only the shared copy; a separate copy with other text in an agent's own folder, such as Claude Code's or Trae's, stays as it is. Skill Studio still asks when the skill was installed as copies, because then the tool rewrites them.
 - `skill-studio pack update` and the MCP `update` tool no longer replace an edit you save while they check for edits. They now look for edits after they record the folders, as the app does.
 - Pulling a fork's updates says "Already up to date" when only other skills in its repo changed. Before, it said it had pulled, with 0 changed, and added an entry to Activity.
 - An update that fails and changes nothing, for example with no network, no longer offers Undo. Before, Undo refused and said the file had changed. `skill-studio undo` now takes back the last change before it.
@@ -59,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
 - Undo of an older dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.
 - `skill-studio update --all` and the MCP `update` tool now install a dotagents update that only makes a script executable. An update by name also moves a pinned commit for that change. `pack list --remote` reports the update and no longer counts your own edits as upstream changes.
+- To read the rest of a long list inside an MCP or CLI row, repeat the same call with the cursor, `fields` included. Before, `packs` with `fields: ["copies"]` refused its own next page.
 
 ## v0.5.6
 

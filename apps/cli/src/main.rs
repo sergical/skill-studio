@@ -58,7 +58,9 @@ use std::sync::Arc;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
+use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
+use skill_studio_core::agent::packs::PacksRequest;
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
@@ -161,10 +163,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Prepare a Claude Code comparison or read local scores offline.
+    /// Prepare a Claude Code comparison of a skill, and keep its scores.
     ///
-    /// Use --prepare with a skill and --model to create a new plugin folder,
-    /// or --result to read existing reports. Neither mode starts a run.
+    /// --prepare makes a new plugin folder and prints the commands to run,
+    /// a rough cost and the cap. --save keeps the scores once you ran them.
+    /// --result reads any report without saving it. None of these starts a run.
     Eval(eval::Args),
     /// Show everything about one skill.
     ///
@@ -575,10 +578,7 @@ enum Command {
         #[arg(long = "skill")]
         skills: Vec<String>,
         #[command(flatten)]
-        view: ViewArgs,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        answer: AnswerArgs,
     },
     /// Update skills from where they came from.
     ///
@@ -606,7 +606,7 @@ enum Command {
         #[arg(long, conflicts_with = "method")]
         dry_run: bool,
         /// Also update skills with local edits. `undo` puts the edits back.
-        #[arg(long, conflicts_with = "method")]
+        #[arg(long)]
         overwrite_edits: bool,
         /// Also update skills from a source that is on the list of sources
         /// reported for malware.
@@ -669,21 +669,14 @@ enum Command {
     /// List your hooks, MCP servers and instruction files.
     ///
     /// Writes nothing.
-    #[command(mut_arg("cursor", |arg| arg.help("Continue from page.next (page.next_cursor with --json=full). Repeat the same scope and filters.")))]
     Extras {
         #[command(flatten)]
         scope: ScopeArgs,
-        #[command(flatten)]
-        view: ViewArgs,
         /// Show declarations for one agent (compact JSON only).
         #[arg(long, requires = "json")]
         agent: Option<String>,
-        /// Use full to include file paths and raise the compact answer limit to 32 KB.
-        #[arg(long, requires = "json", value_parser = parse_wire_name::<AnswerDetail>)]
-        detail: Option<AnswerDetail>,
-        /// Print the MCP answer with meta. Use --json=full for the original envelope.
-        #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "FORMAT")]
-        json: Option<JsonFormat>,
+        #[command(flatten)]
+        answer: AnswerArgs,
     },
     /// Show how much of each skill an agent sees: description, name or nothing.
     ///
@@ -1170,9 +1163,41 @@ struct PackArgs {
     #[arg(long)]
     remote: bool,
     #[command(flatten)]
+    answer: AnswerArgs,
+}
+
+/// Paging, detail and format of a read that also has a compact MCP answer.
+#[derive(clap::Args)]
+#[command(mut_arg("cursor", |arg| arg.help("With --json: continue from page.next (page.next_cursor with --json=full). Repeat the same scope and filters")))]
+struct AnswerArgs {
+    #[command(flatten)]
     view: ViewArgs,
-    #[arg(long)]
-    json: bool,
+    /// With compact --json: full adds paths, versions and reasons, up to 32 KB instead of 4 KB.
+    #[arg(long, requires = "json", value_parser = parse_wire_name::<AnswerDetail>)]
+    detail: Option<AnswerDetail>,
+    /// Print the answer of the matching MCP tool. Use --json=full for the original envelope.
+    #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "FORMAT")]
+    json: Option<JsonFormat>,
+}
+
+impl AnswerArgs {
+    fn is_compact(&self) -> bool {
+        matches!(self.json, Some(JsonFormat::Compact))
+    }
+
+    /// Paging for text or the envelope, and whether to print the envelope.
+    /// Refuses `--detail` and, when it is set, `compact_only`.
+    fn envelope(self, compact_only: Option<&str>) -> (ViewRequest, bool) {
+        if let Some(flag) = compact_only.or(self.detail.map(|_| "--detail")) {
+            Cli::command()
+                .error(
+                    clap::error::ErrorKind::ArgumentConflict,
+                    format!("{flag} requires compact --json"),
+                )
+                .exit();
+        }
+        (self.view.into(), self.json.is_some())
+    }
 }
 
 /// Which rows to print. JSON lists keep rows until the answer is 32 KB and
@@ -1584,30 +1609,24 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
         Command::Extras {
             scope,
-            view,
             agent,
-            detail,
-            json,
+            answer,
         } => {
-            if matches!(json, Some(JsonFormat::Compact)) {
+            if answer.is_compact() {
                 let request = ExtrasListRequest {
                     agent,
-                    detail: detail.unwrap_or_default(),
-                    limit: view.limit,
-                    cursor: view.cursor,
-                    fields: view.fields,
+                    detail: answer.detail.unwrap_or_default(),
+                    ..Default::default()
                 };
-                run_extras_json(&scope, &request, view.count_by, time)
+                CompactRead::local(&scope, Operation::Extras, answer, time).run(
+                    &("extras", &request),
+                    |rt, ctx| {
+                        skill_studio_host::agent_report_reads::extras_answer(rt, ctx, &request)
+                    },
+                )
             } else {
-                if agent.is_some() || detail.is_some() {
-                    Cli::command()
-                        .error(
-                            clap::error::ErrorKind::ArgumentConflict,
-                            "--agent and --detail require compact --json",
-                        )
-                        .exit();
-                }
-                run_extras(&scope, &view.into(), json.is_some(), time)
+                let (view, json) = answer.envelope(agent.map(|_| "--agent"));
+                run_extras(&scope, &view, json, time)
             }
         }
         Command::Links {
@@ -1764,9 +1783,8 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Outdated {
             scope,
             skills,
-            view,
-            json,
-        } => run_outdated(&scope, skills, &view.into(), json, time),
+            answer,
+        } => run_outdated(&scope, skills, answer, time),
         Command::SweepQuarantine { scope, json } => run_sweep_quarantine(&scope, json, time),
         Command::Update {
             names,
@@ -1794,6 +1812,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                         source_dir,
                         source,
                         ref_pin,
+                        overwrite_edits,
                         allow_reported_source,
                         json,
                     },
@@ -2753,8 +2772,37 @@ struct UpdateArgs<'a> {
     source_dir: Option<PathBuf>,
     source: Option<String>,
     ref_pin: Option<String>,
+    overwrite_edits: bool,
     allow_reported_source: bool,
     json: bool,
+}
+
+/// Refuses requests that would lose local edits, unless `overwrite_edits`. Each request then
+/// replaces only the folders that were checked.
+fn check_update_edits(
+    rt: &Runtime,
+    ctx: &OpContext,
+    requests: &mut [UpdateRequest],
+    overwrite_edits: bool,
+) -> Result<(), skill_studio_core::CoreError> {
+    let losses = ops::update_losses(rt, ctx, requests)?;
+    let mut edited = Vec::new();
+    for (request, loss) in requests.iter_mut().zip(losses) {
+        if !loss.reasons.is_empty() {
+            edited.push(format!("{}: {}", request.skill.0, loss.reasons.join(". ")));
+        }
+        request.expected_folders = Some(loss.folders);
+    }
+    if edited.is_empty() || overwrite_edits {
+        return Ok(());
+    }
+    Err(skill_studio_core::CoreError::new(
+        skill_studio_core::ErrorCode::DriftConflict,
+        format!(
+            "nothing was updated. {}. Add --overwrite-edits to update anyway",
+            edited.join(". ")
+        ),
+    ))
 }
 
 fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
@@ -2766,6 +2814,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         source_dir,
         source,
         ref_pin,
+        overwrite_edits,
         allow_reported_source,
         json,
     } = args;
@@ -2806,7 +2855,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         Some(path) => RootScope::Project(ProjectRef(path.clone())),
         None => RootScope::Global,
     };
-    let requests: Vec<UpdateRequest> = skills
+    let mut requests: Vec<UpdateRequest> = skills
         .into_iter()
         .map(|skill| UpdateRequest {
             skill: SkillName(skill),
@@ -2819,6 +2868,13 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
             allow_reported_source,
         })
         .collect();
+    if method != InstallMethod::Copy {
+        if let Err(err) = check_update_edits(&rt, &ctx, &mut requests, overwrite_edits) {
+            return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
+                operation, &rt.scope, &ctx, err, json, time,
+            );
+        }
+    }
     if requests.len() == 1 {
         let result = ops::update(&rt, &ctx, &requests[0]);
         let envelope = ResultEnvelope::from_result(Operation::Update, &rt.scope, &ctx, result);
@@ -3434,10 +3490,30 @@ fn run_usage_compare(
 fn run_outdated(
     scope: &ScopeArgs,
     skills: Vec<String>,
-    view: &ViewRequest,
-    json: bool,
+    answer: AnswerArgs,
     time: bool,
 ) -> ExitCode {
+    let skills: Vec<_> = skills.into_iter().map(SkillName).collect();
+    if answer.is_compact() {
+        // One verdict per named skill, or per skill when `--fields` asks for
+        // it. Otherwise only the skills and packs that need something.
+        let fields = &answer.view.fields;
+        let each = !skills.is_empty() || fields.iter().any(|field| field == "currency");
+        let by_currency = answer.view.count_by.as_deref() == Some("currency");
+        let request = CheckUpdatesRequest {
+            skills: each.then_some(skills),
+            count_by: by_currency.then_some(SkillCount::Currency),
+            detail: answer.detail.unwrap_or_default(),
+            ..Default::default()
+        };
+        return CompactRead {
+            history: true,
+            remote: true,
+            ..CompactRead::local(scope, Operation::Outdated, answer, time)
+        }
+        .check_updates(&request);
+    }
+    let (view, json) = answer.envelope(None);
     let rt = match build_runtime_write::<ops::OutdatedReport>(scope, Operation::Outdated, json) {
         Ok(rt) => rt,
         Err(code) => return code,
@@ -3447,13 +3523,13 @@ fn run_outdated(
         interrupt_flag(),
     );
     let req = ScanRequest {
-        skills: skills.into_iter().map(SkillName).collect(),
+        skills,
         timings: false,
         ..Default::default()
     };
     let result = skill_studio_host::check_for_updates(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, &req, json, time, |envelope| {
+    finish_view(&envelope, &view, &req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |report, view| {
             let known = |name: &SkillName| report.records.contains_key(&name.0);
             let missing = not_installed(&rt, &ctx, &req.skills, known, view);
@@ -4143,84 +4219,131 @@ fn run_turn_on(
     })
 }
 
-fn run_extras_json(
-    scope: &ScopeArgs,
-    request: &ExtrasListRequest,
-    count_by: Option<String>,
+/// CLI read adapter for the compact MCP answer. The tool name and the
+/// request without paging must match MCP so either can continue a page.
+struct CompactRead<'a> {
+    scope: &'a ScopeArgs,
+    project: Option<&'a std::path::Path>,
+    operation: Operation,
+    answer: AnswerArgs,
+    /// Open the change history.
+    history: bool,
+    /// Asks sources, so Ctrl-C must stop the tools it runs.
+    remote: bool,
     time: bool,
-) -> ExitCode {
-    use skill_studio_core::ErrorCode;
-    use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+}
 
-    let (raw, lease_root) = scope.resolve_with_extra_project(None);
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let (scope, result) = match read_runtime(scope, &raw, lease_root.clone(), false) {
-        Ok(mut rt) => {
-            // As in MCP, only open existing locks and flag a read through a busy writer.
-            let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
-            rt.ports.leases = leases.clone();
-            let result = skill_studio_host::agent_report_reads::extras_answer(&rt, &ctx, request)
-                .map(|mut answer| {
-                    if leases.met_busy() {
-                        answer.mark_partial(BUSY_READ_NOTE.to_owned());
-                    }
-                    answer
-                })
-                .map_err(|error| fold_error_path(error, &rt.scope));
-            (AnswerScope::of(&rt.scope.effective()), result)
-        }
-        Err(error) => {
-            let error = fold_error_path(error, &raw);
-            (
-                AnswerScope {
-                    id: skill_studio_core::ScopeId::for_canonical_home(&raw.home_root),
-                    kind: raw.kind,
-                    home: raw.home_root,
-                },
-                Err(error),
-            )
-        }
-    };
-    let timing = ctx.take_timing();
-    if let Err(error) = &result {
-        if timing.is_none() {
-            skill_studio_host::telemetry::record_early_refusal(
-                skill_studio_host::telemetry::Surface::Cli,
-                Operation::Extras,
-                &ctx.correlation_id,
-                error.code,
-            );
+impl<'a> CompactRead<'a> {
+    fn local(scope: &'a ScopeArgs, operation: Operation, answer: AnswerArgs, time: bool) -> Self {
+        Self {
+            scope,
+            project: None,
+            operation,
+            answer,
+            history: false,
+            remote: false,
+            time,
         }
     }
-    let read_error = result.as_ref().err().map(|error| error.code);
-    let partial = result.as_ref().is_ok_and(|answer| answer.partial);
-    let meta = AnswerMeta {
-        correlation_id: ctx.correlation_id.0.clone(),
-        scope,
-    };
-    let mut view = request.view();
-    view.count_by = count_by;
-    let mut answer = agent_answer(
-        result,
-        &view,
-        request.detail,
-        &("extras", request.cursor_seed()),
-        &meta,
-    );
-    // A bad view (e.g. a stale cursor) overrides even a partial read.
-    let status = if answer.is_error {
-        read_error
-            .unwrap_or(ErrorCode::InvalidRequest)
-            .exit_status()
-    } else if partial {
-        ErrorCode::Incomplete.exit_status()
-    } else {
-        0
-    };
-    answer.structured["meta"] = answer.meta;
-    output::write_json(&answer.structured);
-    print_timing(time, timing.as_ref());
-    exit_code(status)
+
+    /// The MCP `check_updates` answer, for `outdated` and `pack --remote`.
+    fn check_updates(self, request: &CheckUpdatesRequest) -> ExitCode {
+        self.run(&("check_updates", request), |rt, ctx| {
+            let git = rt.ports.spawner.clone();
+            let git = git.map(skill_studio_host::GitPackRemote::new);
+            skill_studio_host::agent_report_reads::check_updates_answer(
+                rt,
+                ctx,
+                request,
+                git.as_ref().map(|git| git as _),
+            )
+        })
+    }
+
+    fn run<T: AnswerPayload>(
+        self,
+        query: &(&str, impl serde::Serialize),
+        read: impl FnOnce(&Runtime, &OpContext) -> Result<T, skill_studio_core::CoreError>,
+    ) -> ExitCode {
+        use skill_studio_core::ErrorCode;
+        use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+
+        let (raw, lease_root) = self.scope.resolve_with_extra_project(self.project);
+        let correlation = CorrelationId(ulid::Ulid::generate().to_string());
+        let ctx = if self.remote {
+            OpContext::with_cancel(correlation, interrupt_flag())
+        } else {
+            OpContext::uncancellable(correlation)
+        };
+        let runtime = read_runtime(self.scope, &raw, lease_root.clone(), self.history);
+        let (scope, result) = match runtime {
+            Ok(mut rt) => {
+                // As in MCP, only open existing locks and flag a read through a busy writer.
+                let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
+                rt.ports.leases = leases.clone();
+                let result = read(&rt, &ctx)
+                    .map(|mut answer| {
+                        if leases.met_busy() {
+                            answer.mark_partial(BUSY_READ_NOTE.to_owned());
+                        }
+                        answer
+                    })
+                    .map_err(|error| fold_error_path(error, &rt.scope));
+                (AnswerScope::of(&rt.scope.effective()), result)
+            }
+            Err(error) => {
+                let error = fold_error_path(error, &raw);
+                (
+                    AnswerScope {
+                        id: skill_studio_core::ScopeId::for_canonical_home(&raw.home_root),
+                        kind: raw.kind,
+                        home: raw.home_root,
+                    },
+                    Err(error),
+                )
+            }
+        };
+        let timing = ctx.take_timing();
+        if let Err(error) = &result {
+            if timing.is_none() {
+                skill_studio_host::telemetry::record_early_refusal(
+                    skill_studio_host::telemetry::Surface::Cli,
+                    self.operation,
+                    &ctx.correlation_id,
+                    error.code,
+                );
+            }
+        }
+        let read_error = result.as_ref().err().map(|error| error.code);
+        let meta = AnswerMeta {
+            correlation_id: ctx.correlation_id.0.clone(),
+            scope,
+        };
+        let mut answer = agent_answer(
+            result,
+            &self.answer.view.into(),
+            self.answer.detail.unwrap_or_default(),
+            query,
+            &meta,
+        );
+        // `pack --remote` that could not check a pack is incomplete.
+        let unchecked_pack = matches!(self.operation, Operation::PackList | Operation::PackShow)
+            && answer.structured["packs_unknown"].is_u64();
+        // A bad view (e.g. a stale cursor) overrides even a partial read.
+        let status = if answer.is_error {
+            read_error
+                .unwrap_or(ErrorCode::InvalidRequest)
+                .exit_status()
+        } else if unchecked_pack || answer.structured["partial"] == true {
+            ErrorCode::Incomplete.exit_status()
+        } else {
+            0
+        };
+        answer.structured["meta"] = answer.meta;
+        output::write_json(&answer.structured);
+        print_timing(self.time, timing.as_ref());
+        exit_code(status)
+    }
 }
 
 fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
@@ -4454,10 +4577,14 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     } else {
         Operation::PackList
     };
+    if args.answer.is_compact() {
+        return run_packs_json(source, args, operation, time);
+    }
+    let (view, json) = args.answer.envelope(None);
     let rt = match build_runtime_with_project::<PackReport>(
         &args.scope,
         operation,
-        args.json,
+        json,
         args.project_path.as_deref(),
     ) {
         Ok(rt) => rt,
@@ -4479,10 +4606,9 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     } else {
         OpContext::uncancellable(correlation)
     };
-    let view = args.view.into();
     let finish_pack = |result, request: &serde_json::Value| {
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-        finish_view(&envelope, &view, request, args.json, time, |envelope| {
+        finish_view(&envelope, &view, request, json, time, |envelope| {
             output::print_data(envelope, view.limit, |data, view| {
                 lists_text::packs_text(data, operation == Operation::PackShow, view)
             });
@@ -4508,6 +4634,46 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
             &serde_json::json!(request),
         )
     }
+}
+
+/// `pack list` and `pack show` as MCP answers: `packs` from local files, or
+/// `check_updates` with `--remote`.
+fn run_packs_json(
+    source: Option<String>,
+    args: PackArgs,
+    operation: Operation,
+    time: bool,
+) -> ExitCode {
+    use skill_studio_host::agent_report_reads::packs_answer;
+    let detail = args.answer.detail.unwrap_or_default();
+    let project_path = args.project_path.clone();
+    let read = CompactRead {
+        project: args.project_path.as_deref(),
+        remote: args.remote,
+        ..CompactRead::local(&args.scope, operation, args.answer, time)
+    };
+    if args.remote {
+        let request = CheckUpdatesRequest {
+            pack: Some(source.unwrap_or_else(|| "*".to_owned())),
+            project_path,
+            detail,
+            ..Default::default()
+        };
+        return read.check_updates(&request);
+    }
+    let request = PacksRequest {
+        source,
+        project_path,
+        detail,
+        ..Default::default()
+    };
+    read.run(&("packs", &request), |rt, ctx| {
+        let answer = packs_answer(rt, ctx, &request)?;
+        match &request.source {
+            Some(source) if answer.count == 0 => Err(skill_studio_core::pack::no_pack(source)),
+            _ => Ok(answer),
+        }
+    })
 }
 
 /// `only` narrows an update to skills by name. Empty: every skill.

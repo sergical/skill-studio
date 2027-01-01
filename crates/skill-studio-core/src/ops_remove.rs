@@ -54,7 +54,7 @@ use crate::ports::{
 /// `skills_sh_remove_args_for_scope` (`npx skills remove <name>... --yes
 /// [--global]`) and `dotagents_remove_args` (`npx -y @sentry/dotagents
 /// [--project] remove <name>`). Matching `ops_install_cli::cli_args_and_cwd`
-/// (`skills@1.12.2 remove` has neither a `--cwd` nor a `--project` flag), both
+/// (`skills@1.13.1 remove` has neither a `--cwd` nor a `--project` flag), both
 /// kinds here get the project path as their process cwd for a project
 /// scope - `commands.rs`'s `remove_skill` sets `command.current_dir(path)`
 /// whenever `project_path` is `Some`, for both CLI kinds alike; `remove`
@@ -99,7 +99,7 @@ pub(crate) fn remove_cli_args_and_cwd(
 }
 
 /// Folders, relative to a project, that can hold the user's own source and that `npx skills
-/// remove` of skills CLI 1.12.2 can delete in project scope: the eve and astrbot agents',
+/// remove` of skills CLI 1.13.1 can delete in project scope: the eve and astrbot agents',
 /// whether or not they are installed. The backup of a CLI removal does not cover them. The
 /// agent folders in [`crate::skills_cli_agents`] are backed up instead.
 const CLI_PROJECT_EXTRA_SKILL_DIRS: [&str; 2] = ["agent/skills", "data/skills"];
@@ -111,7 +111,7 @@ static NOT_IN_A_WORD: LazyLock<Regex> =
 static NO_LETTER_BEFORE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|-)[\p{M}-]+").expect("a fixed pattern"));
 
-/// The CLI's `sanitizeName` (1.12.2, `dist/_chunks/diagnostics.mjs`): the folder name it
+/// The CLI's `sanitizeName` (1.13.1, `dist/_chunks/diagnostics.mjs`): the folder name it
 /// deletes for a skill. A name without an ASCII letter or digit keeps its own letters. Not
 /// copied: the CLI also composes accents (NFC). A folder it made has them composed already, and
 /// macOS finds the folder under either spelling.
@@ -169,7 +169,7 @@ fn eve_subagent_skill_paths(fs: &dyn ScopeFs, base: &Path, name: &str) -> Vec<Pa
         .collect()
 }
 
-/// The folders skills CLI 1.12.2 can delete for a skills.sh removal beyond the first-class
+/// The folders skills CLI 1.13.1 can delete for a skills.sh removal beyond the first-class
 /// agents' own skills folders (the desktop's `skillsCliRemovesFolderAt` covers those). It is
 /// the folders known to hold data worth keeping, not every folder the CLI touches: in a
 /// project the two folders above plus each Eve subagent's `skills` folder; none in the global
@@ -225,7 +225,7 @@ pub(crate) fn refuse_unbacked_cli_deletions(
     Ok(())
 }
 
-/// What skills CLI 1.12.2 deletes in the agent skills folders it knows
+/// What skills CLI 1.13.1 deletes in the agent skills folders it knows
 /// ([`crate::skills_cli_agents`]) for a skills.sh removal, read before the CLI runs: real
 /// folders to back up as copies, and symlinks as `(link, target)` pairs for the inverse's
 /// `links`. Both skip the removed folder itself (even when reached through a directory link)

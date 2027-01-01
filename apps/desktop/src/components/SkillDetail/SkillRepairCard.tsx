@@ -15,8 +15,7 @@ import {
   deploymentLabel,
   homeRelativePath,
   isUnresolvedDeployment,
-  parseSkillSource,
-  toWireParsedSkillSource,
+  reinstallSkillSource,
 } from "@skill-studio/lib";
 import type { AgentId, Deployment, InstalledSkill, InstallScope } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
@@ -87,8 +86,8 @@ export function SkillRepairCard({ skill, deployment }: SkillRepairCardProps) {
           return;
         }
         const scope: InstallScope = deployment.scope === "project" ? "project" : "global";
-        const parsedSource = parseSkillSource(source);
-        if ("error" in parsedSource || parsedSource.kind !== "github" || !parsedSource.repo) {
+        const recordedSource = reinstallSkillSource(source, skill.name);
+        if (!recordedSource) {
           addToast({
             type: "error",
             title: "Couldn't fix this location",
@@ -98,11 +97,7 @@ export function SkillRepairCard({ skill, deployment }: SkillRepairCardProps) {
           return;
         }
         const result = await addSkill({
-          source: toWireParsedSkillSource({
-            ...parsedSource,
-            path: parsedSource.path ?? skill.name,
-            skillName: skill.name,
-          }),
+          source: recordedSource,
           method: "skills-sh",
           scope,
           destination: "universal",

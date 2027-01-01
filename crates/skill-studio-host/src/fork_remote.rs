@@ -1,4 +1,5 @@
 //! Read a local fork's merge base and new upstream from the same Git transport as Packs.
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,6 +96,39 @@ impl GitPackRemote {
         Ok((checkout, commit))
     }
 
+    /// Downloads every file in `listing`, the answer of `git ls-tree -r -z`,
+    /// in one request. `git restore` would ask for each missing file on its
+    /// own.
+    fn fetch_files(
+        &self,
+        checkout: &Checkout,
+        url: &str,
+        listing: &str,
+        cancel: &dyn CancelToken,
+    ) -> Result<(), CoreError> {
+        let blobs: BTreeSet<&str> = listing
+            .split('\0')
+            .filter_map(|entry| {
+                let mut fields = entry.split_once('\t')?.0.split(' ').skip(1);
+                (fields.next() == Some("blob")).then(|| fields.next())?
+            })
+            .collect();
+        // The options git itself uses to fetch a missing file.
+        let mut args = vec![
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--recurse-submodules=no",
+            "--filter=blob:none",
+            "origin",
+        ];
+        args.extend(blobs);
+        self.git_in(checkout, url, &args, cancel).map(|_| ())
+    }
+
     fn fetch_tree(
         &self,
         url: &str,
@@ -155,6 +189,8 @@ impl GitPackRemote {
                 files: Vec::new(),
             });
         }
+        let listing = git(&["ls-tree", "-r", "-z", &tree])?;
+        self.fetch_files(&checkout, url, &listing, cancel)?;
         let selected = if path.is_empty() { "." } else { path };
         git(&[
             "--literal-pathspecs",
@@ -173,7 +209,6 @@ impl GitPackRemote {
                     "The upstream tree does not match the recorded install. Your local edits are still in place."));
             }
         }
-        let listing = git(&["ls-tree", "-r", "-z", &tree])?;
         let mut files = Vec::new();
         for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
             let (metadata, name) = entry

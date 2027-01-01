@@ -108,7 +108,7 @@ the script stops unless the update brought it in. A wrapper on `PATH` counts
 the `npx` calls of each job. The count is the deterministic part. The times are for one machine and are not compared in CI; a
 `cargo` build running at the same time doubles them.
 
-`npx skills@1.12.2` writes no lock row for a loopback git URL, so the script
+`npx skills@1.13.1` writes no lock row for a loopback git URL, so the script
 writes the rows it writes for a remote git source after `pack add`, with each
 folder's hash as `npx skills` computes it (its own `computeSkillFolderHash`). Without them `pack update` finds no pack, and with an
 empty hash `npx skills update` skips the skill without fetching.
@@ -182,7 +182,7 @@ undone with `undo`; `set_mode` and its `undo` follow Set invocation. The run
 stops if Fix repairs nothing, and if Park, Unpark, `undo`, `turn_off`,
 `turn_on`, `set_mode`, `split`, `fix` or `set_review` runs `npx` even once. It
 drives the built CLI and one `skill-studio mcp` process per run (kept open,
-as an agent keeps it), with the real `npx skills@1.12.2` and the local pack,
+as an agent keeps it), with the real `npx skills@1.13.1` and the local pack,
 `npx` wrapper and clean environment of `tools/perf-writes.py`.
 
 Each run uses a new temporary home shaped like a real one
@@ -457,8 +457,13 @@ the smallest slowdown of a typical step, then add one step of each as
 margin.
 
 - **`weekly-report`** (Mondays, main only) runs `tools/cost-report.py` against
-  the previous Monday's run and comments on the open issue labelled
-  `cost-report`: every cost that rose, and a pick to make cheaper next.
+  the previous Monday's run and writes the report to the run's summary: every
+  cost that rose, and a pick to make cheaper next. Read it at the latest
+  scheduled run of the
+  [Cost workflow](https://github.com/sergical/skill-studio/actions/workflows/cost.yml?query=event%3Aschedule).
+  It opens an issue labelled `cost-report`, titled with what rose, only when a
+  size or a count rose more than 20% or a timing rose past
+  `timing-thresholds.json`. The pull request that brings the cost down closes it.
   With nothing risen, the pick is the larger of the biggest MCP answer in
   model bytes and the tool definitions plus instructions read at connect.
   `tools/cost-earlier-results.sh` finds the earlier run's results.

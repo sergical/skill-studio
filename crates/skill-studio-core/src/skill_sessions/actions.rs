@@ -16,7 +16,7 @@ use super::{
     SkillSessionsRequest, DEFAULT_SESSIONS, MAX_SESSIONS,
 };
 use crate::skill_uses::{
-    codex::{command_from_function_call_args, exec_input_literals},
+    codex::{command_from_function_call_args, exec_input_code, exec_input_literals},
     shell_segments, HISTORY_DAYS,
 };
 use crate::view::ViewList;
@@ -236,11 +236,14 @@ impl Report {
             let mut names = BTreeSet::new();
             for call in calls.ordered {
                 while let Some((_, usage)) = uses.next_if(|(i, _)| *i < call.prefix) {
-                    let listed = session.listing.iter().flatten().map(|(n, _)| n.as_str());
-                    let name = resolve_name(&usage.skill, listed);
+                    let mut listed = session.listing.iter().flatten().map(|(n, _)| n.as_str());
+                    let name = resolve_name(&usage.skill, listed.clone());
+                    // With spaces it could be any private text, unless the
+                    // session listed a skill of that name.
                     if name
                         .chars()
-                        .all(|c| c.is_alphanumeric() || "-_.:".contains(c))
+                        .all(|c| c.is_alphanumeric() || "-_.: ".contains(c))
+                        && (!name.contains(' ') || listed.any(|n| n == name))
                         && names.insert(name.clone())
                     {
                         skills.push(name);
@@ -452,7 +455,7 @@ fn script_tools(input: &str) -> Option<&'static [Tool]> {
     });
     let capture = CALL.captures(input)?;
     let args = &input[capture.get(0)?.end()..];
-    if args.contains("await tools.") {
+    if exec_input_code(args)?.contains("tools") {
         return None;
     }
     if &capture[1] == "mcp__t3_code__pull_request_create" {
@@ -478,8 +481,27 @@ fn shell_tools(command: &str) -> Option<&'static [Tool]> {
     let first = lines.next().unwrap_or_default();
     let without_body;
     let command = if let Some((_, delimiter)) = first.split_once("<<") {
-        let marker = delimiter.trim().trim_matches(['\'', '"']);
-        if marker.is_empty() || !lines.any(|line| line == marker) {
+        // `<<-` allows tabs before the closing marker. More of the command
+        // can follow the opening one, as in `<<'EOF' 2>&1`.
+        let (tabs, word) = delimiter
+            .strip_prefix('-')
+            .map_or((false, delimiter), |word| (true, word));
+        let word = word.trim_start();
+        let marker = match word.strip_prefix(['\'', '"']) {
+            Some(quoted) => quoted.split(['\'', '"']).next(),
+            None => word
+                .split(|c: char| c.is_whitespace() || ";&|<>()".contains(c))
+                .next(),
+        }?;
+        let closes = |line: &str| {
+            let line = if tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            line == marker
+        };
+        if marker.is_empty() || !lines.any(closes) {
             return None;
         }
         without_body = std::iter::once(first)
