@@ -279,7 +279,7 @@ fn registered_split(
     let lock_path = crate::lock_file::global_lock_file_path(&rt.scope);
     if copies.len() != paths.len()
         || !original_file(rt, &crate::ops_install::registry_path(home), since)
-        || !original_file(rt, &lock_path, since)
+        || (*scope == RootScope::Global && !original_file(rt, &lock_path, since))
     {
         return false;
     }
