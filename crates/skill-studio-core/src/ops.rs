@@ -3714,18 +3714,21 @@ fn skills_sh_installed_for_one_agent(cx: &OwnerClassifyContext) -> bool {
         return false;
     }
     let name = SkillName(cx.skill_name.to_string());
-    let the_cli_removes_it =
+    let cli_folders: Vec<PathBuf> =
         crate::skills_cli_agents::cli_removal_targets(cx.home, cx.scope, cx.skill_name)
             .into_iter()
-            .any(|path| {
-                crate::ops_remove::cli_folder(&cx.rt.scope, cx.scope, path) == cx.skill_dir
-            });
-    the_cli_removes_it
+            .map(|path| crate::ops_remove::cli_folder(&cx.rt.scope, cx.scope, path))
+            .collect();
+    // The CLI also acts on agents that Skill Studio does not scan, so a
+    // folder of any of them counts as another copy.
+    cli_folders.iter().any(|folder| folder == cx.skill_dir)
         && crate::ops_update::has_no_shared_copy(cx.rt, &name, cx.scope)
         && !crate::ops_update::is_parked(cx.rt, &name, cx.scope)
+        && !crate::ops_update::is_parked_from_an_agent(cx.rt, &name, cx.scope)
         && !harness_own_skill_roots(cx.rt, cx.scope)
             .into_iter()
             .map(|root| root.join(cx.skill_name))
+            .chain(cli_folders)
             .any(|other| {
                 other != cx.skill_dir
                     && (cx.fs.symlink_metadata(&other))
