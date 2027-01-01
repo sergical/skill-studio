@@ -148,6 +148,7 @@ fn plan(
             source: entry.source.clone(),
             skill,
             scope: scope.clone(),
+            agent: None,
             action: PackStepAction::Install,
             state,
         };

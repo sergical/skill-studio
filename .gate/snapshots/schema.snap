@@ -6359,6 +6359,10 @@
   },
   "crates/skill-studio-core/schema/pack_action_report.schema.json": {
     "$defs": {
+      "AgentIdentity": {
+        "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+        "type": "string"
+      },
       "ErrorCode": {
         "description": "Stable error code.\n\nInvariant: the serialized name (`snake_case`) and the exit status of a\nvariant never change once released. New variants may be added.",
         "oneOf": [
@@ -6469,6 +6473,17 @@
           "action": {
             "$ref": "#/$defs/PackStepAction",
             "description": "What the step does."
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AgentIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent whose own folder holds the skill's only copy. Absent for\nthe shared copy."
           },
           "conflicts": {
             "description": "Relative paths to resolve in a skipped fork's draft, or that both\nsides changed and a finished pull could not merge.",
