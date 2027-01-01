@@ -24,32 +24,34 @@ use crate::ports::{OpContext, Runtime};
 /// Either a single skill or a pack, never both.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
+// A doc comment is also sent with the MCP tool list; the names say these.
+#[allow(missing_docs)]
 pub struct InstallSkillsRequest {
-    skill: Option<String>,
-    source: Option<String>,
+    pub skill: Option<String>,
+    pub source: Option<String>,
     /// Git owner/repo or URL instead of skill and source.
     pub pack: Option<String>,
     /// Pack subset. Omit for all missing skills.
     pub skills: Vec<String>,
     /// Pack branch, tag or commit.
-    ref_pin: Option<String>,
+    pub ref_pin: Option<String>,
     /// Agent IDs. Empty means shared only.
-    agents: Vec<AgentId>,
+    pub agents: Vec<AgentId>,
     /// Omit for home. Repeat for Undo and Redo.
     pub project_path: Option<PathBuf>,
-    method: Option<InstallMethod>,
-    files: Vec<InstallFile>,
-    link_mode: InstallLinkMode,
+    pub method: Option<InstallMethod>,
+    pub files: Vec<InstallFile>,
+    pub link_mode: InstallLinkMode,
     /// `per_harness` needs copy.
-    destination: SkillDestination,
+    pub destination: SkillDestination,
     /// Optional trust check. Dotagents always checks its source.
-    trust_identity: Option<String>,
+    pub trust_identity: Option<String>,
     /// Only after the person confirms the source.
-    trust_confirmed: bool,
+    pub trust_confirmed: bool,
     /// Only after the person accepts the malware warning.
-    allow_reported_source: bool,
+    pub allow_reported_source: bool,
     /// Save method and agents. Defaults on for single skills.
-    save_as_preference: Option<bool>,
+    pub save_as_preference: Option<bool>,
     /// Preview only.
     pub dry_run: bool,
     /// Full shows more paths.
@@ -61,7 +63,8 @@ fn invalid(message: &str) -> CoreError {
 }
 
 impl InstallSkillsRequest {
-    fn single(&self, rt: &Runtime) -> Result<InstallRequest, CoreError> {
+    /// The one skill to install, without `pack`.
+    pub fn single(&self, rt: &Runtime) -> Result<InstallRequest, CoreError> {
         let skill = self
             .skill
             .as_ref()
@@ -160,6 +163,7 @@ pub fn install(
                 "{missing} missing skills. Install up to {MAX_BATCH_ITEMS} at a time. Pass names from changed in skills, then preview again."
             ));
         }
+        answer.ran_installer = true;
         for mut step in report.steps {
             if step.state == PackStepState::Planned {
                 if answer.changed.len() == MAX_BATCH_ITEMS {
@@ -282,7 +286,7 @@ fn install_one(
         }
         InstallOutcome::NeedsTrust { identity } => {
             return Err(invalid(&format!(
-                "Ask the person to trust {identity} before setting trust_confirmed."
+                "Ask the person to trust {identity}. After that set trust_confirmed, or pass --trust in the CLI."
             )))
         }
         InstallOutcome::Installed {

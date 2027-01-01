@@ -719,14 +719,14 @@
           "type": "boolean"
         },
         "skills": {
-          "description": "Up to 100 copy refs or full ids from `skill`, or names with `where`.",
+          "description": "Up to 100 names, or copy refs or full ids from `skill`.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "where": {
-          "description": "For names, the exact location from `skill`, e.g. `global` or `project:app`.",
+          "description": "If a name has several copies, the location from `skill`, e.g. `global` or `project:app`.",
           "type": [
             "string",
             "null"

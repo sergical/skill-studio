@@ -60,25 +60,28 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
+use skill_studio_core::agent::export_pack::{export_pack, ExportPackRequest};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
 use skill_studio_core::agent::history::HistoryRequest;
+use skill_studio_core::agent::install_skills::{self, InstallSkillsRequest};
 use skill_studio_core::agent::packs::PacksRequest;
 use skill_studio_core::agent::skill_lists::SkillListsRequest;
 use skill_studio_core::agent::skill_writes::{
     self, FixRequest, SetReviewRequest, SplitSkillsRequest,
 };
+use skill_studio_core::agent::update_skills::{self, UpdateSkillsRequest};
 use skill_studio_core::agent::usage::{UsageBy, UsageRequest};
 use skill_studio_core::agent::writes::{
-    self, undo_handle, SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+    self, undo_handle, RemovePackRequest, RemoveSkillsRequest, SkillsWriteRequest, UndoRequest,
+    WriteAnswer, WriteOptions,
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
 use skill_studio_core::dry_run::run_write;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
-    InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, RepairApplyMode,
-    RepairApplyRequest, RepairPreviewRequest, RestoreRequest, ScanRequest, UnparkRequest,
-    UpdateRequest,
+    InstallPreferencesRequest, Inventory, ListEventsRequest, RepairApplyMode, RepairApplyRequest,
+    RepairPreviewRequest, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
@@ -442,10 +445,18 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        target: TargetArgs,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        target: BatchTargets,
+        /// With compact --json: which copy of a named skill, as `show --json`
+        /// prints it, for example global or project:app.
+        #[arg(
+            long = "where",
+            value_name = "PLACE",
+            requires = "json",
+            conflicts_with = "id"
+        )]
+        place: Option<String>,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Repair a skill, and list what needs you.
     Fix {
@@ -546,9 +557,8 @@ enum Command {
         /// malware.
         #[arg(long)]
         allow_reported_source: bool,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// List skills that have an update.
     Outdated {
@@ -568,22 +578,16 @@ enum Command {
     /// the undo command that this prints.
     Update {
         /// Skills to update.
-        #[arg(value_name = "SKILL")]
+        #[arg(value_name = "SKILL", required_unless_present = "all")]
         names: Vec<String>,
-        /// Same as naming the skill.
-        #[arg(long = "skill", hide = true)]
-        skills: Vec<String>,
         /// Update every skill that has a source.
-        #[arg(long, conflicts_with_all = ["names", "skills", "method"])]
+        #[arg(long, conflicts_with = "names")]
         all: bool,
         /// Only the copies in this project.
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
-        /// With --method copy: the folder to read the new files from.
-        #[arg(long, hide = true, requires = "method")]
-        source_dir: Option<PathBuf>,
         /// Print the plan and change nothing.
-        #[arg(long, conflicts_with = "method")]
+        #[arg(long)]
         dry_run: bool,
         /// Also update skills with local edits. `undo` puts the edits back.
         #[arg(long)]
@@ -592,21 +596,10 @@ enum Command {
         /// reported for malware.
         #[arg(long)]
         allow_reported_source: bool,
-        /// How the skill was installed. Skill Studio finds this itself. Kept
-        /// for old scripts, which name the skill with --skill.
-        #[arg(long, hide = true, conflicts_with = "names", value_parser = ["copy", "dotagents", "skills-sh"])]
-        method: Option<String>,
-        /// With --method skills-sh or dotagents: where to get the skill again.
-        #[arg(long, hide = true, requires = "method")]
-        source: Option<String>,
-        /// With --method dotagents: the commit to update to.
-        #[arg(long, hide = true, requires = "method")]
-        ref_pin: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        format: FormatArgs,
     },
     /// Start the MCP server so an agent can tidy your skills.
     Mcp,
@@ -1048,7 +1041,7 @@ enum PackCommand {
         #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
         harnesses: Vec<String>,
         #[command(flatten)]
-        args: PackWriteArgs,
+        args: PackChangeArgs,
     },
     /// Update the skills of one pack, or of every pack with --all.
     ///
@@ -1068,7 +1061,7 @@ enum PackCommand {
         #[arg(long)]
         allow_reported_source: bool,
         #[command(flatten)]
-        args: PackWriteArgs,
+        args: PackChangeArgs,
     },
     /// Remove the skills of one pack.
     ///
@@ -1077,7 +1070,7 @@ enum PackCommand {
         /// Pack source, as pack list prints it.
         source: String,
         #[command(flatten)]
-        args: PackWriteArgs,
+        args: PackChangeArgs,
     },
     /// Take a skills.sh pack from another git source, such as your fork.
     ///
@@ -1113,12 +1106,27 @@ enum PackCommand {
         #[arg(long)]
         source: Option<String>,
         #[command(flatten)]
-        args: PackWriteArgs,
+        args: PackChangeArgs,
     },
 }
 
 #[derive(clap::Args)]
 struct PackWriteArgs {
+    #[command(flatten)]
+    scope: ScopeArgs,
+    /// Only this project.
+    #[arg(long, value_parser = scope::project_folder())]
+    project_path: Option<PathBuf>,
+    /// Print the plan and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+    #[arg(long)]
+    json: bool,
+}
+
+/// [`PackWriteArgs`] for a change that also has a compact MCP answer.
+#[derive(clap::Args)]
+struct PackChangeArgs {
     #[command(flatten)]
     scope: ScopeArgs,
     /// Only this project. For add: install into this project.
@@ -1127,8 +1135,47 @@ struct PackWriteArgs {
     /// Print the plan and change nothing.
     #[arg(long)]
     dry_run: bool,
-    #[arg(long)]
-    json: bool,
+    #[command(flatten)]
+    format: FormatArgs,
+}
+
+impl PackChangeArgs {
+    /// The compact answer of one change.
+    fn compact(&self, operation: Operation, time: bool) -> CompactCall<'_> {
+        let write = WriteArgs {
+            dry_run: self.dry_run,
+            format: self.format,
+        };
+        CompactCall {
+            project: self.project_path.as_deref(),
+            ..CompactCall::write(&self.scope, operation, write, time)
+        }
+    }
+
+    fn detail(&self) -> AnswerDetail {
+        self.format.detail.unwrap_or_default()
+    }
+
+    /// As [`PackWriteArgs::parts`], for text or the envelope.
+    fn parts(&self) -> PackParts<'_> {
+        let json = self.format.envelope(None);
+        (&self.scope, self.project_path.as_ref(), self.dry_run, json)
+    }
+}
+
+/// Scope, project, whether to only print the plan, and whether to print the
+/// envelope.
+type PackParts<'a> = (&'a ScopeArgs, Option<&'a PathBuf>, bool, bool);
+
+impl PackWriteArgs {
+    fn parts(&self) -> PackParts<'_> {
+        (
+            &self.scope,
+            self.project_path.as_ref(),
+            self.dry_run,
+            self.json,
+        )
+    }
 }
 
 #[derive(clap::Args)]
@@ -1314,7 +1361,7 @@ struct AnswerArgs {
 }
 
 /// Detail and format of a read that also has a compact MCP answer.
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone, Copy)]
 struct FormatArgs {
     /// With compact --json: full adds paths, versions and reasons, up to 32 KB instead of 4 KB.
     #[arg(long, requires = "json", value_parser = parse_wire_name::<AnswerDetail>)]
@@ -1325,7 +1372,7 @@ struct FormatArgs {
 }
 
 /// Preview, detail and format of a change that also has a compact MCP answer.
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone, Copy)]
 struct WriteArgs {
     /// With compact --json: show what would change, without changing it.
     #[arg(long, requires = "json")]
@@ -1374,7 +1421,7 @@ impl AnswerArgs {
 }
 
 impl FormatArgs {
-    fn is_compact(&self) -> bool {
+    fn is_compact(self) -> bool {
         matches!(self.json, Some(JsonFormat::Compact))
     }
 
@@ -1739,7 +1786,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             name,
             trust,
             allow_reported_source,
-            json,
+            write,
         } => {
             // `global` is `--project-path`'s own inverse for clap's help
             // text and `conflicts_with`; the request's scope is derived
@@ -1758,7 +1805,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                     trust,
                     allow_reported_source,
                 },
-                json,
+                write,
                 time,
             )
         }
@@ -1947,8 +1994,9 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Remove {
             scope,
             target,
-            json,
-        } => run_remove(&scope, &target, json, time),
+            place,
+            write,
+        } => run_remove(&scope, target, place, write, time),
         Command::Park {
             scope,
             target,
@@ -1974,58 +2022,27 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::SweepQuarantine { scope, json } => run_sweep_quarantine(&scope, json, time),
         Command::Update {
             names,
-            mut skills,
             all,
             project_path,
-            source_dir,
             dry_run,
             overwrite_edits,
             allow_reported_source,
-            method,
-            source,
-            ref_pin,
             scope,
-            json,
+            format,
         } => {
-            skills.extend(names);
-            match method {
-                Some(method) if !skills.is_empty() => run_update(
-                    UpdateArgs {
-                        scope: &scope,
-                        skills,
-                        method,
-                        project_path,
-                        source_dir,
-                        source,
-                        ref_pin,
-                        overwrite_edits,
-                        allow_reported_source,
-                        json,
-                    },
-                    time,
-                ),
-                None if all || !skills.is_empty() => {
-                    let action = PackCommand::Update {
-                        source: None,
-                        all,
-                        overwrite_edits,
-                        allow_reported_source,
-                        args: PackWriteArgs {
-                            scope,
-                            project_path,
-                            dry_run,
-                            json,
-                        },
-                    };
-                    run_pack_action(action, skills, time)
-                }
-                _ => Cli::command()
-                    .error(
-                        clap::error::ErrorKind::MissingRequiredArgument,
-                        "name the skills to update, or use --all; `skill-studio outdated` lists those with an update",
-                    )
-                    .exit(),
-            }
+            let action = PackCommand::Update {
+                source: None,
+                all,
+                overwrite_edits,
+                allow_reported_source,
+                args: PackChangeArgs {
+                    scope,
+                    project_path,
+                    dry_run,
+                    format,
+                },
+            };
+            run_pack_action(action, names, time)
         }
         Command::Schema { out } => output::write_schemas(out),
         Command::Feedback {
@@ -2697,109 +2714,100 @@ fn read_skill_files(dir: &std::path::Path) -> std::io::Result<Vec<InstallFile>> 
     Ok(out)
 }
 
-/// Installs one skill via `ops::install`, by `Copy`, `Dotagents`, or
-/// `SkillsSh`. `NeedsTrust` is printed/returned as a non-error outcome, not
-/// an exit failure - the caller retries with `--trust` once it confirms.
-fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode {
-    let rt = match build_runtime_write_with_project::<skill_studio_core::dto::InstallOutcome>(
-        scope,
-        Operation::Install,
-        json,
-        args.project.as_deref(),
-    ) {
-        Ok(rt) => rt,
-        Err(code) => return code,
-    };
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+/// The one skill `add` installs, as the MCP `install` request.
+fn add_request(args: AddArgs, write: WriteArgs) -> Result<InstallSkillsRequest, CoreError> {
     let method: InstallMethod = args.method.into();
+    let copies = matches!(method, InstallMethod::Copy);
     // `dotagents`/`skills-sh` shell out to `npx skills add`, which always
     // installs under the repo's own skill slug; a derived `--name` (the
     // repo's last path segment) names the wrong folder for a multi-skill or
     // differently named repo, so the CLI requires the caller to say the
     // slug. `copy` has no such mismatch: its name is the folder it copies.
-    if args.name.is_none() && !matches!(method, InstallMethod::Copy) {
-        let err = skill_studio_core::CoreError::new(
+    if args.name.is_none() && !copies {
+        return Err(CoreError::new(
             skill_studio_core::ErrorCode::InvalidRequest,
             "--name is required for --method dotagents or skills-sh: it is the skill slug the repo publishes",
-        );
-        return early_error::<skill_studio_core::dto::InstallOutcome>(
-            Operation::Install,
-            &rt.scope,
-            &ctx,
-            err,
-            json,
-            time,
-        );
+        ));
     }
-    let name = args.name.clone().unwrap_or_else(|| {
+    let name = args.name.unwrap_or_else(|| {
         std::path::Path::new(&args.source)
             .file_name()
             .map_or_else(|| args.source.clone(), |n| n.to_string_lossy().into_owned())
     });
-    let harnesses = match args
-        .harnesses
-        .iter()
-        .map(|h| AgentId::parse_harness(h))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(harnesses) => harnesses,
-        Err(err) => {
-            return early_error::<skill_studio_core::dto::InstallOutcome>(
-                Operation::Install,
-                &rt.scope,
-                &ctx,
-                err,
-                json,
-                time,
-            )
-        }
-    };
-    let (source, files) = if matches!(method, InstallMethod::Copy) {
-        match std::fs::canonicalize(&args.source).and_then(|path| {
-            Ok((
-                path.to_string_lossy().into_owned(),
-                read_skill_files(&path)?,
-            ))
-        }) {
-            Ok(source_files) => source_files,
-            Err(e) => {
-                let err = skill_studio_core::CoreError::io(&args.source, e);
-                return early_error::<skill_studio_core::dto::InstallOutcome>(
-                    Operation::Install,
-                    &rt.scope,
-                    &ctx,
-                    err,
-                    json,
-                    time,
-                );
-            }
-        }
+    let agents = parse_agents(&args.harnesses)?;
+    let (source, files) = if copies {
+        std::fs::canonicalize(&args.source)
+            .and_then(|path| {
+                Ok((
+                    path.to_string_lossy().into_owned(),
+                    read_skill_files(&path)?,
+                ))
+            })
+            .map_err(|error| CoreError::io(&args.source, error))?
     } else {
         (args.source, Vec::new())
     };
-    let scope_target = match args.project {
-        Some(project) => RootScope::Project(ProjectRef(project)),
-        None => RootScope::Global,
-    };
-    let req = InstallRequest {
-        skill: SkillName(name),
-        method,
-        scope: scope_target,
-        harnesses,
-        files,
+    Ok(InstallSkillsRequest {
+        skill: Some(name),
         source: Some(source),
-        trust_identity: None,
-        trust_confirmed: args.trust,
-        allow_reported_source: args.allow_reported_source,
-        save_as_preference: true,
+        agents,
+        project_path: args.project,
+        method: Some(method),
+        files,
         link_mode: if args.copy {
             InstallLinkMode::Copy
         } else {
             InstallLinkMode::Link
         },
-        destination: skill_studio_core::identity::SkillDestination::Universal,
+        trust_confirmed: args.trust,
+        allow_reported_source: args.allow_reported_source,
+        dry_run: write.dry_run,
+        detail: write.format.detail.unwrap_or_default(),
+        ..InstallSkillsRequest::default()
+    })
+}
+
+fn parse_agents(agents: &[String]) -> Result<Vec<AgentId>, CoreError> {
+    agents.iter().map(|id| AgentId::parse_harness(id)).collect()
+}
+
+/// Installs one skill by `Copy`, `Dotagents`, or `SkillsSh`. In text and the
+/// envelope, `NeedsTrust` is a non-error outcome, not an exit failure - the
+/// caller retries with `--trust` once it confirms.
+fn run_add(scope: &ScopeArgs, args: AddArgs, write: WriteArgs, time: bool) -> ExitCode {
+    let project = args.project.clone();
+    let request = add_request(args, write);
+    if write.format.is_compact() {
+        return CompactCall {
+            project: project.as_deref(),
+            ..CompactCall::write(scope, Operation::Install, write, time)
+        }
+        .install(request);
+    }
+    let json = write.envelope(None);
+    let rt = match build_runtime_write_with_project::<skill_studio_core::dto::InstallOutcome>(
+        scope,
+        Operation::Install,
+        json,
+        project.as_deref(),
+    ) {
+        Ok(rt) => rt,
+        Err(code) => return code,
     };
-    let result = ops::install(&rt, &ctx, &req);
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result = match request.and_then(|request| request.single(&rt)) {
+        Ok(request) => ops::install(&rt, &ctx, &request),
+        Err(error) => {
+            return early_error::<skill_studio_core::dto::InstallOutcome>(
+                Operation::Install,
+                &rt.scope,
+                &ctx,
+                error,
+                json,
+                time,
+            )
+        }
+    };
     let envelope = ResultEnvelope::from_result(Operation::Install, &rt.scope, &ctx, result);
     let exit = finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed);
     say_how_to_allow(json, &envelope.errors);
@@ -2952,188 +2960,6 @@ fn run_doctor(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> 
         time,
         output::print_doctor_report_table,
     )
-}
-
-/// Reads every regular file under `dir` (recursively) into an
-/// [`InstallFile`] list with paths relative to `dir`, sorted by path so a
-/// re-run stages the same bytes in the same order. Used only for `--method
-/// copy`'s `--source-dir`; `dotagents`/`skills-sh` re-fetch through their
-/// own CLI and never call this.
-fn read_install_files(
-    dir: &std::path::Path,
-) -> Result<Vec<InstallFile>, skill_studio_core::CoreError> {
-    fn walk(
-        root: &std::path::Path,
-        dir: &std::path::Path,
-        out: &mut Vec<InstallFile>,
-    ) -> Result<(), skill_studio_core::CoreError> {
-        let entries =
-            std::fs::read_dir(dir).map_err(|e| skill_studio_core::CoreError::io(dir, e))?;
-        let mut names: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-        names.sort();
-        for path in names {
-            let meta = std::fs::symlink_metadata(&path)
-                .map_err(|e| skill_studio_core::CoreError::io(&path, e))?;
-            if meta.is_dir() {
-                walk(root, &path, out)?;
-            } else if meta.is_file() {
-                let contents =
-                    std::fs::read(&path).map_err(|e| skill_studio_core::CoreError::io(&path, e))?;
-                let relative_path = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-                out.push(InstallFile {
-                    relative_path,
-                    contents,
-                    mode: unix_mode(&meta),
-                });
-            }
-        }
-        Ok(())
-    }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out)?;
-    Ok(out)
-}
-
-/// Parses `--method`. `clap`'s `value_parser` already restricts the raw
-/// string to the three names below, so this never sees anything else.
-fn parse_install_method(method: &str) -> InstallMethod {
-    match method {
-        "copy" => InstallMethod::Copy,
-        "dotagents" => InstallMethod::Dotagents,
-        _ => InstallMethod::SkillsSh,
-    }
-}
-
-/// `Command::Update`'s own clap fields, carried as one value (U6): the
-/// command has more of its own inputs than `clippy::too_many_arguments`
-/// allows as separate parameters, and every one of them already comes from
-/// a single clap variant, so a struct names the grouping the flags already
-/// have instead of suppressing the lint.
-struct UpdateArgs<'a> {
-    scope: &'a ScopeArgs,
-    skills: Vec<String>,
-    method: String,
-    project_path: Option<PathBuf>,
-    source_dir: Option<PathBuf>,
-    source: Option<String>,
-    ref_pin: Option<String>,
-    overwrite_edits: bool,
-    allow_reported_source: bool,
-    json: bool,
-}
-
-/// Refuses requests that would lose local edits, unless `overwrite_edits`. Each request then
-/// replaces only the folders that were checked.
-fn check_update_edits(
-    rt: &Runtime,
-    ctx: &OpContext,
-    requests: &mut [UpdateRequest],
-    overwrite_edits: bool,
-) -> Result<(), skill_studio_core::CoreError> {
-    let losses = ops::update_losses(rt, ctx, requests)?;
-    let mut edited = Vec::new();
-    for (request, loss) in requests.iter_mut().zip(losses) {
-        if !loss.reasons.is_empty() {
-            edited.push(format!("{}: {}", request.skill.0, loss.reasons.join(". ")));
-        }
-        request.expected_folders = Some(loss.folders);
-    }
-    if edited.is_empty() || overwrite_edits {
-        return Ok(());
-    }
-    Err(skill_studio_core::CoreError::new(
-        skill_studio_core::ErrorCode::DriftConflict,
-        format!(
-            "nothing was updated. {}. Add --overwrite-edits to update anyway",
-            edited.join(". ")
-        ),
-    ))
-}
-
-fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
-    let UpdateArgs {
-        scope,
-        skills,
-        method,
-        project_path,
-        source_dir,
-        source,
-        ref_pin,
-        overwrite_edits,
-        allow_reported_source,
-        json,
-    } = args;
-    let operation = if skills.len() > 1 {
-        Operation::UpdateAll
-    } else {
-        Operation::Update
-    };
-    let rt = match build_runtime_write::<skill_studio_core::dto::UpdateAllOutcome>(
-        scope, operation, json,
-    ) {
-        Ok(rt) => rt,
-        Err(code) => return code,
-    };
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let method = parse_install_method(&method);
-    let files = match (method, source_dir.as_ref()) {
-        (InstallMethod::Copy, Some(dir)) => match read_install_files(dir) {
-            Ok(files) => files,
-            Err(err) => {
-                return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
-                    operation, &rt.scope, &ctx, err, json, time,
-                )
-            }
-        },
-        (InstallMethod::Copy, None) => {
-            let err = skill_studio_core::CoreError::new(
-                skill_studio_core::ErrorCode::InvalidRequest,
-                "update --method copy needs --source-dir",
-            );
-            return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
-                operation, &rt.scope, &ctx, err, json, time,
-            );
-        }
-        _ => Vec::new(),
-    };
-    let scope_field = match project_path {
-        Some(path) => RootScope::Project(ProjectRef(path.clone())),
-        None => RootScope::Global,
-    };
-    let mut requests: Vec<UpdateRequest> = skills
-        .into_iter()
-        .map(|skill| UpdateRequest {
-            skill: SkillName(skill),
-            method,
-            scope: scope_field.clone(),
-            files: files.clone(),
-            source: source.clone(),
-            ref_pin: ref_pin.clone(),
-            expected_folders: None,
-            allow_reported_source,
-        })
-        .collect();
-    if method != InstallMethod::Copy {
-        if let Err(err) = check_update_edits(&rt, &ctx, &mut requests, overwrite_edits) {
-            return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
-                operation, &rt.scope, &ctx, err, json, time,
-            );
-        }
-    }
-    if requests.len() == 1 {
-        let result = ops::update(&rt, &ctx, &requests[0]);
-        let envelope = ResultEnvelope::from_result(Operation::Update, &rt.scope, &ctx, result);
-        let exit = finish_change(&rt, &ctx, &envelope, json, time, |done, view| {
-            receipts_text::updated(done, view)
-        });
-        say_how_to_allow(json, &envelope.errors);
-        return exit;
-    }
-    let outcome = ops::update_all(&rt, &ctx, &requests, |_, _| {});
-    let envelope = ResultEnvelope::from_result(Operation::UpdateAll, &rt.scope, &ctx, outcome);
-    finish_change(&rt, &ctx, &envelope, json, time, |done, _| {
-        receipts_text::updated_all(done)
-    })
 }
 
 /// Changes `events` prints as text when the user gives no `--limit`.
@@ -3485,7 +3311,25 @@ fn resolve_target(
 }
 
 /// Takes a mutable deployment off disk, via `ops::remove`.
-fn run_remove(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> ExitCode {
+fn run_remove(
+    scope: &ScopeArgs,
+    target: BatchTargets,
+    place: Option<String>,
+    write: WriteArgs,
+    time: bool,
+) -> ExitCode {
+    if write.format.is_compact() {
+        let request = RemoveSkillsRequest {
+            skills: target.skills(),
+            r#where: place,
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::Remove, write, time)
+            .apply(&request, writes::remove);
+    }
+    let json = write.envelope(place.map(|_| "--where"));
+    let target = &target.one();
     let rt = match build_runtime_write::<skill_studio_core::dto::RemoveOutcome>(
         scope,
         Operation::Remove,
@@ -4718,6 +4562,44 @@ impl<'a> CompactCall<'a> {
         })
     }
 
+    /// Runs an MCP write that plans its own dry run. The plan asks sources on
+    /// the real disk, so its leases create no lock file there.
+    fn apply_planned<T: AnswerPayload + ops::Outcome>(
+        self,
+        write: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
+    ) -> ExitCode {
+        let operation = self.operation;
+        let preview = self.write == Some(Write::Preview);
+        let (_, lease_root) = self.scope.resolve_with_extra_project(self.project);
+        self.run(&("write", ()), |rt, ctx| {
+            let mut rt = rt.clone();
+            if preview {
+                rt.ports.leases = Arc::new(DryRunLeases::new(lease_root));
+            }
+            rt.run(operation, ctx, || write(&rt, ctx))
+        })
+    }
+
+    /// The MCP `install` answer, for `add` and `pack add`.
+    fn install(self, request: Result<InstallSkillsRequest, CoreError>) -> ExitCode {
+        self.apply_planned(|rt, ctx| {
+            let request = request?;
+            let git = rt.ports.spawner.clone();
+            let git = git
+                .filter(|_| request.pack.is_some() && request.skills.is_empty())
+                .map(skill_studio_host::GitPackRemote::new);
+            let mut rt = rt.clone();
+            // The pack plan only reads; the plan of one skill writes to memory.
+            if request.dry_run && request.pack.is_none() {
+                let umask = skill_studio_host::process_umask()
+                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?;
+                let leases = rt.ports.leases.clone();
+                rt = skill_studio_core::dry_run::DryRun::runtime(&rt, leases, umask).0;
+            }
+            install_skills::install(&rt, ctx, &request, git.as_ref().map(|git| git as _))
+        })
+    }
+
     /// The MCP `check_updates` answer, for `outdated` and `pack --remote`.
     fn check_updates(self, request: &CheckUpdatesRequest) -> ExitCode {
         self.run(&("check_updates", request), |rt, ctx| {
@@ -5210,93 +5092,148 @@ fn run_packs_json(
     })
 }
 
+/// `pack add`, `pack update`, `update` and `pack remove` as MCP answers.
+fn run_pack_change_json(action: PackCommand, only: Vec<String>, time: bool) -> ExitCode {
+    match action {
+        PackCommand::Add {
+            source,
+            skills,
+            ref_pin,
+            harnesses,
+            args,
+        } => {
+            let request = parse_agents(&harnesses).map(|agents| InstallSkillsRequest {
+                pack: Some(source),
+                skills,
+                ref_pin,
+                agents,
+                project_path: args.project_path.clone(),
+                dry_run: args.dry_run,
+                detail: args.detail(),
+                ..InstallSkillsRequest::default()
+            });
+            args.compact(Operation::PackAdd, time).install(request)
+        }
+        PackCommand::Update {
+            source,
+            all,
+            overwrite_edits,
+            allow_reported_source,
+            args,
+        } => {
+            let request = UpdateSkillsRequest {
+                skills: only,
+                pack: source,
+                all,
+                overwrite_edits,
+                allow_reported_source,
+                detail: args.detail(),
+                dry_run: args.dry_run,
+                project_path: args.project_path.clone(),
+            };
+            args.compact(Operation::PackUpdate, time)
+                .apply_planned(|rt, ctx| update_skills::update(rt, ctx, &request))
+        }
+        PackCommand::Remove { source, args } => {
+            let request = RemovePackRequest {
+                pack: source,
+                project_path: args.project_path.clone(),
+                detail: args.detail(),
+                dry_run: args.dry_run,
+            };
+            args.compact(Operation::PackRemove, time)
+                .apply(&request, writes::remove_pack)
+        }
+        _ => unreachable!("has no compact answer"),
+    }
+}
+
 /// `only` narrows an update to skills by name. Empty: every skill.
 fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCode {
     use skill_studio_core::pack_action::{
         PackActionReport, PackAddRequest, PackRemoveRequest, PackSwitchSourceRequest,
         PackUpdateRequest,
     };
-    let (operation, args) = match &action {
-        PackCommand::Restore { args, .. } => (Operation::PackRestore, args),
-        PackCommand::Add { args, .. } => (Operation::PackAdd, args),
-        PackCommand::Update { args, .. } => (Operation::PackUpdate, args),
-        PackCommand::Remove { args, .. } => (Operation::PackRemove, args),
-        PackCommand::SwitchSource { args, .. } => (Operation::PackSwitchSource, args),
+    let (operation, parts) = match &action {
+        PackCommand::Add { args, .. }
+        | PackCommand::Update { args, .. }
+        | PackCommand::Remove { args, .. }
+            if args.format.is_compact() =>
+        {
+            return run_pack_change_json(action, only, time)
+        }
+        PackCommand::Restore { args, .. } => (Operation::PackRestore, args.parts()),
+        PackCommand::Add { args, .. } => (Operation::PackAdd, args.parts()),
+        PackCommand::Update { args, .. } => (Operation::PackUpdate, args.parts()),
+        PackCommand::Remove { args, .. } => (Operation::PackRemove, args.parts()),
+        PackCommand::SwitchSource { args, .. } => (Operation::PackSwitchSource, args.parts()),
         PackCommand::List { .. } | PackCommand::Show { .. } | PackCommand::Export { .. } => {
             unreachable!("handled by run_pack")
         }
     };
-    let project_path = args.project_path.clone().or_else(|| {
+    let (scope, project_path, dry_run, json) = parts;
+    let project_path = project_path.cloned().or_else(|| {
         matches!(action, PackCommand::Restore { .. })
             .then(std::env::current_dir)
             .and_then(Result::ok)
     });
     let rt = match build_runtime_write_with_project::<PackActionReport>(
-        &args.scope,
+        scope,
         operation,
-        args.json,
+        json,
         project_path.as_deref(),
     ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
-    let (dry_run, json) = (args.dry_run, args.json);
     let can_allow = matches!(action, PackCommand::Update { .. });
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = match action {
-        PackCommand::Restore { agents, .. } => agents
-            .iter()
-            .map(|agent| AgentId::parse_harness(agent))
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|agents| {
-                let project_path = project_path.ok_or_else(|| {
-                    skill_studio_core::CoreError::new(
-                        skill_studio_core::ErrorCode::InvalidScope,
-                        "Could not resolve the current project folder",
-                    )
-                })?;
-                skill_studio_host::pack_restore(
-                    &rt,
-                    &ctx,
-                    &skill_studio_core::pack_restore::PackRestoreRequest {
-                        project_path,
-                        agents,
-                        dry_run,
-                    },
+        PackCommand::Restore { agents, .. } => parse_agents(&agents).and_then(|agents| {
+            let project_path = project_path.ok_or_else(|| {
+                skill_studio_core::CoreError::new(
+                    skill_studio_core::ErrorCode::InvalidScope,
+                    "Could not resolve the current project folder",
                 )
-            }),
+            })?;
+            skill_studio_host::pack_restore(
+                &rt,
+                &ctx,
+                &skill_studio_core::pack_restore::PackRestoreRequest {
+                    project_path,
+                    agents,
+                    dry_run,
+                },
+            )
+        }),
         PackCommand::Add {
             source,
             skills,
             ref_pin,
             harnesses,
             ..
-        } => harnesses
-            .iter()
-            .map(|h| AgentId::parse_harness(h))
-            .collect::<Result<Vec<_>, _>>()
-            .and_then(|harnesses| {
-                let remote = rt
-                    .ports
-                    .spawner
-                    .clone()
-                    .map(skill_studio_host::GitPackRemote::new);
-                ops::pack_add(
-                    &rt,
-                    &ctx,
-                    &PackAddRequest {
-                        source,
-                        skills,
-                        ref_pin,
-                        harnesses,
-                        project_path,
-                        dry_run,
-                    },
-                    remote
-                        .as_ref()
-                        .map(|r| r as &dyn skill_studio_core::pack::PackRemote),
-                )
-            }),
+        } => parse_agents(&harnesses).and_then(|harnesses| {
+            let remote = rt
+                .ports
+                .spawner
+                .clone()
+                .map(skill_studio_host::GitPackRemote::new);
+            ops::pack_add(
+                &rt,
+                &ctx,
+                &PackAddRequest {
+                    source,
+                    skills,
+                    ref_pin,
+                    harnesses,
+                    project_path,
+                    dry_run,
+                },
+                remote
+                    .as_ref()
+                    .map(|r| r as &dyn skill_studio_core::pack::PackRemote),
+            )
+        }),
         PackCommand::Update {
             source,
             all,
@@ -5361,19 +5298,10 @@ fn run_pack_export(
     dir: PathBuf,
     skills: Vec<String>,
     source: Option<String>,
-    args: &PackWriteArgs,
+    args: &PackChangeArgs,
     time: bool,
 ) -> ExitCode {
     use skill_studio_core::pack_export::{PackExportReport, PackExportRequest};
-    let rt = match build_runtime_write_with_project::<PackExportReport>(
-        &args.scope,
-        Operation::PackExport,
-        args.json,
-        args.project_path.as_deref(),
-    ) {
-        Ok(rt) => rt,
-        Err(code) => return code,
-    };
     // The core takes an absolute folder; a relative one is the user's
     // current folder.
     let dir = if dir.is_absolute() {
@@ -5381,20 +5309,34 @@ fn run_pack_export(
     } else {
         std::env::current_dir().map_or(dir.clone(), |cwd| cwd.join(&dir))
     };
+    let pack = PackExportRequest {
+        dir,
+        skills,
+        source,
+        project_path: args.project_path.clone(),
+        dry_run: args.dry_run,
+    };
+    if args.format.is_compact() {
+        let detail = args.detail();
+        let request = ExportPackRequest { pack, detail };
+        return args
+            .compact(Operation::PackExport, time)
+            .apply_planned(|rt, ctx| export_pack(rt, ctx, &request));
+    }
+    let (scope, project_path, _, json) = args.parts();
+    let rt = match build_runtime_write_with_project::<PackExportReport>(
+        scope,
+        Operation::PackExport,
+        json,
+        project_path.map(PathBuf::as_path),
+    ) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = ops::pack_export(
-        &rt,
-        &ctx,
-        &PackExportRequest {
-            dir,
-            skills,
-            source,
-            project_path: args.project_path.clone(),
-            dry_run: args.dry_run,
-        },
-    );
+    let result = ops::pack_export(&rt, &ctx, &pack);
     let envelope = ResultEnvelope::from_result(Operation::PackExport, &rt.scope, &ctx, result);
-    finish(&envelope, args.json, time, |envelope| {
+    finish(&envelope, json, time, |envelope| {
         output::print_data(envelope, None, receipts_text::pack_export_text);
     })
 }

@@ -11,11 +11,10 @@ use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Failed, SkippedSkills, WriteAnswer};
 use crate::error::CoreError;
-use crate::identity::{RootKind, RootRef, RootScope};
+use crate::identity::RootScope;
 use crate::ops::Outcome;
 use crate::pack_action::{
-    pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
-    FORK_UP_TO_DATE,
+    pack_update_bounded, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE, FORK_UP_TO_DATE,
 };
 use crate::ports::{OpContext, Runtime};
 
@@ -47,6 +46,10 @@ pub struct UpdateSkillsRequest {
     /// Change nothing, not even history; answer what the call would do.
     #[serde(default)]
     pub dry_run: bool,
+    /// Only the copies in this project. Not an MCP input: `skill-studio
+    /// update --project-path` sets it.
+    #[serde(skip)]
+    pub project_path: Option<std::path::PathBuf>,
 }
 
 /// Skills a default answer names for one reason.
@@ -67,7 +70,7 @@ pub fn update(
             source: req.pack.clone(),
             all: req.all,
             skills: req.skills.clone(),
-            project_path: None,
+            project_path: req.project_path.clone(),
             dry_run: req.dry_run,
             overwrite_edits: req.overwrite_edits,
             allow_reported_source: req.allow_reported_source,
@@ -82,17 +85,10 @@ pub fn update(
         })
         .collect();
     let names = ProjectNames::for_paths(&projects);
-    let place = |step: &PackStep| {
-        let kind = match &step.agent {
-            Some(agent) => RootKind::Harness(agent.clone()),
-            None => RootKind::Universal,
-        };
-        let scope = step.scope.clone();
-        names.root_label(&RootRef { scope, kind })
-    };
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,
         did_change: report.changed(),
+        ran_installer: true,
         ..WriteAnswer::default()
     };
     let shown = match req.detail {
@@ -103,7 +99,7 @@ pub fn update(
     let mut up_to_date = report.up_to_date;
     let mut skipped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for step in &report.steps {
-        let place = place(step);
+        let place = names.root_label(&step.root());
         let event = match &step.state {
             PackStepState::Done { event_id } => Some(event_id),
             _ => step.unchanged_by.as_ref().or(step.failed_after.as_ref()),

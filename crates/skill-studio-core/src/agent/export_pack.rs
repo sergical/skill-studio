@@ -52,6 +52,8 @@ impl AnswerPayload for ExportPackAnswer {
     }
 }
 
+impl ops::Outcome for ExportPackAnswer {}
+
 /// Use the exporter's file plan for both calls. It reads through held
 /// folders and only creates files after it has collected the whole pack.
 pub fn export_pack(

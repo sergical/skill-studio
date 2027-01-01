@@ -16,7 +16,7 @@ Every write records a journal event with a backup and an inverse. A user can rev
 
 Preconditions: two skills added in one `pack add`.
 
-- **Find the event.** Read `state.event_id` of the first step in the add's `.json`, or run `control-skill-studio cli -- events`.
+- **Find the event.** Take one ID from `undo` in the add's `.json`, or run `control-skill-studio cli -- events --detail full`.
 - **Undo it.** Run `control-skill-studio cli -- restore --event-id <id>`. Exit 0.
 - **Second view.** Run `control-skill-studio state`. That skill's folder is gone; the other skill's folder is still there, and the journal has a `restore` row.
 

@@ -33,6 +33,7 @@ fn skills_cli_contract_pack_restore_installs_a_teammates_locked_skill() {
             "a",
             "--project-path",
             seed_path,
+            "--json=full",
         ],
     );
     assert_eq!(added["status"], "ok", "{added}");

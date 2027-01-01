@@ -20,10 +20,10 @@ A user installs one or more skills from a git source. Several skills of one sour
 
 Preconditions: baseline; `url` is the run's `pack-url`.
 
-- **Dry run.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-01 --dry-run`. Exit 0, every step `planned`, 0 `npx` calls, and `state` lists no skill.
-- **Add two.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-01`. Exit 0, both steps `done` with different `event_id`s, and exactly 1 `npx` call whose argv has both `--skill` flags.
+- **Dry run.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-01 --dry-run`. Exit 0, both skills under `changed`, 0 `npx` calls, and `state` lists no skill.
+- **Add two.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-01`. Exit 0, both skills under `changed`, two IDs in `undo`, and exactly 1 `npx` call whose argv has both `--skill` flags.
 - **Second view.** Run `control-skill-studio state`. Both folders exist under `home/.agents/skills`, and the journal has two `install` rows.
-- **Skip installed.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-02`. `bench-skill-00` is `skipped` ("already installed here"), `bench-skill-02` is `done`, 1 `npx` call naming only `bench-skill-02`.
+- **Skip installed.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-02`. `bench-skill-00` is under `unchanged` ("already installed here"), `bench-skill-02` under `changed`, 1 `npx` call naming only `bench-skill-02`.
 
 - **Subagents.** Include `agents/reviewer.md` in the served pack before adding it. A whole-pack add reports one subagent to install separately. Run `track`, then `cli -- pack list --remote` and `mcp check_updates '{"pack":"*"}'`. Both return `subagents_not_installed: ["reviewer"]`. Check that the install created only the skills.
 

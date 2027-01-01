@@ -54,9 +54,9 @@ pub struct SkillsWriteRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveSkillsRequest {
-    /// Up to 100 copy refs or full ids from `skill`, or names with `where`.
+    /// Up to 100 names, or copy refs or full ids from `skill`.
     pub skills: Vec<String>,
-    /// For names, the exact location from `skill`, e.g. `global` or `project:app`.
+    /// If a name has several copies, the location from `skill`, e.g. `global` or `project:app`.
     #[serde(default)]
     pub r#where: Option<String>,
     /// `full` raises the answer size limit to 32 KB.
@@ -169,6 +169,10 @@ pub struct WriteAnswer {
     /// `left` had rows before the size limit cut them. Not part of the answer.
     #[serde(skip)]
     pub(crate) problems_left: bool,
+    /// The call ran an installer, so a skill that was already there does not
+    /// show that the installer worked. Not part of the answer.
+    #[serde(skip)]
+    pub(crate) ran_installer: bool,
 }
 
 impl Outcome for WriteAnswer {
@@ -367,8 +371,7 @@ impl WriteAnswer {
         answer.problems_left = !answer.left.is_empty();
         let nothing_worked = answer.changed.is_empty()
             && ids.is_empty()
-            && answer.unchanged.is_empty()
-            && answer.up_to_date.is_none();
+            && (answer.unchanged.is_empty() || answer.ran_installer);
         if nothing_worked {
             if let Some(failed) = &answer.failed {
                 let mut error =
@@ -524,14 +527,19 @@ pub(crate) fn parked_label(from: &DeploymentDto) -> String {
     }
 }
 
+/// Whether `remove` got a copy ref or a full ID instead of a skill name.
+fn names_one_copy(input: &str) -> bool {
+    crate::agent::copy_ref::looks_like_copy_ref(input) || input.starts_with(DeploymentId::PREFIX)
+}
+
 fn remove_target<'a>(
+    missing: impl Fn(&str) -> CoreError,
     inventory: &'a Inventory,
     projects: &ProjectNames,
     input: &str,
     place: Option<&str>,
 ) -> Result<(&'a InstalledSkillDto, &'a DeploymentDto), CoreError> {
-    let is_ref = crate::agent::copy_ref::looks_like_copy_ref(input)
-        || input.starts_with(DeploymentId::PREFIX);
+    let is_ref = names_one_copy(input);
     if let Some(place) = place {
         let mut matches = inventory
             .skills
@@ -559,10 +567,31 @@ fn remove_target<'a>(
     } else if is_ref {
         crate::agent::resolve_copy(inventory, input)
     } else {
-        Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "Pass a copy ref from skill, or a name with where.",
-        ))
+        let skill = inventory
+            .skills
+            .iter()
+            .find(|skill| skill.name.0 == input)
+            .ok_or_else(|| missing(input))?;
+        match skill.remove_candidates().as_slice() {
+            [copy] => Ok((skill, copy)),
+            [] => Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("{input} has no copy that can be removed."),
+            )),
+            several => {
+                let places: Vec<_> = several
+                    .iter()
+                    .map(|copy| projects.copy_label(copy))
+                    .collect();
+                Err(CoreError::new(
+                    ErrorCode::AmbiguousTarget,
+                    format!(
+                        "{input} has several copies. Say which with where: {}.",
+                        places.join(", ")
+                    ),
+                ))
+            }
+        }
     }
 }
 
@@ -595,14 +624,14 @@ pub fn remove(
         if !(1..=MAX_BATCH_ITEMS).contains(&req.skills.len()) {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
-                format!("Pass 1 to {MAX_BATCH_ITEMS} copy refs or names with where."),
+                format!("Pass 1 to {MAX_BATCH_ITEMS} names or copy refs."),
             ));
         }
         // A ref must be unique across the inventory. Names can narrow the scan.
-        let names = if req.r#where.is_some() {
-            req.skills
-                .iter()
-                .map(|s| crate::identity::SkillName(s.trim().to_owned()))
+        let inputs = req.skills.iter().map(|input| input.trim());
+        let names = if req.r#where.is_some() || !inputs.clone().any(names_one_copy) {
+            inputs
+                .map(|name| crate::identity::SkillName(name.to_owned()))
                 .collect()
         } else {
             Vec::new()
@@ -614,11 +643,13 @@ pub fn remove(
         let mut changes = Vec::new();
         for input in &req.skills {
             let input = input.trim();
-            let (skill, copy) = remove_target(inventory, &projects, input, req.r#where.as_deref())?;
+            let missing = |name: &str| crate::missing_skill::missing_skill(rt, ctx, name);
+            let (skill, copy) =
+                remove_target(missing, inventory, &projects, input, req.r#where.as_deref())?;
             crate::ops_remove::check_removable(copy).map_err(|refused| {
                 // Names narrowed the scan, so a skill that needs this one may
                 // be missing from it.
-                if req.r#where.is_none() && is_spare_copy(rt, ctx, inventory, skill, copy) {
+                if names.is_empty() && is_spare_copy(rt, ctx, inventory, skill, copy) {
                     refused.with_fix(crate::error::FixCall::new(
                         "park",
                         serde_json::json!({ "skills": [crate::agent::copy_ref::copy_ref(&copy.id)] }),
@@ -689,7 +720,7 @@ pub fn remove_pack(
         let mut changes = Vec::new();
         let mut skipped: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for step in steps {
-            let place = projects.scope_label(&step.scope);
+            let place = projects.root_label(&step.root());
             if let PackStepState::Skipped { reason } = step.state {
                 skipped
                     .entry(format!("{place}: {reason}"))
