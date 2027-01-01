@@ -965,9 +965,9 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 },
             )?;
             Ran {
-                open_sessions: Some(outcome.open_sessions),
+                open_sessions: outcome.open_sessions,
                 notes: exception_notes(rt, &outcome.skill, &outcome.exceptions),
-                ..Ran::wrote(vec![outcome.event_id])
+                ..Ran::wrote(outcome.event_id.into_iter().collect())
             }
         }
         Step::Switch { switch, off } => {
@@ -1219,7 +1219,7 @@ fn check_projects(
         }
         if !req.confirm_shared {
             if let Some(switch) = Switch::find(rt, skill, copy, agent) {
-                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                switch.require_confirmation(rt, ctx, off, "confirm_shared: true")?;
             }
         }
     }
@@ -1302,7 +1302,7 @@ fn turn(
                 ));
             }
             if !req.confirm_shared {
-                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                switch.require_confirmation(rt, ctx, off, "confirm_shared: true")?;
             }
             let place = names.project_label(project);
             let change = Change {

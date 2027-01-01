@@ -5,8 +5,15 @@
   "type": "object",
   "properties": {
     "event_id": {
-      "description": "The event Activity can undo.",
-      "$ref": "#/$defs/EventId"
+      "description": "The event Activity can undo. `None` when the skill was already off.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EventId"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "deployment_id": {
       "description": "The copy that was turned off.",
@@ -37,8 +44,15 @@
       "x-untrusted": true
     },
     "open_sessions": {
-      "description": "What the agent's sessions that are already open do now.",
-      "$ref": "#/$defs/OpenSessions"
+      "description": "What the agent's sessions that are already open do now. `None` when\nthe skill was already off.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenSessions"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "exceptions": {
       "description": "Where the agent's settings have the skill otherwise after this.",
@@ -49,11 +63,9 @@
     }
   },
   "required": [
-    "event_id",
     "deployment_id",
     "skill",
-    "agent",
-    "open_sessions"
+    "agent"
   ],
   "$defs": {
     "EventId": {

@@ -3587,11 +3587,9 @@ export interface SplitCopy {
  */
 export interface AgentOffOutcome {
   /**
-   * History event id (ULID string).
-   *
-   * Invariant: lexical order equals creation order inside one store.
+   * The event Activity can undo. `None` when the skill was already off.
    */
-  event_id: string;
+  event_id: EventId | null;
   /**
    * Opaque deployment id.
    */
@@ -3621,25 +3619,10 @@ export interface AgentOffOutcome {
    */
   parked_path: string | null;
   /**
-   * What a session that is already open does after a skill is turned off or on.
+   * What the agent's sessions that are already open do now. `None` when
+   * the skill was already off.
    */
-  open_sessions:
-    | {
-        state: "updated";
-      }
-    | {
-        state: "terminal_updated";
-      }
-    | {
-        state: "command";
-        /**
-         * Such as `/reload`.
-         */
-        command: string;
-      }
-    | {
-        state: "restart";
-      };
+  open_sessions: OpenSessions | null;
   /**
    * Where the agent's settings have the skill otherwise after this.
    */
@@ -3650,7 +3633,7 @@ export interface AgentOffOutcome {
  */
 export interface AgentOffCheck {
   /**
-   * Set when `turn_off_for_agent` would refuse.
+   * Set when `turn_off_for_agent` would refuse or change nothing.
    */
   refusal: AgentOffRefusal | null;
   /**
@@ -3687,6 +3670,10 @@ export interface AgentOffRefusal {
    * True when parking the copy for every agent is the way out.
    */
   off_everywhere: boolean;
+  /**
+   * True when the skill is already off, so there is nothing to do.
+   */
+  already_off?: boolean;
 }
 /**
  * Result of `turn_on_for_agent`.

@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "refusal": {
-      "description": "Set when `turn_off_for_agent` would refuse.",
+      "description": "Set when `turn_off_for_agent` would refuse or change nothing.",
       "anyOf": [
         {
           "$ref": "#/$defs/AgentOffRefusal"
@@ -65,6 +65,10 @@
         },
         "off_everywhere": {
           "description": "True when parking the copy for every agent is the way out.",
+          "type": "boolean"
+        },
+        "already_off": {
+          "description": "True when the skill is already off, so there is nothing to do.",
           "type": "boolean"
         }
       },

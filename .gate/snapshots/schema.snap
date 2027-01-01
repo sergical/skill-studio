@@ -8,6 +8,10 @@
       "AgentOffRefusal": {
         "description": "Why `turn_off_for_agent` would write nothing.",
         "properties": {
+          "already_off": {
+            "description": "True when the skill is already off, so there is nothing to do.",
+            "type": "boolean"
+          },
           "off_everywhere": {
             "description": "True when parking the copy for every agent is the way out.",
             "type": "boolean"
@@ -134,7 +138,7 @@
             "type": "null"
           }
         ],
-        "description": "Set when `turn_off_for_agent` would refuse."
+        "description": "Set when `turn_off_for_agent` would refuse or change nothing."
       },
       "settings_file": {
         "description": "The agent's settings file the turn-off would edit.",
@@ -309,8 +313,15 @@
         "description": "The copy that was turned off."
       },
       "event_id": {
-        "$ref": "#/$defs/EventId",
-        "description": "The event Activity can undo."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/EventId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The event Activity can undo. `None` when the skill was already off."
       },
       "exceptions": {
         "description": "Where the agent's settings have the skill otherwise after this.",
@@ -320,8 +331,15 @@
         "type": "array"
       },
       "open_sessions": {
-        "$ref": "#/$defs/OpenSessions",
-        "description": "What the agent's sessions that are already open do now."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OpenSessions"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What the agent's sessions that are already open do now. `None` when\nthe skill was already off."
       },
       "parked_path": {
         "description": "Where `agent`'s copy now lives, under the parked root, if it was\nparked.",
@@ -345,11 +363,9 @@
       }
     },
     "required": [
-      "event_id",
       "deployment_id",
       "skill",
-      "agent",
-      "open_sessions"
+      "agent"
     ],
     "title": "AgentOffOutcome",
     "type": "object"
