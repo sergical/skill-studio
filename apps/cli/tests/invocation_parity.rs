@@ -54,9 +54,11 @@ fn a_linked_agents_folder_takes_a_change_and_its_undo() {
 
     let changed = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
     assert!(changed["undo"].is_string(), "{changed}");
+    assert!(changed["failed"].is_null(), "{changed}");
     assert_ne!(std::fs::read_to_string(&file).unwrap(), MD);
     let undone = headless::cli(home.path(), &["undo"]);
     assert!(undone["undo"].is_string(), "{undone}");
+    assert!(undone["failed"].is_null(), "{undone}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), MD);
     assert_eq!(std::fs::read_link(&link).unwrap(), real);
 }
