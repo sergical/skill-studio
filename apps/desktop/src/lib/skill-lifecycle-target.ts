@@ -838,6 +838,15 @@ export function forkTargetForCopy(deployment: Deployment): LifecycleTarget {
     : lifecycleTargetForDeployment(deployment);
 }
 
+/** Whether saving an edit of `deployment` writes into the folder that Fork takes over. */
+export function savingForks(
+  skill: Pick<InstalledSkill, "deployments">,
+  deployment: Deployment,
+): boolean {
+  const source = forkSource(skill);
+  return source !== undefined && forkTargetForCopy(deployment).deployment_id === source.id;
+}
+
 /** The one deployment a skills.sh skill can be forked from: its Global Universal folder. */
 export function forkableDeployment(
   skill: Pick<InstalledSkill, "deployments">,

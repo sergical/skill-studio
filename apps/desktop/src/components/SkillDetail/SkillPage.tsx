@@ -5,7 +5,11 @@
 // ============================================================================
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { forkTargetForCopy, lifecycleTargetForDeployment } from "../../lib/skill-lifecycle-target";
+import {
+  forkTargetForCopy,
+  lifecycleTargetForDeployment,
+  savingForks,
+} from "../../lib/skill-lifecycle-target";
 import { editableDeployments, parseYamlFrontmatterError } from "@skill-studio/lib";
 import type {
   Deployment,
@@ -108,9 +112,10 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     if (skillMdPath) loadSelected(skillMdPath);
   }, [skillMdPath, deployment?.content_hash]);
 
-  // A dotagents/skills.sh-managed skill would have its edits overwritten by
-  // the next sync/update - saving forks it first so the edit sticks.
-  const needsForkToSave = skill?.source_kind === "dotagents" || skill?.source_kind === "skills-sh";
+  // A dotagents/skills.sh-managed folder would have its edits overwritten by
+  // the next sync/update - saving forks it first so the edit sticks. The
+  // backend forks no other copy, so an edit of one is a plain save.
+  const needsForkToSave = Boolean(skill && deployment && savingForks(skill, deployment));
 
   // A Promise chain, not a try/finally statement, so the compiler can still
   // optimize this component (it doesn't support `finally` clauses yet).
