@@ -810,7 +810,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Hide skills from one agent. One repo: copy ref for a repo skill, project_path for a global skill. Grok Build's own copy may be parked. Only Codex hides a plugin skill. Ask before confirm_shared. One Undo.",
+        description = "Hide skills from one agent. One repo: copy ref for a repo skill, project_path for a global skill. May park Grok Build's own copy. Only Codex hides a plugin skill. Ask before confirm_shared. One Undo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "open_sessions", "warnings"])
