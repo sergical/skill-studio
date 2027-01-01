@@ -677,6 +677,7 @@ impl IgnoreBeforeSync {
                 following: None,
                 replaced: None,
                 file_before: String::new(),
+                range_before: 0..0,
             }],
         })
     }

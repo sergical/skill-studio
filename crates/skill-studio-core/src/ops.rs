@@ -7658,11 +7658,8 @@ fn restore_event_body(
     }
     let saved_dotagents =
         crate::dotagents_saved_entries::prepare_saved_entry_restore(rt, &target, req.force)?;
-    let dotagents_paths: Vec<_> = saved_dotagents
-        .files
-        .iter()
-        .map(|(path, _)| path.clone())
-        .collect();
+    // Also the files whose entry is already as wanted: never put their whole backup back.
+    let dotagents_paths = crate::dotagents_saved_entries::saved_entry_paths(inverse);
     let secondary_post = crate::events::parse_restore_secondary_post(inverse);
     let invocation_files = inverse["invocation_files"] == true;
     if invocation_files {
