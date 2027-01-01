@@ -6,7 +6,7 @@
   "metrics": {
     "cli.status.npx_calls": 0,
     "cli.status.journal_events": 0,
-    "cli.status.answer_bytes": 2077,
+    "cli.status.answer_bytes": 2175,
     "cli.show.npx_calls": 0,
     "cli.show.journal_events": 0,
     "cli.show.answer_bytes": 890,
