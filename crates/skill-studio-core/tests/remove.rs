@@ -482,7 +482,7 @@ fn remove_undo_redo_undo(home: &std::path::Path, project: &std::path::Path) {
         fixture.project.join("skills-lock.json"),
     ];
     for (lock, scope) in locks.iter().zip(["global", "project"]) {
-        let doc = serde_json::json!({
+        let mut doc = serde_json::json!({
             "version": 3,
             "skills": {
                 "b": row("other/b"),
@@ -491,6 +491,14 @@ fn remove_undo_redo_undo(home: &std::path::Path, project: &std::path::Path) {
                 "z": row("other/z"),
             },
         });
+        // `npx skills` sorts the rows. In a file it did not write, the row goes last.
+        if scope == "project" {
+            doc["skills"] = serde_json::json!({
+                "z": row("other/z"),
+                "b": row("other/b"),
+                "x": row(scope),
+            });
+        }
         std::fs::write(lock, serde_json::to_vec(&doc).unwrap()).unwrap();
     }
     let rows = || {
@@ -505,7 +513,7 @@ fn remove_undo_redo_undo(home: &std::path::Path, project: &std::path::Path) {
 
     for scope in [0, 1] {
         let mut removed = installed.clone();
-        removed[scope].remove(1);
+        removed[scope].retain(|(skill, _)| skill != "x");
         let outcome = if scope == 0 {
             fixture.remove_global_install()
         } else {

@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
-    DeploymentDto, InstallMethod, ListEventsRequest, ParkRequest, RestoreRequest, ScanRequest,
-    UnparkRequest, UpdateRequest,
+    DeploymentDto, InstallMethod, ListEventsRequest, ParkRequest, RemoveRequest, RestoreRequest,
+    ScanRequest, UnparkRequest, UpdateRequest,
 };
 use skill_studio_core::events::{EventDraft, EventKind, EventStatus};
 use skill_studio_core::harness::HarnessCatalog;
@@ -195,16 +195,24 @@ impl FakeDotagents {
         std::fs::remove_dir_all(skills_dir.join(name)).ok();
         let gitignore = skills_dir.with_file_name(".gitignore");
         if let Ok(text) = std::fs::read_to_string(&gitignore) {
-            let kept: Vec<&str> = text
+            let mut kept: Vec<&str> = text
                 .lines()
                 .filter(|line| *line != format!("/skills/{name}"))
                 .collect();
-            // dotagents puts its own first lines in a file without them.
+            // dotagents puts its own first lines in a file without them and
+            // sorts the skills.
             let header = if text.starts_with(GENERATED_IGNORE_HEADER) {
                 ""
             } else {
                 GENERATED_IGNORE_HEADER
             };
+            if !text.contains('!') {
+                let skill = |line: &&&str| line.starts_with("/skills/") && !line.contains("/.");
+                let mut sorted: Vec<&str> = kept.iter().filter(skill).copied().collect();
+                sorted.sort_unstable();
+                kept.retain(|line| !skill(&line));
+                kept.extend(sorted);
+            }
             std::fs::write(&gitignore, format!("{header}{}\n", kept.join("\n"))).unwrap();
         }
         if !keep_lock_row {
@@ -215,6 +223,11 @@ impl FakeDotagents {
                 skills.remove(name);
                 // dotagents leaves the emptied table behind as a bare `[skills]`.
                 skills.set_implicit(false);
+                // dotagents sorts the rows each time it writes the file.
+                skills.sort_values();
+                for (place, (_, row)) in (1..).zip(skills.iter_mut()) {
+                    row.as_table_mut().unwrap().set_position(Some(place));
+                }
             }
             std::fs::write(&lock_path, lock_doc.to_string()).unwrap();
         }
@@ -275,7 +288,9 @@ impl ProcessSpawner for FakeDotagents {
         _cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, CoreError> {
         let mut spec = spec.clone();
-        if spec.program == NPX {
+        // Park runs the tool by its path, Remove by its name and without `-y`.
+        let for_remove = spec.program == "npx";
+        if for_remove || spec.program == NPX {
             let wrapper: Vec<String> = spec.args.drain(..2).collect();
             assert_eq!(wrapper, ["-y", "@sentry/dotagents"]);
         } else {
@@ -299,13 +314,13 @@ impl ProcessSpawner for FakeDotagents {
                 if failing_edit {
                     status = 0;
                 }
-                let confirmed = spec.args.iter().any(|arg| arg == "-y")
+                let confirmed = (for_remove || spec.args.iter().any(|arg| arg == "-y"))
                     && !self.ignore_yes.load(Ordering::SeqCst);
                 if status == 0 && confirmed {
                     let name = &spec.args[index + 1];
                     if spec.args.iter().any(|arg| arg == "--project") {
                         let project = spec.cwd.clone().unwrap();
-                        assert_eq!(env_value(spec, "DOTAGENTS_HOME"), Some(""));
+                        assert!(for_remove || env_value(spec, "DOTAGENTS_HOME") == Some(""));
                         Self::remove(
                             &project,
                             &project.join(".agents/skills"),
@@ -729,40 +744,75 @@ fn project_park_runs_in_the_project_and_leaves_the_global_config_alone() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: park a project skill dotagents manages, then undo it. The ignore file
-/// is one that Add made, so the first `dotagents remove` adds its own first
-/// lines to it. Failure: the skill's entries come back at the end of
-/// `agents.toml` and `agents.lock`, and `git diff` shows the move.
+/// Flow: skills were added to a project in an order of the person's own, so
+/// their entries are in that order. Park or remove one, which makes dotagents
+/// sort the lock and ignore files, then undo it: at once, and once more after
+/// another skill was added. Failure: Undo refuses and the skill stays gone, or
+/// its entries come back in another place and `git diff` shows the move.
 #[test]
-fn undo_of_a_project_park_puts_the_dotagents_entries_back_in_their_place() {
-    let home = unique_temp_dir("park_dotagents_project_undo");
-    let project = home.join("proj");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
-    project_with_foo(&project);
-    std::fs::write(project.join("agents.toml"), ROW_IN_THE_MIDDLE_TOML).unwrap();
-    std::fs::write(
-        project.join("agents.lock"),
-        lock_with_rows(&["bar", "foo", "qux"]),
-    )
-    .unwrap();
-    write_gitignore(&project);
-    let files = || ["agents.toml", "agents.lock"].map(|name| read(&project.join(name)));
-    let before = files();
-    let stub = FakeDotagents::new(&home, &[]);
-    let rt = runtime_with_projects(&home, stub, true, vec![project.clone()]);
-    let request = ParkRequest {
-        deployment_id: live_project_copy(&rt, "foo").id,
-    };
-    let parked = ops::park(&rt, &ctx(), &request).unwrap();
-    assert!(!files()[0].contains("name = \"foo\""));
+fn undo_of_a_project_park_or_remove_brings_back_dotagents_files_in_install_order() {
+    for park in [true, false] {
+        let home = unique_temp_dir("dotagents_project_install_order");
+        let project = home.join("proj");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        project_with_foo(&project);
+        let files =
+            || ["agents.toml", "agents.lock", ".agents/.gitignore"].map(|f| project.join(f));
+        let state = || files().map(|file| read(&file));
+        let installed = ["qux", "foo", "bar"];
+        let toml = |name: &str| format!("\n[[skills]]\nname = \"{name}\"\nsource = \"o/r\"\n");
+        let lock = |name: &str| format!("\n[skills.{name}]\nsource = \"o/r\"\n");
+        let ignore = |name: &str| format!("/skills/{name}\n");
+        let [manifest, rows, lines] = files();
+        let before = [
+            format!("version = 1\n{}", installed.map(toml).concat()),
+            format!("version = 1\n{}", installed.map(lock).concat()),
+            installed.map(ignore).concat(),
+        ];
+        std::fs::write(&manifest, &before[0]).unwrap();
+        std::fs::write(&rows, &before[1]).unwrap();
+        std::fs::write(&lines, &before[2]).unwrap();
+        let stub = FakeDotagents::new(&home, &[]);
+        let tools = [("dotagents", DOTAGENTS), ("npx", NPX)];
+        let rt = runtime_with_tools(&home, stub, &tools, vec![project.clone()]);
+        let take_out = || {
+            let deployment_id = live_project_copy(&rt, "foo").id;
+            let event = if park {
+                let request = ParkRequest { deployment_id };
+                ops::park(&rt, &ctx(), &request).unwrap().event_id.unwrap()
+            } else {
+                let request = RemoveRequest { deployment_id };
+                ops::remove(&rt, &ctx(), &request).unwrap().event_id
+            };
+            assert!(state().iter().all(|text| !text.contains("foo")));
+            event
+        };
+        let undo = |event_id| {
+            let request = RestoreRequest {
+                event_id,
+                force: false,
+            };
+            ops::restore_event(&rt, &ctx(), &request).unwrap();
+        };
 
-    let request = RestoreRequest {
-        event_id: parked.event_id.unwrap(),
-        force: false,
-    };
-    ops::restore_event(&rt, &ctx(), &request).unwrap();
-    assert_eq!(files(), before);
-    std::fs::remove_dir_all(&home).ok();
+        undo(take_out());
+        assert_eq!(state(), before, "park: {park}");
+
+        let event = take_out();
+        let [now_manifest, now_rows, now_lines] = state();
+        std::fs::write(&manifest, now_manifest + &toml("new")).unwrap();
+        std::fs::write(&rows, now_rows + &lock("new")).unwrap();
+        std::fs::write(&lines, now_lines + &ignore("new")).unwrap();
+        undo(event);
+        for name in ["qux", "foo", "bar", "new"] {
+            assert!(
+                state().iter().all(|text| text.contains(name)),
+                "park: {park}, {name}: {:?}",
+                state()
+            );
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// Flow: park a skill from a project folder that sits inside a bigger git

@@ -287,7 +287,7 @@ fn config_shape(text: &str, skill: &str, wildcards: &[WildcardRef]) -> Option<se
 
 /// `agents.lock` without `skill`'s row, and without an empty `skills` table
 /// (dotagents leaves `skills = {}` where the file had none).
-fn lock_shape(text: &str, skill: &str) -> Option<serde_json::Value> {
+pub(crate) fn lock_shape(text: &str, skill: &str) -> Option<serde_json::Value> {
     let doc = parse(Path::new("agents.lock"), text).ok()?;
     let mut shape = item_json(doc.as_item());
     if let Some(skills) = shape.get_mut("skills").and_then(|v| v.as_object_mut()) {
@@ -309,17 +309,23 @@ const GENERATED_IGNORE_LINES: [&str; 5] = [
 ];
 
 /// The ignore file's lines in file order, without the ones that name
-/// `skill`. Git uses the last matching rule, so a reorder is a change.
-/// Dotagents adds its own first lines to a file without them, such as one
-/// that Add made, so those do not count.
+/// `skill`. Add writes a shorter file than dotagents: dotagents then puts its
+/// own first lines on top and sorts the rest, and neither counts as a change.
+/// With a `!` rule in the file a reorder does count, because Git uses the
+/// last rule that matches.
 fn ignore_shape(text: &str, skill: &str) -> serde_json::Value {
     let own = [format!("/skills/{skill}"), format!("/skills/{skill}/")];
-    let lines: Vec<&str> = text
+    let generated = GENERATED_IGNORE_LINES.join("\n") + "\n";
+    let mut lines: Vec<&str> = text
+        .strip_prefix(&generated)
+        .unwrap_or(text)
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.is_empty() && !own.iter().any(|own| own == line))
-        .filter(|line| !GENERATED_IGNORE_LINES.contains(line))
         .collect();
+    if !lines.iter().any(|line| line.starts_with('!')) {
+        lines.sort_unstable();
+    }
     lines.into()
 }
 
@@ -1922,7 +1928,9 @@ const IGNORE_ALIGN_CELL_CAP: usize = 4_000_000;
 /// earlier backup line, else right before the one aligned to its nearest
 /// later line, else at the end. Git takes the last rule that matches, so a
 /// line put after a negation would change what is ignored. `Err` carries the
-/// missing lines when alignment is too big or adjacent rule anchors have changed.
+/// missing lines when alignment is too big, or when the file has a negation and
+/// adjacent rule anchors have changed. Without one the order means nothing:
+/// dotagents sorts the lines and Add puts a new one last.
 fn with_lines_restored(
     original: &str,
     current: &str,
@@ -1970,7 +1978,9 @@ fn with_lines_restored(
         let line = line.trim_end();
         !line.is_empty() && !line.starts_with('#')
     };
-    for ((k, _), (at, _, _)) in missing.iter().zip(&inserts) {
+    let order_counts = stay.iter().chain(&kept).any(|line| line.starts_with('!'));
+    let placed = missing.iter().zip(&inserts).filter(|_| order_counts);
+    for ((k, _), (at, _, _)) in placed {
         let before = stay[..*k].iter().rposition(is_rule);
         let after = stay[*k..].iter().position(is_rule).map(|i| i + k);
         let current_before = kept[..*at].iter().rposition(is_rule);
