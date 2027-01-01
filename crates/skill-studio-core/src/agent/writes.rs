@@ -169,6 +169,10 @@ pub struct WriteAnswer {
     /// `left` had rows before the size limit cut them. Not part of the answer.
     #[serde(skip)]
     pub(crate) problems_left: bool,
+    /// The call ran an installer, so a skill that was already there does not
+    /// show that the installer worked. Not part of the answer.
+    #[serde(skip)]
+    pub(crate) ran_installer: bool,
 }
 
 impl Outcome for WriteAnswer {
@@ -367,8 +371,7 @@ impl WriteAnswer {
         answer.problems_left = !answer.left.is_empty();
         let nothing_worked = answer.changed.is_empty()
             && ids.is_empty()
-            && answer.unchanged.is_empty()
-            && answer.up_to_date.is_none();
+            && (answer.unchanged.is_empty() || answer.ran_installer);
         if nothing_worked {
             if let Some(failed) = &answer.failed {
                 let mut error =

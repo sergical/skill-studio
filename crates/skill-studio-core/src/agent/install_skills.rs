@@ -163,6 +163,7 @@ pub fn install(
                 "{missing} missing skills. Install up to {MAX_BATCH_ITEMS} at a time. Pass names from changed in skills, then preview again."
             ));
         }
+        answer.ran_installer = true;
         for mut step in report.steps {
             if step.state == PackStepState::Planned {
                 if answer.changed.len() == MAX_BATCH_ITEMS {

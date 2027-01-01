@@ -97,6 +97,7 @@ pub fn update(
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,
         did_change: report.changed(),
+        ran_installer: true,
         ..WriteAnswer::default()
     };
     let shown = match req.detail {
