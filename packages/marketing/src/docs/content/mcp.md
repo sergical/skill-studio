@@ -10,7 +10,7 @@ Copy this prompt into your agent. It adds the server, checks your skills without
 
 <!-- setup-prompt -->
 
-The Skill Studio app can do this too. Open **Settings** and select **Connect** in your agent's row. Grok Build Desktop (formerly Cursor) opens a confirmation dialog. Grok Build Terminal connects separately. A row that says **Copy command** gives you the command to run in your terminal.
+The Skill Studio app can do this too. Open **Settings** and select **Connect** in your agent's row. The Grok Build app opens a confirmation dialog. A row that says **Copy command** gives you the command to run in your terminal.
 
 ## Add it yourself
 

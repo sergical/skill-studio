@@ -834,7 +834,7 @@ describe("removing a skills.sh skill that has other real folders", () => {
     realFolder(agent, path, { scope: "project", project_path: "/home/u/repo" });
 
   it("allows Remove and keeps a separate real folder at an agent that reads the Universal folder, or the dialog refuses for nothing or hides the copy that stays", () => {
-    const copy = realFolder("Cursor", "/home/u/.cursor/skills/x");
+    const copy = realFolder("Grok Build", "/home/u/.cursor/skills/x");
     const availability = skillRemovalAvailability(skillOf([universal, copy]), scope);
     expect(availability).toMatchObject({ available: true, preview: { staying: [copy] } });
   });
@@ -954,10 +954,10 @@ describe("removing a skills.sh skill that has other real folders", () => {
   it("keeps a separate folder in the stays list for a Copy owner, whose removal leaves it alone, or the dialog hides it", () => {
     const copy = { ...universal, owner_kind: "copy" as const, owner_id: null };
     const preview = skillRemovalPreview(
-      skillOf([copy, realFolder("Cursor", "/home/u/.cursor/skills/x")], "manual"),
+      skillOf([copy, realFolder("Grok Build", "/home/u/.cursor/skills/x")], "manual"),
       scope,
     );
-    expect(preview.staying.map(({ id }) => id)).toEqual(["Cursor-folder"]);
+    expect(preview.staying.map(({ id }) => id)).toEqual(["Grok Build-folder"]);
   });
 
   it("targets the universal Copy when a per-agent Copy sits beside it, or Remove reads as ambiguous", () => {

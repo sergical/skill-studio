@@ -657,7 +657,7 @@ Every column of the capability matrix has a representation:
 - skills.sh CLI / `.agents`: not a harness. Represented by
   `RootKind::Universal`, `RootRole::Universal`, and
   `LifecycleOwnerKind::SkillsSh`.
-- Cursor and Grok Build have catalog rows with `Inferred` evidence and
+- Grok Build has a catalog row with `Inferred` evidence and
   `reads_universal_root: Unknown`, which correctly contradicts the TS
   `sharedRootReaders` list (critic item 20).
 

@@ -6,7 +6,6 @@
 
 import {
   AGENT_MATRIX_LABELS,
-  deploymentDisplayName,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
   attentionCategoryOf,
@@ -334,7 +333,7 @@ function deploymentHow(d: Deployment, harness: AgentId | "shared"): How {
 function locationEntry(d: Deployment, harness: AgentId | "shared"): LocationEntry {
   return {
     harness,
-    label: harness === "shared" ? "Universal folder" : deploymentDisplayName(d.agent),
+    label: harness === "shared" ? "Universal folder" : d.agent,
     path: d.path,
     how: deploymentHow(d, harness),
     readOnly: d.mutability === "read-only",
@@ -407,7 +406,7 @@ export function whereFacts(
       : null;
     return {
       harness,
-      label: deploymentDisplayName(label),
+      label,
       reached,
       how,
       disabled: reached && entries.every((e) => e.disabled),

@@ -288,7 +288,8 @@ export function installMockTauri(
     /** The skill as it was, put back whole when the event removed it. */
     skill: InstalledSkill;
     written: Set<string>;
-    changedExceptions: boolean;
+    addedExceptions: Set<SkillException>;
+    droppedExceptions: SkillException[];
     takenAway: Deployment[];
     /** Each SKILL.md the event wrote or moved, with its text before and right after. */
     files: Map<string, { before: string | undefined; after: string | undefined }>;
@@ -302,12 +303,17 @@ export function installMockTauri(
     after: InstalledSkill | null,
     files = new Map<string, string | undefined>(),
   ): void {
+    const added = (from: SkillException[] = [], to: SkillException[] = []) => {
+      const old = new Set(from);
+      return to.filter((by) => !old.has(by));
+    };
     const kept = new Set(after?.deployments);
     const was = new Set(before.deployments);
     inverses.set(eventId, {
       skill: before,
       written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
-      changedExceptions: before.exceptions !== after?.exceptions,
+      addedExceptions: new Set(added(before.exceptions, after?.exceptions)),
+      droppedExceptions: added(after?.exceptions, before.exceptions),
       takenAway: before.deployments.filter((d) => !kept.has(d)),
       files: new Map(
         [...files].map(([path, text]) => [
@@ -331,7 +337,10 @@ export function installMockTauri(
     return {
       ...item,
       deployments,
-      exceptions: inverse.changedExceptions ? inverse.skill.exceptions : item.exceptions,
+      exceptions: [
+        ...(item.exceptions ?? []).filter((by) => !inverse.addedExceptions.has(by)),
+        ...inverse.droppedExceptions,
+      ],
       spec_violations: [...new Set(deployments.flatMap((d) => d.spec_violations))],
       description: inverse.skill.description,
       has_spec: inverse.skill.has_spec,
@@ -383,7 +392,7 @@ export function installMockTauri(
     ? { kept: detectedAgents(), search_project_folders: true, saved_at: new Date().toISOString() }
     : null;
   const KNOWN_EDITOR_APPS: EditorOption[] = [
-    { app_name: "Cursor", label: "Cursor" },
+    { app_name: "Grok Build", label: "Grok Build" },
     { app_name: "Visual Studio Code", label: "Visual Studio Code" },
     { app_name: "IntelliJ IDEA Ultimate Edition", label: "IntelliJ IDEA Ultimate Edition" },
   ];
@@ -398,7 +407,7 @@ export function installMockTauri(
       apps.push({ app_name: editorPreference, label: fileName.replace(/\.app$/, "") });
     }
     return {
-      automatic_label: "Automatic (Cursor)",
+      automatic_label: "Automatic (Grok Build)",
       apps,
       terminal: { app_name: "$EDITOR", label: "nvim" },
       selected: editorPreference,
@@ -776,6 +785,9 @@ export function installMockTauri(
         plugin: switchedPlugins.get(event.id),
         on: event.kind !== "agent_switch_on" && event.kind !== "unpark",
         open_sessions: openSessionsAfter(change, agent),
+        exceptions: currentSnapshot.skills
+          .find((skill) => skill.name === event.skill)
+          ?.exceptions?.filter((by) => by.agent === agent),
       },
     };
   }

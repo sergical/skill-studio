@@ -45,7 +45,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "Can I disable a skill for just one agent?",
     answer:
-      "Yes. Claude Code, Codex and OpenCode use per-agent settings. For pi and Grok Build, Skill Studio parks a separate copy. You can preview and undo either change.",
+      "Yes, for Claude Code, Codex, OpenCode, pi and Grok Build. Skill Studio changes that agent's own settings and moves no files. You can preview and undo it. The Grok Build app has no such setting, so Skill Studio tells you when it still loads the skill.",
   },
   {
     question: "What leaves my Mac?",

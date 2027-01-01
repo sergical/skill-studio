@@ -75,9 +75,6 @@
         "  Installed but not reachable by this agent:",
         "    motion                                   described   0  shortened   0  name only   0  not listed   0  used   0  missed   0  Not in a folder pi reads.",
         "",
-        "cursor: Skill Studio does not yet read saved listings for Cursor.",
-        "  Docs: https://cursor.com/docs/skills",
-        "",
         "grok-build: Skill Studio does not yet read saved listings for Grok Build."
       ]
     },

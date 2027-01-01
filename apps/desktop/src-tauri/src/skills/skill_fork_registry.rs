@@ -172,7 +172,7 @@ pub struct ForkRegistry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
     /// The macOS application name "Open in editor" hands a path to, without
-    /// the `.app` suffix - `"Cursor"`, `"Visual Studio Code"`. Absent means
+    /// the `.app` suffix - `"Zed"`, `"Visual Studio Code"`. Absent means
     /// the system default for the file's type. See `skill_editor`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_editor: Option<String>,

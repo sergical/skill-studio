@@ -10,7 +10,6 @@
 import {
   FOLDERS_ALSO_READ,
   agentIdFromDeploymentLabel,
-  deploymentDisplayName,
   AGENTS_READING_SHARED_ROOT,
   describeSpecViolations,
   agentDisplayName,
@@ -267,7 +266,7 @@ export function hasUpstreamOwner(deployment: Deployment): boolean {
 }
 
 const harnessLabelFromAgent = (agent: string): string =>
-  agent === "shared" ? "Universal folder" : deploymentDisplayName(agent);
+  agent === "shared" ? "Universal folder" : agent;
 
 function harnessId(agent: string): AgentId | null {
   const id = agentIdFromDeploymentLabel(agent);

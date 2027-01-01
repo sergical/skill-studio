@@ -94,7 +94,7 @@ Grading rules:
 | [skill-creator](https://github.com/anthropics/skills/tree/main/skills/skill-creator) | Triggering, outcome, cost                      | Claude Code                                            | with / without / old                     | None                                                       | A skill, not a program: the loop is prose the model follows. Its trigger test writes a temporary `.claude/commands/<name>.md` into the real project and tests that, not the installed skill. |
 | [`claude plugin eval`](https://code.claude.com/docs/en/plugin-evals)                 | Triggering (`tool_used: Skill`), outcome, cost | Claude Code                                            | `--ablation with-without`, on by default | Temporary HOME and workspace, OS sandbox for Bash          | Best Claude-only runner. Targets a plugin or a skills-directory plugin. `--json`, `--max-cost-usd`, 3 runs by default.                                                                       |
 | [promptfoo](https://github.com/promptfoo/promptfoo)                                  | Triggering (`skill-used`), outcome             | Claude Code, Codex, OpenCode (SDKs)                    | Two providers                            | Working folder only                                        | General tool with a skill guide.                                                                                                                                                             |
-| [Harbor](https://github.com/harbor-framework/harbor)                                 | Outcome                                        | All six                                                | Run twice                                | Docker                                                     | Benchmark harness; needs Docker and API keys (Cursor, Grok).                                                                                                                                 |
+| [Harbor](https://github.com/harbor-framework/harbor)                                 | Outcome                                        | All six                                                | Run twice                                | Docker                                                     | Benchmark harness; needs Docker and API keys (Grok Build).                                                                                                                                   |
 | [Inspect](https://github.com/UKGovernmentBEIS/inspect_ai) + inspect_swe              | Outcome                                        | Claude Code, Codex, OpenCode                           | Do it yourself                           | Docker                                                     | Best statistics (epochs, pass@k). Model API keys.                                                                                                                                            |
 | [alibaba/skill-up](https://github.com/alibaba/skill-up) 0.15.0                       | Outcome                                        | Claude Code, Codex (+custom)                           | Yes                                      | Local, Docker                                              | Reads `evals.json`; writes Anthropic-style `grading.json` / `benchmark.json`.                                                                                                                |
 | OpenAI platform Evals                                                                | —                                              | —                                                      | —                                        | —                                                          | [Shuts down 2026-11-30](https://developers.openai.com/api/docs/guides/evals). Do not use.                                                                                                    |
@@ -154,9 +154,9 @@ Skill Studio is positioned for gaps 2–4.
 - **Negatives from real data.** We index only sessions that have a use, so
   "should have triggered but did not" cannot be found.
 - **Outcome.** No tool results or final message are read.
-- **Clean baselines for OpenCode, Cursor, and Grok.** OpenCode isolation is
+- **Clean baselines for OpenCode and Grok Build.** OpenCode isolation is
   not proven: the old runner found `OPENCODE_CONFIG` ignored. cursor-agent on
-  this machine is an old build that needed sign-in. Grok is not installed.
+  this machine is an old build that needed sign-in. `grok` is not installed.
 - **Codex trigger detection.** A model-chosen load shows up only as a
   `SKILL.md` file read, not a skill call.
 
@@ -202,7 +202,7 @@ Skill Studio is positioned for gaps 2–4.
   folder, the user's fork, or the skill's source repo.
 - Can `claude plugin eval` target one standalone skill folder without a
   wrapper plugin?
-- Can OpenCode, Cursor, and Grok run with only a chosen skill set? This needs
+- Can OpenCode and Grok Build run with only a chosen skill set? This needs
   a probe for each agent, recorded in `docs/research/harness-primitives.md`.
 - What does a default trigger run cost per agent? This needs a measured run
   before we pick defaults.

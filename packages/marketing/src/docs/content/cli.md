@@ -2,7 +2,7 @@
 
 The Skill Studio CLI does the same jobs as the app, from the terminal. It uses the same history, so you can undo a CLI change in the app.
 
-Grok Build Desktop still uses the agent ID `cursor` and may appear as “Cursor” in CLI and MCP results. Grok Build Terminal uses `grok-build`.
+The agent ID of Grok Build is `grok-build`.
 
 ## Run it
 

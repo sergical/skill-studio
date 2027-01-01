@@ -87,7 +87,7 @@ non-negotiable:** motion-doctrine`), optional ones (`If cost-analysis is
 available`), and siblings (`the counterpart to find-animation-opportunities`).
 The form alone cannot tell them apart; the words around the name can.
 
-**A port can add links the original does not have.** pstack is a Cursor
+**A port can add links the original does not have.** pstack is a Grok Build
 plugin in `cursor/plugins`, also listed on skills.sh under that repo. Its
 skills name a skill in another plugin of the same repo: `poteto-mode` says
 "Before commit → `/deslop` from the `cursor-team-kit` plugin". A port for

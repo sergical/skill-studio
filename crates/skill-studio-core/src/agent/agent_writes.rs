@@ -576,12 +576,15 @@ fn plan_turn_off(
         .into_iter()
         .find_map(|copy| Switch::find(rt, skill, copy, agent))
         .filter(|switch| switch.is_off(rt))
-        .map(|switch| switch.already(rt, false, agent.as_str()));
+        .map(|switch| switch.already(rt, false, &label(rt, agent)));
     if let Some((why, _)) = already.filter(|(_, holds)| is_off || !holds) {
         return Ok(Plan::Unchanged(why));
     }
     if is_off {
-        return Ok(Plan::Unchanged(format!("already off for {agent}")));
+        return Ok(Plan::Unchanged(format!(
+            "already off for {}",
+            label(rt, agent)
+        )));
     }
     Err(CoreError::new(
         ErrorCode::Unsupported,
@@ -690,11 +693,14 @@ fn plan_turn_on(
         }
     }
     if let Some(switch) = already {
-        let (why, _) = switch.already(rt, true, agent.as_str());
+        let (why, _) = switch.already(rt, true, &label(rt, agent));
         return Ok(Plan::Unchanged(why));
     }
     if !loaded(skill, facts, None).is_empty() {
-        return Ok(Plan::Unchanged(format!("already on for {agent}")));
+        return Ok(Plan::Unchanged(format!(
+            "already on for {}",
+            label(rt, agent)
+        )));
     }
     let shared_parked = parked.iter().find(|copy| {
         copy.parked_origin
@@ -1266,7 +1272,9 @@ fn turn(
                 let skill = skill_in(&targets.inventory, name)?;
                 let switch = Switch::for_home_skill(rt, skill, only.as_ref(), &agent, project)?;
                 if !settings.add(rt, &switch)? {
-                    return Ok(Plan::Unchanged(switch.already(rt, !off, agent.as_str()).0));
+                    return Ok(Plan::Unchanged(
+                        switch.already(rt, !off, &label(rt, &agent)).0,
+                    ));
                 }
                 if !req.confirm_shared {
                     switch.require_confirmation(rt, ctx, "confirm_shared: true")?;

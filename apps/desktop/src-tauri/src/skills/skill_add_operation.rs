@@ -1269,7 +1269,7 @@ mod tests {
             let _guard = writer_lock.try_acquire(&writer_home).unwrap();
             let mut registry =
                 super::super::skill_fork_registry::read_fork_registry(&writer_home).unwrap();
-            registry.preferred_editor = Some("Cursor".to_string());
+            registry.preferred_editor = Some("Zed".to_string());
             writer_ready.wait();
             writer_release.wait();
             super::super::skill_fork_registry::write_fork_registry(&writer_home, &mut registry)
@@ -1303,7 +1303,7 @@ mod tests {
         )
         .unwrap();
         let registry = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
-        assert_eq!(registry.preferred_editor.as_deref(), Some("Cursor"));
+        assert_eq!(registry.preferred_editor.as_deref(), Some("Zed"));
         assert!(registry
             .trusted_dotagents_sources
             .contains("kentcdodds/kcd-skills"));

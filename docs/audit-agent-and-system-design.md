@@ -373,7 +373,7 @@ Gaps:
 - A17 "Invalidate caches by setting `_cachedSections: null`" — not in the code. Verified.
 - A18–A20 Key Files `apps/desktop/src/lib/skill-types.ts`, `skills/scan.rs`, `skills/provenance.rs` — missing. Verified.
 - A30 (R17) procedures are prose in AGENTS.md (mutation testing, worktree and disk rules, "Before you implement an issue"), not skills.
-- A31 (R13, R17) `.cursor/skills/verify-skill-studio` is the only repo skill, Cursor-only, never named in AGENTS.md.
+- A31 (R13, R17) `.cursor/skills/verify-skill-studio` is the only repo skill, for the Grok Build app alone, never named in AGENTS.md.
 
 Partial:
 
@@ -385,7 +385,7 @@ Partial:
 - A22 "colocated tests" — `apps/desktop/src-tauri/tests/` has 10 integration files.
 - A23 (R13) Reference docs miss `docs/spec-*.md`, `docs/perf/README.md`, `docs/verification/*`, `apps/mcp/README.md`, `apps/cli/README.md`, the verify skill.
 - A26 `npx skills add/remove/update` — dotagents omitted.
-- A28 agent table misses cross-harness reads (OpenCode reads `.claude/skills`, Cursor reads `.claude` and `.codex`, Grok reads `.claude`; `harness.rs:617-624`, `:829`, `:904`), plugin caches, Codex `.codex/skills` "inferred" (`:555`).
+- A28 agent table misses cross-harness reads (OpenCode reads `.claude/skills`, Grok Build reads `.claude` and `.codex`; `harness.rs:617-624`, `:829`, `:904`), plugin caches, Codex `.codex/skills` "inferred" (`:555`).
 - A29 "see agents.rs for AgentId" — canonical id is the core newtype (`identity.rs:15-31`, `open-code`).
 - A32 (R1, R2) 3.4k tokens per session, mostly desktop/frontend detail, no MCP or CLI guidance.
 

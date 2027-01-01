@@ -1,7 +1,7 @@
 # Skill Studio
 
 Tidy up your agent skills. Skill Studio finds broken, duplicate, and unused
-skills across Claude Code, Codex, OpenCode, pi, Cursor, and Grok Build. Then it
+skills across Claude Code, Codex, OpenCode, pi, and Grok Build. Then it
 helps you fix or park them, and you can undo most changes.
 
 It comes as a macOS app, a CLI, and an MCP server. All three use the same Rust
@@ -15,7 +15,7 @@ core.
 ## What it does
 
 - **See every skill in one list.** Global and project skills for Claude Code,
-  Codex, OpenCode, pi, Cursor, Grok Build, and the shared `.agents/skills`
+  Codex, OpenCode, pi, Grok Build, and the shared `.agents/skills`
   folder. Each skill shows where it came from: skills.sh, dotagents, a Claude
   Code or Codex plugin, the project repo, or a manual copy.
 - **Find problems.** Broken `SKILL.md` frontmatter, agentskills.io spec
@@ -115,7 +115,7 @@ pi mcp add skill-studio -- npx -y skill-studio@latest mcp
 grok mcp add skill-studio -- npx -y skill-studio@latest mcp
 ```
 
-Cursor, VS Code, Gemini CLI, Claude Desktop and other clients: see the
+The Grok Build app, VS Code, Gemini CLI, Claude Desktop and other clients: see the
 [MCP docs](https://useskillstudio.com/docs/mcp/).
 
 ## Development

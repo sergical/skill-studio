@@ -279,16 +279,16 @@ function describe(name: string): string {
 }
 
 /**
- * The agents whose own folder `npx skills add -g --all` (1.9.1) links a skill into. Codex, Cursor,
- * OpenCode and pi read the shared ~/.agents/skills folder, so they get no link of their own.
+ * The agents whose own folder `npx skills add -g --all` (1.9.1) links a skill into. Codex, OpenCode
+ * and pi read the shared ~/.agents/skills folder, so they get no link of their own.
  */
-const NPX_LINKED = new Set(["Claude Code", "Grok Build"]);
+const NPX_LINKED = new Set([".claude", ".grok"]);
 
 /** Each agent's global folder, and the share of skills linked into it. */
 const AGENT_LINKS = [
   { agent: "Claude Code", dir: ".claude", share: 0.85 },
   { agent: "Codex", dir: ".codex", share: 0.45 },
-  { agent: "Cursor", dir: ".cursor", share: 0.3 },
+  { agent: "Grok Build", dir: ".cursor", share: 0.3 },
   { agent: "OpenCode", dir: ".config/opencode", share: 0.2 },
   { agent: "pi", dir: ".pi/agent", share: 0.12 },
   { agent: "Grok Build", dir: ".grok", share: 0.1 },
@@ -311,7 +311,7 @@ function addedSkill(name: string) {
     deployments: [
       deployment({ agent: "shared", scope: "global", path: library, owner_kind: "skills-sh" }),
       ...AGENT_LINKS.filter((link) =>
-        source === NPX_PACK ? NPX_LINKED.has(link.agent) : unit(name, link.agent) < link.share,
+        source === NPX_PACK ? NPX_LINKED.has(link.dir) : unit(name, link.agent) < link.share,
       ).map((link) =>
         deployment({
           agent: link.agent,

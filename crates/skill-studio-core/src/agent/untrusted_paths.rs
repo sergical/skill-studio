@@ -171,7 +171,7 @@ mod tests {
         let answer = json!({
             "skills": [{"name": "pdf", "source": null}, {"name": "docx"}],
             "notes": [],
-            "by_agent": {"codex": {"path": "/x"}, "cursor": {}},
+            "by_agent": {"codex": {"path": "/x"}, "grok-build": {}},
         });
         assert_eq!(
             untrusted_paths_with_values(&answer, &schema_paths),

@@ -15,7 +15,7 @@
 //! does.
 //!
 //! `SOURCES` is the table of harnesses this index reads from: Claude Code,
-//! pi, and Cursor each watch one transcript root; Codex watches two
+//! pi, and the Grok Build app each watch one transcript root; Codex watches two
 //! (`sessions`, `archived_sessions`); `OpenCode` reads its `SQLite` databases
 //! instead of JSONL; Grok Build watches `.grok/sessions` and only lists a
 //! session's `updates.jsonl` once its `summary.json` also exists. Adding a
@@ -332,7 +332,7 @@ impl SkillUseRefreshReport {
 }
 
 /// What a transcript parser may need to know besides the text: where the
-/// file lives, and when it was last written (used by Cursor, whose lines
+/// file lives, and when it was last written (used by the Grok Build app, whose lines
 /// carry no timestamp of their own).
 struct TranscriptFile<'a> {
     home: &'a Path,
@@ -442,7 +442,7 @@ fn is_opencode_database_or_wal(rel: &Path) -> bool {
 
 /// True when the second component of `rel` (`<project>/agent-transcripts/
 /// ...`) is `agent-transcripts`. A recursive watch of `.cursor/projects`
-/// also sees Cursor's terminal logs and tool files under other project
+/// also sees the Grok Build app's terminal logs and tool files under other project
 /// subdirectories: this keeps them out.
 fn is_cursor_transcript_path(rel: &Path) -> bool {
     let mut components = rel.components();
@@ -696,7 +696,7 @@ fn list_codex_rollouts_at(root: &Path) -> SourceListing {
 
 /// One directory's share of a source's listing: lists `dir`, collects its
 /// `.jsonl` files, and (while `depth_remaining` allows) recurses into its
-/// real (non-symlink) subdirectories. Shared by Codex, pi and Cursor. A
+/// real (non-symlink) subdirectories. Shared by Codex, pi and the Grok Build app. A
 /// missing `dir` is normal (nothing has been written there yet) and not an
 /// error; any other failure to list it marks `incomplete`.
 fn walk_jsonl_files(
@@ -775,7 +775,7 @@ fn parse_pi_uses_with_file(
     parse_pi_uses_checked(text, &mut context.transcript, invalid)
 }
 
-/// Cursor keeps one directory per opened project here, each holding its own
+/// The Grok Build app keeps one directory per opened project here, each holding its own
 /// `agent-transcripts` directory of session (and subagent) transcripts.
 const CURSOR_PROJECTS_ROOT: &str = ".cursor/projects";
 
@@ -788,9 +788,9 @@ fn cursor_root(home: &Path) -> PathBuf {
     home.join(CURSOR_PROJECTS_ROOT)
 }
 
-/// Lists Cursor's transcripts: for each real (non-symlink) directory under
+/// Lists the Grok Build app's transcripts: for each real (non-symlink) directory under
 /// `<home>/.cursor/projects`, `<project>/agent-transcripts/**/*.jsonl`. A
-/// missing `.cursor/projects` is normal (Cursor was never installed); a
+/// missing `.cursor/projects` is normal (the Grok Build app was never installed); a
 /// missing `agent-transcripts` under a given project is normal too (most
 /// project dirs hold none). Any other failure to list a directory marks the
 /// listing incomplete.
@@ -863,7 +863,7 @@ fn cursor_project_dir_from_path(home: &Path, path: &Path) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Cursor's `projects/<name>` encoding of a workspace folder's absolute
+/// The Grok Build app's `projects/<name>` encoding of a workspace folder's absolute
 /// path: the path without its leading `/`, with every character that isn't
 /// an ASCII letter or digit replaced by `-`.
 fn cursor_project_dir_name(folder: &Path) -> String {
@@ -874,7 +874,7 @@ fn cursor_project_dir_name(folder: &Path) -> String {
         .collect()
 }
 
-/// The one Cursor workspace folder under `home` whose encoded name
+/// The one Grok Build app workspace folder under `home` whose encoded name
 /// ([`cursor_project_dir_name`]) equals `project_dir_name`; `None` when no
 /// folder matches, or more than one does.
 fn cursor_project_path(home: &Path, project_dir_name: &str) -> Option<String> {
@@ -889,7 +889,7 @@ fn cursor_project_path(home: &Path, project_dir_name: &str) -> Option<String> {
 }
 
 /// Adapts [`parse_cursor_uses_checked`] to the [`UseReader::Transcripts`] `parse`
-/// signature. Cursor transcript lines carry no session id, project path, or
+/// signature. Grok Build app transcript lines carry no session id, project path, or
 /// timestamp of their own (see the core module doc), so the first call for
 /// a file fills the context from `file.path`/`file.home` before parsing;
 /// later calls (a resumed, appended file) reuse the context already stored

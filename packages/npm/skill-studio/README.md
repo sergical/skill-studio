@@ -1,6 +1,6 @@
 # skill-studio
 
-Tidy up your agent skills. `skill-studio` finds your skills across Claude Code, Codex, OpenCode, pi, Cursor, Grok Build and the shared `.agents` folder. It finds broken, duplicate and unused skills. You can undo most changes.
+Tidy up your agent skills. `skill-studio` finds your skills across Claude Code, Codex, OpenCode, pi, Grok Build and the shared `.agents` folder. It finds broken, duplicate and unused skills. You can undo most changes.
 
 It runs on macOS, on Apple silicon and Intel Macs. It needs Node.js 18 or later.
 
@@ -50,7 +50,7 @@ grok mcp add skill-studio -- npx -y skill-studio@latest mcp
 
 `@latest` makes `npx` use the published package. The first download can take more than ten seconds. If Codex stops waiting, set `startup_timeout_sec = 30` under `[mcp_servers.skill-studio]` in `~/.codex/config.toml`.
 
-Cursor, VS Code, Gemini CLI, Claude Desktop and other clients: see the [MCP docs](https://useskillstudio.com/docs/mcp/).
+The Grok Build app, VS Code, Gemini CLI, Claude Desktop and other clients: see the [MCP docs](https://useskillstudio.com/docs/mcp/).
 
 ## Privacy
 

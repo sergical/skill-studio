@@ -3,7 +3,7 @@
 //!
 //! The union of Codex's `~/.codex/config.toml` recent projects, the working
 //! directories in Claude Code and pi session transcripts, the folders in
-//! Cursor's workspace storage, the project worktrees `OpenCode` records, and
+//! the Grok Build app's workspace storage, the project worktrees `OpenCode` records, and
 //! the working directories Grok Build names its session folders after,
 //! filtered to directories that hold a skill dir for one of the first-class
 //! agents. A harness switched off in the `discovery` section of
@@ -457,8 +457,8 @@ fn transcript_cwds_within(
     out.into_iter().collect()
 }
 
-/// Cursor inherits VS Code's per-workspace storage: one
-/// `<hash>/workspace.json` per opened folder. Cursor does not document the
+/// The Grok Build app inherits VS Code's per-workspace storage: one
+/// `<hash>/workspace.json` per opened folder. The Grok Build app does not document the
 /// location, so every OS's home-relative VS Code path is tried (macOS, Linux,
 /// Windows).
 const CURSOR_WORKSPACE_STORAGE_ROOTS: &[&str] = &[
@@ -470,7 +470,7 @@ const CURSOR_WORKSPACE_STORAGE_ROOTS: &[&str] = &[
 /// `workspace.json` files one discovery run may try to open.
 const MAX_CURSOR_WORKSPACES: usize = 10_000;
 
-/// Local folders Cursor has opened. Multi-root workspaces (`workspace`) and
+/// Local folders the Grok Build app has opened. Multi-root workspaces (`workspace`) and
 /// remote folders (`vscode-remote://`) name no local project root and are
 /// skipped.
 pub(crate) fn cursor_workspace_folders(home: &Path) -> Vec<PathBuf> {
@@ -611,7 +611,7 @@ pub(crate) fn grok_session_cwd(dir: &Path) -> Option<PathBuf> {
     read_small_file(&dir.join(".cwd")).map(|cwd| PathBuf::from(cwd.trim()))
 }
 
-/// Cursor workspace records, `OpenCode` project records, and Grok `.cwd` files
+/// Grok Build app workspace records, `OpenCode` project records, and Grok `.cwd` files
 /// each hold one path and a few fields.
 const MAX_SMALL_FILE_BYTES: u64 = 64 * 1024;
 
@@ -703,7 +703,7 @@ pub fn discover_skill_projects_looking(home: &Path, look: Look<'_>) -> Vec<PathB
 }
 
 /// Union of every project directory nominated by an enabled harness's
-/// history (Codex config, Claude Code and pi transcripts, Cursor workspace
+/// history (Codex config, Claude Code and pi transcripts, Grok Build app workspace
 /// storage, `OpenCode`'s project records, and Grok Build's session folders),
 /// filtered to directories that exist and have at least one first-class
 /// agent's skill dir, or a setting about skills that counts there. Sorted and

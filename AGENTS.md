@@ -422,6 +422,8 @@ it here.
   they are worked on.
 - 2026-12-31: The goal is 0 open PRs, 0 open issues and a new release that is
   tested end to end and verified to work as expected.
+- 2027-01-01: Docs, labels and answers describe how things are now. They do not
+  say what something used to be called or how it changed.
 
 ## Reference docs
 

@@ -13,7 +13,6 @@ import {
   ATTENTION_ORDER,
   agentDisplayName,
   HARNESS_CATALOG,
-  deploymentDisplayName,
   harnessesPresent,
 } from "@skill-studio/lib";
 import { isProjectScope, type SkillListFilter } from "@skill-studio/lib";
@@ -342,7 +341,7 @@ export function SkillListFilterBar({
                   return (
                     <MenuRadioItem key={harness} value={harness} closeOnClick>
                       {harnessId && <HarnessIcon harness={harnessId} size={13} />}
-                      {deploymentDisplayName(harness)}
+                      {harness}
                     </MenuRadioItem>
                   );
                 })}
@@ -510,7 +509,7 @@ export function SkillListActiveFilters({ filter, onChange, onReset }: SkillListA
       )}
       {filter.harness && (
         <ActiveChip
-          label={deploymentDisplayName(filter.harness)}
+          label={filter.harness}
           onClear={() => onChange({ ...filter, harness: undefined })}
         />
       )}

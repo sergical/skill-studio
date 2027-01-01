@@ -26,7 +26,7 @@ pub struct EditorOption {
 /// Everything the Settings "Open in editor" card shows in one round trip.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorChoices {
-    /// Label of the Automatic row: "Automatic (Cursor)", or "System
+    /// Label of the Automatic row: "Automatic (Grok Build)", or "System
     /// default" when no known editor is installed.
     pub automatic_label: String,
     /// Known editors found in the Applications folders, then the saved app
@@ -55,8 +55,11 @@ pub enum EditorLaunch {
 /// The editors worth offering, in the order the picker lists them. The first
 /// field is the `.app` bundle name; the second is its display label, which
 /// differs for VS Code (bundle "Visual Studio Code") and the `JetBrains` IDEs.
+/// Grok Build installs as `Grok Build.app`; an updated install sits in
+/// `Cursor.app`, because its updates never move the app.
 const KNOWN_EDITORS: &[(&str, &str)] = &[
-    ("Cursor", "Cursor"),
+    ("Grok Build", "Grok Build"),
+    ("Cursor", "Grok Build"),
     ("Visual Studio Code", "VS Code"),
     ("VSCodium", "VSCodium"),
     ("Zed", "Zed"),
@@ -87,16 +90,18 @@ fn is_installed_in(dirs: &[PathBuf], app_name: &str) -> bool {
 
 /// Every known editor present in `dirs`, in `KNOWN_EDITORS` order. An empty
 /// result is a normal answer, not an error: the picker then offers only the
-/// system default.
+/// system default. Two bundles with one label give one row, the first.
 fn installed_editors_in(dirs: &[PathBuf]) -> Vec<EditorOption> {
-    KNOWN_EDITORS
+    let mut apps: Vec<EditorOption> = KNOWN_EDITORS
         .iter()
         .filter(|(app_name, _)| is_installed_in(dirs, app_name))
         .map(|(app_name, label)| EditorOption {
             app_name: (*app_name).to_string(),
             label: (*label).to_string(),
         })
-        .collect()
+        .collect();
+    apps.dedup_by(|next, kept| next.label == kept.label);
+    apps
 }
 
 /// The file stem of a `.app` bundle path: `/Apps/Zed Preview.app` -> `Zed Preview`.
@@ -479,7 +484,7 @@ mod tests {
     fn an_uninstalled_editor_is_refused_rather_than_saved() {
         let home = tempfile::tempdir().expect("temp home");
         let dirs = fake_applications(home.path(), &[]);
-        let err = set_preferred_editor_in(home.path(), &dirs, None, Some("Cursor".to_string()))
+        let err = set_preferred_editor_in(home.path(), &dirs, None, Some("Zed".to_string()))
             .expect_err("uninstalled editor must be refused");
         assert!(err.contains("not installed"), "{err}");
         assert_eq!(preferred_editor(home.path()), None);
