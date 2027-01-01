@@ -21,11 +21,11 @@ web=""
 rust=""
 while IFS= read -r file; do
   case "$file" in
-    '' | docs/* | *.md) ;;
-    # Written from the Rust types, and read by the frontend.
-    *.generated.ts) web=1 rust=1 ;;
+    '' | docs/* | *.md | *.py | .agents/* | .gate/*) ;;
+    # The TypeScript types made from the Rust ones, and the script that makes them.
+    *.generated.ts | apps/desktop/scripts/*) web=1 rust=1 ;;
     crates/* | apps/cli/* | apps/mcp/* | apps/desktop/src-tauri/* | Cargo.toml | Cargo.lock | .cargo/*) rust=1 ;;
-    apps/desktop/* | apps/server/* | packages/*) web=1 ;;
+    apps/desktop/* | apps/server/* | packages/* | pnpm-lock.yaml | pnpm-workspace.yaml) web=1 ;;
     *) web=1 rust=1 ;;
   esac
 done << EOF
@@ -42,11 +42,23 @@ run() {
   fi
 }
 
+# Linux skips Rust code for macOS only. A change is such code when its function says so, or when
+# its whole file does, in the file itself or in the `mod` line that loads it.
+changes_macos_code() {
+  [ -n "$base" ] || return 0
+  ! git diff -W "$base" -- '*.rs' | grep -q 'target_os = "macos"' || return 0
+  files=$(
+    git grep -lE '^#!\[cfg\(target_os = "macos"' -- '*.rs'
+    git grep -hA3 '^ *#\[cfg(target_os = "macos")\]' -- '*.rs' |
+      sed -nE 's/^ *(pub(\([a-z]+\))? )?mod ([a-z0-9_]+);.*/\/\3(\.rs|\/.*)$/p'
+  )
+  printf '%s\n' "$changed" | grep '\.rs$' | grep -qE "$files"
+}
+
 pnpm run versions:check
 pnpm run format:check
 if [ -n "$rust" ]; then
-  # Linux skips code for macOS only, so a push that changes such a function checks Rust here.
-  if [ -z "$base" ] || git diff -W "$base" -- '*.rs' | grep -q 'target_os = "macos"'; then
+  if changes_macos_code; then
     [ -z "$web" ] || run "pnpm run check:web"
     pnpm run check:rust
   else
