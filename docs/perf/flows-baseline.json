@@ -59,7 +59,7 @@
     "cli.unpark.journal_events": 1,
     "cli.unpark.answer_bytes": 573,
     "mcp.connect.tools": 40,
-    "mcp.connect.tools_list_bytes": 138075,
+    "mcp.connect.tools_list_bytes": 141988,
     "mcp.connect.instructions_bytes": 1084,
     "mcp.remove_lookup.npx_calls": 0,
     "mcp.remove_lookup.journal_events": 0,
