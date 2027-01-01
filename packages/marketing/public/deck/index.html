@@ -279,7 +279,6 @@
         transform: scale(1.35);
       }
 
-      /* A finger needs a taller target than a mouse pointer. */
       @media (pointer: coarse) {
         .rail a {
           height: 44px;
@@ -934,7 +933,7 @@
       let current = 0;
       // True from the moment the page itself moves to a slide (a key, a dot, a resize) until the
       // visitor scrolls. Meanwhile the scroll position does not choose the slide: a smooth scroll
-      // passes other slides, and on an upright phone a short last slide never reaches the middle.
+      // passes other slides, and an upright phone shows more than one slide.
       let held = false;
 
       const mark = (index) => {
@@ -953,7 +952,9 @@
         slides[index].scrollIntoView({ behavior });
       };
 
+      // A short first or last slide never reaches the middle of an upright phone.
       const slideInView = () => {
+        if (scrollY < 1) return 0;
         if (scrollY + innerHeight >= root.scrollHeight - 1) return slides.length - 1;
         return slides.findIndex((slide) => {
           const box = slide.getBoundingClientRect();
@@ -974,10 +975,11 @@
       addEventListener("keydown", (event) => {
         if (event.metaKey || event.ctrlKey || event.altKey || stacked.matches) return;
         const step = event.key === " " && event.shiftKey ? -1 : steps[event.key];
-        const next = ends[event.key] ?? current + step;
-        if (!slides[next]) return;
+        if (!step && !(event.key in ends)) return;
+        // Also at the first and last slide: the browser's own scroll would stop a move there.
         event.preventDefault();
-        goTo(next);
+        const next = ends[event.key] ?? current + step;
+        if (slides[next]) goTo(next);
       });
       dots.forEach((dot, at) =>
         dot.addEventListener("click", (event) => {
@@ -1024,11 +1026,12 @@
 
       // Turning a phone swaps the scrolling page for the 16:9 slides, and any resize moves the
       // slides under the same scroll position. Go back to the slide that was selected.
-      let width = innerWidth;
+      // An upright phone's browser bar changes the window but not the slides, so it moves nothing.
+      const layout = () => slides.map((slide) => slide.offsetTop).join();
+      let lastLayout = layout();
       addEventListener("resize", () => {
-        // On an upright phone, a change of height alone is the browser's bar, not a new layout.
-        if (stacked.matches && innerWidth === width) return;
-        width = innerWidth;
+        if (layout() === lastLayout) return;
+        lastLayout = layout();
         goTo(current, "instant");
       });
     </script>
