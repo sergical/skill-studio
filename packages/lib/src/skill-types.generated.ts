@@ -224,6 +224,35 @@ export type OpenSessions =
     };
 
 /**
+ * The newest saved comparison of a skill on one model.
+ */
+export interface EvalScore {
+  /**
+   * Model that ran the cases.
+   */
+  model: string;
+  /**
+   * Mean score with the skill, 0 to 1.
+   */
+  with_skill: number;
+  /**
+   * Mean score without it.
+   */
+  without_skill: number;
+  /**
+   * Number of cases.
+   */
+  cases: number;
+  /**
+   * Day it ran, UTC.
+   */
+  ran_on: string;
+  /**
+   * SKILL.md is still the text that was compared.
+   */
+  same_text: boolean;
+}
+/**
  * Local PR and push attempts and the files covered by this read.
  */
 export interface SessionActionReport {

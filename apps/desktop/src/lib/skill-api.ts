@@ -39,6 +39,7 @@ import type {
   ListingRequest,
   UsageAnswer,
   SkillSessionsReport,
+  EvalScore,
   SessionActionReport,
   SkillSessionsRequest,
   LocalEditsDto,
@@ -723,6 +724,11 @@ export async function skillUsageCompare(): Promise<UsageAnswer> {
  */
 export async function skillSessions(request: SkillSessionsRequest): Promise<SkillSessionsReport> {
   return callCommand("skill_sessions", { request });
+}
+
+/** Saved eval scores of a skill, the newest per model. `path` is the copy on screen. */
+export function skillEvalScores(name: string, path: string): Promise<EvalScore[]> {
+  return callCommand("skill_eval_scores", { name, path });
 }
 
 export function sessionActions(

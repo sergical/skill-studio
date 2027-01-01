@@ -62,6 +62,7 @@ export type {
   UsageAnswer,
   SkillSessionsReport,
   SessionActionReport,
+  EvalScore,
   SkillSessionsRequest,
   PackMember,
   Pack,

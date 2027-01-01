@@ -26,6 +26,7 @@ import { SkillFrontmatterRepairDialog } from "./SkillFrontmatterRepairDialog";
 import { SkillLocationsCard } from "./SkillLocationsCard";
 import { SkillMarkdownCard } from "./SkillMarkdownCard";
 import { SkillPageHeaderActions } from "./SkillPageHeaderActions";
+import { SkillEvalScores } from "./SkillEvalScores";
 import { SkillVisibility } from "./SkillVisibility";
 import { SkillPropertiesRail } from "./SkillPropertiesRail";
 import { SkillRepairCard } from "./SkillRepairCard";
@@ -45,6 +46,8 @@ interface SkillPageProps {
   upstreamAhead?: UpstreamAhead[];
   /** The snapshot's 30-day use history, for each agent's uses on the Agents section. */
   history?: SkillHistory;
+  /** The snapshot's `skills_revision`: a new one means the skills were read again. */
+  skillsRevision?: number;
   /** The specific deployment the caller clicked, when known - see `ActiveView`'s "skill" kind. */
   deploymentPath?: string;
   onBack: () => void;
@@ -200,6 +203,7 @@ export function SkillPage({
   projects,
   upstreamAhead,
   history,
+  skillsRevision,
   deploymentPath,
   onBack,
   onRemoveComplete,
@@ -350,6 +354,14 @@ export function SkillPage({
             />
 
             {visibility}
+            {deployment && (
+              <SkillEvalScores
+                key={`${skill.name}\n${deployment.path}`}
+                name={skill.name}
+                path={deployment.path}
+                skillsRevision={skillsRevision}
+              />
+            )}
             <SkillLocationsCard
               projects={projects}
               skill={skill}
