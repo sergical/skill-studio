@@ -547,6 +547,9 @@ impl Switch {
             for entry in &added {
                 entries.put(entry)?;
             }
+            if added.is_empty() && !removed.is_empty() {
+                entries.drop_empty_choices();
+            }
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
         let (mut next, mut edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
