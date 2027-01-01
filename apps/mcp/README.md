@@ -121,10 +121,12 @@ tools keep the schema 1 envelope until later slices replace them.
   others by reason, and a skill counts once per reason. A row shows 3 of its
   `where`, `copies` and `dependents`, and `left_out` counts the rest;
   `detail: "full"` or `skill` shows them all. Duplicate rows identify
-  extra copies visible to the same agent; those in a Git repo come last.
-  `duplicate.call` parks the listed extra copies by ref, so every agent keeps
-  the skill. It leaves out copies in a Git repo and copies with their own
-  edits (`content_differs`).
+  extra copies visible to the same agent; those with `blockers` come last.
+  `duplicate.call` parks the listed extra copies by ref, and every agent keeps
+  the skill through another copy. It leaves out copies in a Git repo, copies
+  with their own edits (`content_differs`), a copy that is the only one some
+  agent reads (`only_copy_for_an_agent`), and copies of a skill that another
+  skill needs, because it can read them by path (`has_dependents`).
   Broken rows identify the problem for inspection with `skill`. Updates counts
   each skill once if any installed copy is behind its source, even if Home
   cannot update it (`openWorldHint: true`; needs `gh`). Excludes plugins. It

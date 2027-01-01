@@ -75,14 +75,16 @@ TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\
 
 def make_home(home, now):
     """The realistic home (seeded, so scan cost and answer bytes are the same
-    on every run) and the two headers Fix repairs. Returns its skill count."""
+    on every run) and the two headers Fix repairs. Returns the home's truth."""
     truth = realistic_home.build(home, now)
     for name in FIX_SKILLS:
         folder = home / ".agents/skills" / name
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(
             f"---\nname: {name}\ndescription: Use when: the user asks: for things\n---\n\nBody.\n")
-    return truth["skills"] + len(FIX_SKILLS)
+    truth["skills"] += len(FIX_SKILLS)
+    truth["broken"] += FIX_SKILLS
+    return truth
 
 
 class Normaliser:
@@ -201,7 +203,8 @@ class Run:
         self.binary, self.env, self.log, self.names = cli, env, log, names
         self.home = root / f"home-{index:02d}"
         self.home.mkdir()
-        self.skills = make_home(self.home, now) + len(names)
+        self.truth = make_home(self.home, now)
+        self.skills = self.truth["skills"] + len(names)
         pw.warm_cache(self.home, root / "warm-template", env)
         self.normalise = Normaliser(self.home, source)
         self.samples = {}
@@ -230,9 +233,9 @@ class Run:
 
     def mcp_tidy(self, server):
         """"Tidy up my skills", start to finish: park every unused skill and
-        every extra copy, then undo it. Stops the run unless each one moved
-        and Undo brought every folder and link back."""
-        projects = sorted(p.name for p in (self.home / "src").iterdir())
+        every extra copy, then undo it. Stops the run unless the job suite's
+        own check passes and Undo brought every folder and link back."""
+        projects = self.truth["projects"]
         start = jobs.snapshot(self.home, projects)
         found = self.mcp(server, "tidy_overview", "overview", {})
         listed = self.mcp(server, "tidy_unused", "skills", {"unused": 30, "fields": ["name"]})
@@ -242,10 +245,9 @@ class Run:
             sys.exit(f"the unused skills and extra copies did not fit one answer: {json.dumps(found)[:800]}")
         parked = self.mcp(server, "tidy_park", "park", {"skills": unused + copies})
         end = jobs.snapshot(self.home, projects)
-        left = {jobs.name_of(key) for key in end["entries"]} & set(unused)
-        gone = [key for key in start["entries"] if key not in end["entries"]]
-        if left or len([key for key in gone if jobs.name_of(key) not in unused]) != len(copies):
-            sys.exit(f"tidy left {sorted(left)} and moved {len(gone)}: {json.dumps(parked)[:800]}")
+        score = jobs.score_tidy(start, end, self.truth)
+        if not score["success"]:
+            sys.exit(f"the tidy-up failed its check: {score} {json.dumps(parked)[:800]}")
         self.mcp(server, "tidy_undo", "undo", {"handle": parked["undo"]})
         if jobs.snapshot(self.home, projects) != start:
             sys.exit("undoing the tidy-up did not bring every folder and link back")

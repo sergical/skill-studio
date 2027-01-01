@@ -20,12 +20,13 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::AnswerPayload;
 use crate::agent::copy_ref::copy_ref;
 use crate::agent::skill_facts::{
-    flagged_plugin_facts, own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode,
-    ProblemLevel, SkillFacts, SkillStatus, UsageState,
+    extra_copy_blockers, flagged_plugin_facts, is_needed_by_a_skill, own_skill_facts,
+    skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts, SkillStatus,
+    UsageState,
 };
 use crate::agent::usage_compare::{compare_skill, CompareEvidence, UsageAdvice};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{CopyStatus, DeploymentDto, InstalledSkillDto};
+use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::FixCall;
 use crate::identity::{OwnerId, RootKind};
 use crate::ops::OwnerCurrency;
@@ -403,16 +404,20 @@ pub fn build_overview(
         .copied()
         .filter(|f| !f.duplicates.is_empty())
         .collect();
-    let in_git = |f: &SkillFacts<'_>| f.duplicates.iter().any(|c| c.in_git_repo);
-    // An extra copy with its own text is more than a duplicate. One that only
-    // missed the library's last update is not.
-    let edited = |f: &SkillFacts<'_>| {
-        f.duplicates.iter().any(|copy| {
-            copy.copy_status != Some(CopyStatus::Stale)
-                && f.drifting.iter().any(|drifting| drifting.id == copy.id)
-        })
+    let duplicate_blockers = |f: &SkillFacts<'_>| {
+        let mut blockers = extra_copy_blockers(f.skill, &f.duplicates, inputs.catalog);
+        if is_needed_by_a_skill(inputs.links, f.name()) {
+            blockers.push("has_dependents");
+        }
+        if !evidence.complete {
+            blockers.push(INCOMPLETE_EVIDENCE);
+        }
+        blockers
     };
-    duplicate.sort_by_key(|f| (in_git(f), std::cmp::Reverse(f.uses), f.name().to_owned()));
+    duplicate.sort_by_cached_key(|f| {
+        let blocked = !duplicate_blockers(f).is_empty();
+        (blocked, std::cmp::Reverse(f.uses), f.name().to_owned())
+    });
     let mut duplicate = candidate_group(&duplicate, |f| {
         let mut copies: Vec<_> = f
             .duplicates
@@ -424,20 +429,16 @@ pub fn build_overview(
         Candidate {
             r#where: places,
             copies: refs,
-            blockers: [
-                in_git(f).then_some("in_git_repo"),
-                edited(f).then_some("content_differs"),
-            ]
-            .into_iter()
-            .flatten()
-            .map(str::to_owned)
-            .collect(),
+            blockers: duplicate_blockers(f)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             ..candidate(inputs, f)
         }
     });
 
-    // The rows name only the extra copies, so parking them keeps the skill
-    // for every agent that reads it.
+    // Nothing blocks these copies, so every agent keeps each skill through
+    // another one.
     let extra: Vec<_> = duplicate
         .skills
         .iter()
