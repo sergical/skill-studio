@@ -108,6 +108,10 @@ export function KineticCalculator() {
     return index < kept ? "described" : "leftOut";
   };
 
+  // Codex lists project skills before personal ones, so the budget leaves personal ones out first.
+  const isProjectAt = (index: number) =>
+    isClaude ? index >= calc.skills && index < calc.total : index < calc.total - calc.skills;
+
   const windowLabel = CONTEXT_WINDOWS[calc.windowIndex].label;
 
   return (
@@ -165,12 +169,7 @@ export function KineticCalculator() {
         <div aria-hidden="true">
           <div {...stylex.props(styles.field)}>
             {DOT_SLOTS.map((index) => (
-              <Dot
-                key={index}
-                index={index}
-                state={stateAt(index)}
-                project={index >= calc.skills && index < calc.total}
-              />
+              <Dot key={index} index={index} state={stateAt(index)} project={isProjectAt(index)} />
             ))}
           </div>
           <ul {...stylex.props(styles.legend)}>
