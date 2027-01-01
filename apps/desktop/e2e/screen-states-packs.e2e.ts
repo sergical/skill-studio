@@ -11,7 +11,7 @@ const SIZES = [
   { name: "default", width: 1200, height: 800 },
 ];
 // "" is the plain harness, which has a pack with local edits and one with a new upstream skill.
-const PERSONAS = ["", "plugin-heavy", "six-agents"];
+const PERSONAS = ["", "plugin-heavy", "every-agent"];
 
 async function openPacks(page: Page, persona: string) {
   await page.goto(persona ? `/?persona=${persona}` : "/");

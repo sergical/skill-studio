@@ -23,12 +23,16 @@ function fence(language: string, body: string): string {
 function agentSection(setup: AgentSetup): string {
   const parts = [`### ${setup.name}`];
   if (setup.installLink) {
+    const reach = setup.commandOnlyInTerminal
+      ? " This connects the app and the terminal command."
+      : "";
     parts.push(
-      `[${setup.installLink.label}](${setup.installLink.url}) opens ${setup.name}, which asks you to confirm.`,
+      `[${setup.installLink.label}](${setup.installLink.url}) opens ${setup.name}, which asks you to confirm.${reach}`,
     );
   }
   if (setup.command) {
-    parts.push(setup.installLink ? "Or run:" : "Run:", fence("sh", setup.command));
+    const or = setup.commandOnlyInTerminal ? "Or connect only the terminal command:" : "Or run:";
+    parts.push(setup.installLink ? or : "Run:", fence("sh", setup.command));
   }
   if (setup.remove) {
     parts.push(
@@ -36,7 +40,8 @@ function agentSection(setup: AgentSetup): string {
     );
   }
   if (setup.configFile) {
-    const lead = setup.command || setup.installLink ? "Or add it to" : "Add it to";
+    const or = setup.commandOnlyInTerminal ? "Or connect both by hand. Add it to" : "Or add it to";
+    const lead = setup.command || setup.installLink ? or : "Add it to";
     parts.push(
       `${lead} \`${setup.configFile.path}\`:`,
       fence(setup.configFile.language, setup.configFile.snippet),

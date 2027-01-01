@@ -6,7 +6,7 @@ Use a shared skill you can write to, or an independent copy for the agent you wa
 
 ## Desktop
 
-Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code, OpenCode, pi or Grok Build, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. The Grok Build app has no such setting: a shared skill goes off in the terminal, and Skill Studio says that the app still loads it. To turn it off in the app too, turn it off for every agent. Where an agent has no setting for the copy, the confirmation says whether Skill Studio splits the skill into agent copies and parks the selected one, or cannot turn it off for that agent alone. For an independent copy, park just that location. Check the other agents' locations are still active. Turn the parked location on again to keep the split, or restore the split event from **Activity** to get the shared layout back.
+Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code, OpenCode, pi or Grok Build, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. The Grok Build app has no such setting: a shared skill goes off in the terminal, Skill Studio says that the app still loads it, and the switch stays on. Select **Turn on in the terminal** to take it back. To turn it off in the app too, turn it off for every agent. Where an agent has no setting for the copy, the confirmation says whether Skill Studio splits the skill into agent copies and parks the selected one, or cannot turn it off for that agent alone. For an independent copy, park just that location. Check the other agents' locations are still active. Turn the parked location on again to keep the split, or restore the split event from **Activity** to get the shared layout back.
 
 ## Sessions that are already open
 
@@ -24,7 +24,7 @@ npx -y skill-studio@latest turn-on example-review --agent codex
 Add `--dry-run` to see the change first. For Grok Build, the answer says when the app still loads the skill.
 
 ```sh
-npx -y skill-studio@latest turn-off example-review --agent cursor --dry-run
+npx -y skill-studio@latest turn-off example-review --agent grok-build --dry-run
 ```
 
 Run `scan` to check the parked copy and the active ones. For a skill that already has separate copies, use `park --ref` or `unpark --ref` with the chosen copy's ref. Use `restore --event-id` to undo the split itself.

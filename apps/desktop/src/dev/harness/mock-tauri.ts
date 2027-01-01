@@ -246,7 +246,7 @@ function isObjectInvokeArgs(payload: InvokeArgs | undefined): payload is ObjectI
  * Settings "Project folders" card always has a "Folder not found" row to show. */
 const ARCHIVED_CLIENT_PROJECT = `${HARNESS_HOME}/src/archived-client`;
 
-/** The six discovery harnesses, in the display order `discovery_harnesses()` yields on the Rust
+/** The discovery harnesses, in the display order `discovery_harnesses()` yields on the Rust
  * side - see `crates/skill-studio-host/src/discovery.rs`'s `HISTORY_SOURCES`. */
 const DISCOVERY_HARNESSES = HARNESS_CATALOG.flatMap((row) =>
   row.projectDiscovery ? [row.id] : [],

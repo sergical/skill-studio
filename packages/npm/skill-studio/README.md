@@ -44,7 +44,7 @@ opencode mcp add --global skill-studio -- npx -y skill-studio@latest mcp
 # pi
 pi mcp add skill-studio -- npx -y skill-studio@latest mcp
 
-# Grok Build
+# Grok Build, in the terminal
 grok mcp add skill-studio -- npx -y skill-studio@latest mcp
 ```
 

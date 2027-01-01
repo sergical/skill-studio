@@ -6,7 +6,7 @@ Checked November 22, 2026. The user-facing question is **“Can this client find
 
 The previous desktop UI interpreted a missing numeric budget as folder-only evidence. Its Sessions page told everyone outside Claude Code and Codex that their client did not record a listing. Those conditions reflected which readers Skill Studio had implemented. A missing number says nothing about what a client renders or saves. OpenCode provides a directly verified counterexample. [Listing dispatch and default](../../crates/skill-studio-core/src/listing_visibility.rs) · [Session dispatch and summary](../../crates/skill-studio-core/src/skill_sessions.rs) · [Skill detail](../../apps/desktop/src/components/SkillDetail/SkillVisibility.tsx)
 
-## What the six built-in clients expose
+## What the five built-in clients expose
 
 ### Claude Code
 
