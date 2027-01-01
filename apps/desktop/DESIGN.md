@@ -142,7 +142,8 @@ A toast sits in the sidebar's empty space, between Parked and the Sync row, and
 is never wider than the sidebar. Every place over the page covers controls: at the
 default window size (1200x800) a toast at the bottom right lay on the switch
 that had just been used, so a second click on it did nothing. A toast's buttons
-have their own row, and a long error scrolls inside it.
+have their own row, and a long error scrolls inside it. It moves only 8px when it
+comes and goes, so it never crosses the Sync row.
 
 ## Places
 

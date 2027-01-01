@@ -383,6 +383,20 @@ details[open] > summary:not([data-own-marker])::before {
     box-shadow 200ms !important;
 }
 
+/* A toast takes no click meant for the sidebar's bottom row (Settings, Sync). Sonner slides a toast
+   its whole height from below, over that row; this one moves 8px, in the gap above the row. Sonner
+   also doubles the height that takes the pointer while a toast leaves, so a leaving toast takes none. */
+[data-sonner-toaster] [data-sonner-toast][data-mounted="false"] {
+  --y: translateY(8px);
+}
+[data-sonner-toaster] [data-sonner-toast][data-removed="true"] {
+  pointer-events: none;
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-removed="true"][data-front="true"][data-swipe-out="false"] {
+  --y: translateY(8px);
+}
+
 /* Toast layout. A toast fits inside the 240px sidebar, 8px from each side, so it covers no control
    on the page. Sonner centers the icon and squeezes buttons beside the text. Here the icon sits on
    the title's line and the buttons have their own row, so the text gets the full width. */
