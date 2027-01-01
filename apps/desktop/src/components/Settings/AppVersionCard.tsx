@@ -12,6 +12,7 @@ import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { useBackendEvent } from "../../hooks/useBackendEvent";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
+import { SkillMarkdown } from "../SkillDetail/SkillMarkdown";
 import { PageSection } from "../Shell/PageSection";
 import { SwitchControl } from "../ui/SwitchControl";
 
@@ -186,9 +187,7 @@ export function AppVersionCard() {
           <p className="m-0 text-small text-text-tertiary">Disabled by SKILL_STUDIO_AUTO_UPDATE.</p>
         )}
         {showNotes && info.notes && (
-          <div className="whitespace-pre-wrap rounded-md bg-bg-secondary p-3 text-small text-text-secondary">
-            {info.notes}
-          </div>
+          <SkillMarkdown content={info.notes} className="rounded-md bg-bg-secondary p-3" />
         )}
       </div>
     </PageSection>
