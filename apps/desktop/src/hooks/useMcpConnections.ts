@@ -51,7 +51,7 @@ export function useMcpConnections(): McpConnections {
     return (
       connectMcp(agent)
         .then(() => null, invokeErrorMessage)
-        // Reload after a failure too: a re-add can remove the old entry before its add fails.
+        // Reload after a failure too: the agent can save the entry and then fail.
         .then((failure) =>
           reload().then(
             () => failure,

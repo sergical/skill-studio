@@ -4,11 +4,12 @@
 //! agent has a command that changes only the command line. This edit changes
 //! those values in the text and nothing else.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use jsonc_parser::ast::{Object, Value};
+use jsonc_parser::ast::{Object, StringLit, Value};
 use jsonc_parser::common::Ranged;
-use toml_edit::{DocumentMut, Item, TableLike};
+use toml_edit::{Array, DocumentMut, Item};
 
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind};
@@ -17,34 +18,60 @@ use crate::identity::{AgentId, SkillName};
 use crate::listing_setting_edit as settings;
 use crate::ports::{MutationSession, OpContext, Runtime};
 
-/// Makes the user-level entry `server` of `agent` run `command`, and keeps
-/// everything else in the entry and its file. Each changed file is one event
-/// that Undo takes back. False when there is no entry that runs a command, so
-/// the agent's own `mcp add` has nothing to drop.
-pub fn point_entry_at(
+/// The published package that holds the server.
+const PACKAGE: &str = "skill-studio@latest";
+const SERVER: &str = "skill-studio";
+
+/// Makes the user-level `skill-studio` entry of `agent` run `npx -y
+/// skill-studio@latest mcp`, and keeps everything else in the entry and its
+/// file. Each changed file is one event that Undo takes back. False when there
+/// is no such entry, so the agent's own `mcp add` has nothing to drop. An
+/// error when the entry, or its file, is not one this can edit.
+pub fn point_entry_at_package(
     rt: &Runtime,
     ctx: &OpContext,
     agent: &str,
-    server: &str,
-    command: &[&str],
 ) -> Result<bool, CoreError> {
+    const FILES: [&str; 5] = [
+        ".claude.json",
+        "config.toml",
+        "mcp.json",
+        "opencode.json",
+        "opencode.jsonc",
+    ];
     let agent = AgentId::parse(agent)?;
-    let files: Vec<PathBuf> = extras::extras(rt, ctx, &ExtrasRequest {})?
-        .entries
-        .into_iter()
-        .filter(|entry| {
-            entry.harness == agent.as_str()
-                && entry.scope == "global"
-                && entry.kind == "mcp_server"
-                && entry.name.as_deref() == Some(server)
-        })
-        .map(|entry| entry.path)
-        .collect();
-    let mut found = false;
-    for file in files {
-        found |= point_in_file(rt, ctx, &agent, &file, server, command)?;
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in extras::extras(rt, ctx, &ExtrasRequest {})?.entries {
+        if entry.harness != agent.as_str() || entry.scope != "global" {
+            continue;
+        }
+        if entry.kind == "mcp_server" && entry.name.as_deref() == Some(SERVER) {
+            files.push(entry.path);
+        } else if entry.status == "unreadable"
+            && FILES.iter().any(|name| entry.path.ends_with(name))
+        {
+            return Err(by_hand(&entry.path, "it cannot be read"));
+        }
     }
-    Ok(found)
+    for file in &files {
+        point_in_file(rt, ctx, &agent, file)?;
+    }
+    Ok(!files.is_empty())
+}
+
+fn instruction() -> String {
+    format!("Set the command of the {SERVER} MCP server to `npx -y {PACKAGE} mcp`")
+}
+
+fn by_hand(file: &Path, why: &str) -> CoreError {
+    CoreError::new(
+        ErrorCode::Unsupported,
+        format!(
+            "Nothing changed in {}: {why}. {} there by hand.",
+            file.display(),
+            instruction()
+        ),
+    )
 }
 
 fn point_in_file(
@@ -52,40 +79,27 @@ fn point_in_file(
     ctx: &OpContext,
     agent: &AgentId,
     file: &Path,
-    server: &str,
-    command: &[&str],
-) -> Result<bool, CoreError> {
-    let name = SkillName(format!("{server} MCP server"));
-    let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&name))?;
+) -> Result<(), CoreError> {
+    let mut session = MutationSession::begin_without_scan(rt, ctx)?;
     let old = settings::file_contents(rt, file)?.unwrap_or_default();
-    let by_hand = format!(
-        "Set the command of the {server} MCP server to `{}`",
-        command.join(" ")
-    );
     let edited = std::str::from_utf8(&old)
-        .map_err(|_| "it is not UTF-8 text".to_owned())
+        .map_err(|_| "it is not UTF-8 text")
         .and_then(|text| {
             if file
                 .extension()
                 .is_some_and(|extension| extension == "toml")
             {
-                edit_toml(text, server, command)
+                edit_toml(text)
             } else {
-                edit_json(text, server, command)
+                edit_json(text)
             }
         })
-        .map_err(|why| {
-            CoreError::new(
-                ErrorCode::Unsupported,
-                format!("Cannot edit {}: {why}. {by_hand} there.", file.display()),
-            )
-        })?;
-    let next = match edited {
-        Edited::NoCommand => return Ok(false),
-        Edited::Same => return Ok(true),
-        Edited::To(next) => next,
+        .map_err(|why| by_hand(file, why))?;
+    let Some(next) = edited else {
+        session.finish(rt, ctx);
+        return Ok(());
     };
-    if let Some(closed) = crate::ops_agent_switch::closed_file(rt, file, &by_hand) {
+    if let Some(closed) = crate::ops_agent_switch::closed_file(rt, file, &instruction()) {
         return Err(closed);
     }
     settings::write_undoable(
@@ -96,56 +110,61 @@ fn point_in_file(
         next.as_bytes(),
         EventDraft {
             kind: EventKind::McpServerChange,
-            skill: name,
+            skill: SkillName(format!("{SERVER} MCP server")),
             harness: Some(agent.clone()),
             scope: None,
             project_path: None,
-            payload: serde_json::json!({ "server": server }),
+            payload: serde_json::json!({ "server": SERVER }),
             inverse: None,
             backup_dir: None,
         },
     )?;
     session.finish(rt, ctx);
-    Ok(true)
+    Ok(())
 }
 
-enum Edited {
-    /// No entry that runs a command.
-    NoCommand,
-    /// The entry runs the command already.
-    Same,
-    To(String),
-}
+const NO_COMMAND: &str = "its entry has no command that Skill Studio can read";
+const OTHER_PROGRAM: &str = "its entry starts a program that Skill Studio does not know";
 
-/// The command line `now` with `command` in place of the part that starts the
-/// server. Arguments after that part are the user's. `None` when `now` runs
-/// `command` already, also through a wrapper such as `env`.
-fn pointed(now: &[String], command: &[&str]) -> Option<Vec<String>> {
-    if now.windows(command.len()).any(|part| part == command) {
-        return None;
+/// The one part of the command line `now` to replace, and what to put there.
+/// `None` when `now` runs the package already. All other parts are the user's:
+/// options of `npx`, a wrapper such as `env`, arguments of the server.
+fn outdated_part(now: &[&str]) -> Result<Option<(usize, &'static [&'static str])>, &'static str> {
+    let named = |at: usize, name: &str| {
+        Path::new(now[at])
+            .file_name()
+            .is_some_and(|file| file == name)
+    };
+    let has_mcp_next = |at: usize| now.get(at + 1) == Some(&"mcp");
+    if now.contains(&PACKAGE) && now.contains(&"mcp") {
+        return Ok(None);
     }
-    // `skill-studio mcp ...`, or the server's own program `skill-studio-mcp ...`.
-    let own = now.iter().position(|part| {
-        Some(part.as_str()) == command.last().copied()
-            || Path::new(part)
-                .file_name()
-                .is_some_and(|name| name == "skill-studio-mcp")
-    });
-    let kept = own.map_or(&[][..], |at| &now[at + 1..]);
-    Some(
-        command
-            .iter()
-            .map(|part| (*part).to_owned())
-            .chain(kept.iter().cloned())
-            .collect(),
-    )
+    for at in 0..now.len() {
+        let runner = (0..at).any(|before| {
+            ["npx", "bunx", "pnpx", "pnpm", "yarn", "bun"]
+                .iter()
+                .any(|name| named(before, name))
+        });
+        let package = now[at] == SERVER || now[at].starts_with("skill-studio@");
+        if runner && package && has_mcp_next(at) {
+            return Ok(Some((at, &[PACKAGE])));
+        }
+        if named(at, SERVER) && has_mcp_next(at) {
+            return Ok(Some((at, &["npx", "-y", PACKAGE])));
+        }
+        if named(at, "skill-studio-mcp") {
+            return Ok(Some((at, &["npx", "-y", PACKAGE, "mcp"])));
+        }
+    }
+    Err(OTHER_PROGRAM)
 }
 
-fn edit_json(text: &str, server: &str, command: &[&str]) -> Result<Edited, String> {
+/// `text` with each `skill-studio` entry edited; `None` when none needs it.
+fn edit_json(text: &str) -> Result<Option<String>, &'static str> {
     let parsed = jsonc_parser::parse_to_ast(text, &Default::default(), &Default::default())
-        .map_err(|err| err.to_string())?;
+        .map_err(|_| "it is not valid JSON")?;
     let Some(Value::Object(root)) = &parsed.value else {
-        return Ok(Edited::NoCommand);
+        return Err(NO_COMMAND);
     };
     // OpenCode's older `mcp.<name>` and newer `mcp.servers.<name>` can both be there.
     let opencode = root.get_object("mcp");
@@ -156,119 +175,117 @@ fn edit_json(text: &str, server: &str, command: &[&str]) -> Result<Edited, Strin
     ]
     .into_iter()
     .flatten()
-    .filter_map(|servers| servers.get_object(server));
-    let mut found = false;
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    .filter_map(|servers| servers.get_object(SERVER));
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for entry in entries {
-        let Some(program) = entry.get("command").map(|prop| &prop.value) else {
-            continue;
-        };
-        found = true;
-        let Some(line) = pointed(&json_line(entry, program)?, command) else {
-            continue;
-        };
-        // OpenCode keeps the whole line in `command`; the others split off `args`.
-        if matches!(program, Value::Array(_)) {
-            edits.push((program.start(), program.end(), json_list(&line)));
-            continue;
-        }
-        let args = json_list(&line[1..]);
-        let start = serde_json::Value::from(line[0].as_str()).to_string();
-        if let Some(old) = entry.get("args") {
-            edits.push((program.start(), program.end(), start));
-            edits.push((old.value.start(), old.value.end(), args));
-        } else {
-            let both = format!("{start}, \"args\": {args}");
-            edits.push((program.start(), program.end(), both));
-        }
-    }
-    if !found {
-        return Ok(Edited::NoCommand);
+        edits.extend(edit_json_entry(entry)?);
     }
     if edits.is_empty() {
-        return Ok(Edited::Same);
+        return Ok(None);
     }
-    edits.sort_by_key(|edit| std::cmp::Reverse(edit.0));
+    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut next = text.to_owned();
-    for (start, end, value) in edits {
-        next.replace_range(start..end, &value);
+    for (range, value) in edits {
+        next.replace_range(range, &value);
     }
-    Ok(Edited::To(next))
+    Ok(Some(next))
 }
 
-fn json_list(parts: &[String]) -> String {
-    let parts: Vec<String> = parts
-        .iter()
-        .map(|part| serde_json::Value::from(part.as_str()).to_string())
-        .collect();
-    format!("[{}]", parts.join(", "))
-}
-
-fn json_line(entry: &Object, program: &Value) -> Result<Vec<String>, String> {
-    let text = |value: &Value| {
-        value
-            .as_string_lit()
-            .map(|text| text.value.to_string())
-            .ok_or_else(|| "its command is not text".to_owned())
+fn edit_json_entry(entry: &Object) -> Result<Vec<(Range<usize>, String)>, &'static str> {
+    // OpenCode keeps the whole line in `command`; the others split off `args`.
+    let (program, args) = match entry.get("command").map(|prop| &prop.value) {
+        Some(Value::StringLit(program)) => {
+            (Some(program), entry.get("args").map(|args| &args.value))
+        }
+        Some(line @ Value::Array(_)) => (None, Some(line)),
+        _ => return Err(NO_COMMAND),
     };
-    let list = |value: &Value| match value {
-        Value::Array(items) => items.elements.iter().map(text).collect(),
-        _ => Err("its arguments are not a list".to_owned()),
+    let list = match args {
+        Some(Value::Array(list)) => Some(list),
+        Some(_) => return Err(NO_COMMAND),
+        None => None,
     };
-    if matches!(program, Value::Array(_)) {
-        return list(program);
+    let parts: Vec<&StringLit> = program
+        .into_iter()
+        .map(Some)
+        .chain(
+            list.iter()
+                .flat_map(|list| &list.elements)
+                .map(Value::as_string_lit),
+        )
+        .collect::<Option<_>>()
+        .ok_or(NO_COMMAND)?;
+    let line: Vec<&str> = parts.iter().map(|part| part.value.as_ref()).collect();
+    let Some((at, new)) = outdated_part(&line)? else {
+        return Ok(Vec::new());
+    };
+    let old = parts[at].start()..parts[at].end();
+    if program.is_none() || at > 0 {
+        return Ok(vec![(old, json_parts(new))]);
     }
-    let mut line = vec![text(program)?];
-    if let Some(args) = entry.get("args") {
-        line.extend(list(&args.value)?);
-    }
-    Ok(line)
+    let rest = json_parts(&new[1..]);
+    let (place, rest) = match list {
+        None => (old.end, format!(", \"args\": [{rest}]")),
+        Some(list) if list.elements.is_empty() => (list.start() + 1, rest),
+        Some(list) => (list.elements[0].start(), format!("{rest}, ")),
+    };
+    Ok(vec![(place..place, rest), (old, json_parts(&new[..1]))])
 }
 
-fn edit_toml(text: &str, server: &str, command: &[&str]) -> Result<Edited, String> {
+fn json_parts(parts: &[&str]) -> String {
+    let parts: Vec<String> = parts.iter().map(|part| format!("\"{part}\"")).collect();
+    parts.join(", ")
+}
+
+/// [`edit_json`] for the agents with TOML settings.
+fn edit_toml(text: &str) -> Result<Option<String>, &'static str> {
     let mut doc = text
         .parse::<DocumentMut>()
-        .map_err(|_| "it is not valid TOML".to_owned())?;
+        .map_err(|_| "it is not valid TOML")?;
     let entry = doc
         .get_mut("mcp_servers")
         .and_then(Item::as_table_like_mut)
-        .and_then(|servers| servers.get_mut(server))
-        .and_then(Item::as_table_like_mut);
-    let Some(entry) = entry.filter(|entry| entry.contains_key("command")) else {
-        return Ok(Edited::NoCommand);
-    };
-    let Some(line) = pointed(&toml_line(entry)?, command) else {
-        return Ok(Edited::Same);
-    };
-    set_toml(entry, "command", line[0].as_str().into());
-    set_toml(
-        entry,
-        "args",
-        line[1..].iter().collect::<toml_edit::Array>().into(),
-    );
-    Ok(Edited::To(doc.to_string()))
-}
-
-fn toml_line(entry: &dyn TableLike) -> Result<Vec<String>, String> {
-    let program = entry.get("command").and_then(Item::as_str);
-    let mut line = vec![program.ok_or("its command is not text")?.to_owned()];
+        .and_then(|servers| servers.get_mut(SERVER))
+        .and_then(Item::as_table_like_mut)
+        .ok_or(NO_COMMAND)?;
+    let program = entry
+        .get("command")
+        .and_then(Item::as_str)
+        .ok_or(NO_COMMAND)?;
+    let mut line = vec![program];
     if let Some(args) = entry.get("args") {
-        for part in args.as_array().ok_or("its arguments are not a list")? {
-            line.push(part.as_str().ok_or("an argument is not text")?.to_owned());
+        for part in args.as_array().ok_or(NO_COMMAND)? {
+            line.push(part.as_str().ok_or(NO_COMMAND)?);
         }
     }
-    Ok(line)
-}
-
-/// Sets `key` and keeps the spaces and the comment around its old value.
-fn set_toml(entry: &mut dyn TableLike, key: &str, mut value: toml_edit::Value) {
-    match entry.get_mut(key).and_then(Item::as_value_mut) {
-        Some(old) => {
-            *value.decor_mut() = old.decor().clone();
-            *old = value;
-        }
-        None => {
-            entry.insert(key, Item::Value(value));
+    let Some((at, new)) = outdated_part(&line)? else {
+        return Ok(None);
+    };
+    if at == 0 {
+        if let Some(program) = entry.get_mut("command").and_then(Item::as_value_mut) {
+            let around = program.decor().clone();
+            *program = new[0].into();
+            *program.decor_mut() = around;
         }
     }
+    let args = entry
+        .entry("args")
+        .or_insert(toml_edit::value(Array::new()))
+        .as_array_mut()
+        .ok_or(NO_COMMAND)?;
+    if at > 0 {
+        args.replace(at - 1, new[0]);
+    }
+    for (place, part) in (at..).zip(&new[1..]) {
+        let space = if place == 0 { "" } else { " " };
+        args.insert_formatted(place, toml_edit::Value::from(*part).decorated(space, ""));
+    }
+    // The argument that was first has no space before it.
+    if let Some(next) = args.get_mut(new.len() - 1).filter(|_| at == 0) {
+        let decor = next.decor_mut();
+        if decor.prefix().and_then(|space| space.as_str()) == Some("") {
+            decor.set_prefix(" ");
+        }
+    }
+    Ok(Some(doc.to_string()))
 }
