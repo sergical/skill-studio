@@ -29,12 +29,16 @@ export function keyShortcutsFor(shortcut: ShortcutDef): string | undefined {
   return shortcut.keys.map((key) => (key === "⌘" ? "Meta" : key)).join("+");
 }
 
+/** A list that floats over the page. The day grid on Activity is a listbox too, but it is part of
+ * the page, so it blocks no shortcut. */
+export const FLOATING_LISTBOX = '[role="listbox"]:not(main *)';
+
 /** Whether any modal surface (dialog, drawer, popup menu) is currently open - `⌘N`/`⌘,` are
  * blocked while one is, so a shortcut never stacks a second surface on top of it. */
 export function isModalSurfaceOpen(): boolean {
   return (
     document.querySelector(
-      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+      `[role="dialog"], [role="alertdialog"], [role="menu"], ${FLOATING_LISTBOX}`,
     ) !== null
   );
 }

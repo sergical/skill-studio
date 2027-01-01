@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { HISTORY_DAYS } from "@skill-studio/lib";
-import { continueToHome, openApp, openFirstRun } from "./app-harness";
+import { continueToHome, openApp, openFirstRun, openSidebarPage } from "./app-harness";
 
 /** Index of the calendar's active day among its day cells. */
 function activeIndex(calendar: Locator): Promise<number> {
@@ -87,4 +87,24 @@ test("Activity names only the agents kept at first run", async ({ page }) => {
   await expect(page.getByRole("menuitemradio", { name: /^Codex/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByText(/No readable history from/)).toHaveCount(0);
+});
+
+test("⌘N, ⌘, and ⌘[ work on the Activity page, also while the day grid has focus", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSidebarPage(page, "Activity");
+  await page.getByRole("listbox").focus();
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(page.getByRole("dialog", { name: "Add skill" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+[");
+  await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
+  await page.getByRole("listbox").focus();
+  await page.keyboard.press("ControlOrMeta+[");
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
 });
