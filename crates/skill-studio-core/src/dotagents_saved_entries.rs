@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorCode};
+use crate::ops_park_dotagents::lock_shape;
 use crate::ports::{Runtime, ScopeFs};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +140,39 @@ struct SavedEntry {
     /// Where the skill's own entry was in `file_before`.
     #[serde(skip)]
     range_before: Range<usize>,
+}
+
+impl SavedEntry {
+    /// Add puts a skill last in `agents.lock` and the ignore file, and dotagents sorts both
+    /// when it takes a skill out, so the neighbours from before can be anywhere. The order
+    /// means nothing in these files: the entry's place is where it is now, or, when the two
+    /// neighbours have swapped, where the sort puts it. In an ignore file with a `!` rule the
+    /// order does count, and the neighbours stay as they were.
+    fn follow_the_sort(&mut self, now: &[Header]) {
+        let own = match self.kind {
+            EntryKind::Lock => format!("{:?}", ["skills", &self.skill]),
+            EntryKind::Ignore if !now.iter().any(|h| h.key.starts_with('!')) => {
+                format!("/skills/{}", self.skill)
+            }
+            _ => return,
+        };
+        let at = |key: &Option<String>| now.iter().position(|h| Some(&h.key) == key.as_ref());
+        let (first, next) = if let Some(first) = now.iter().position(|h| h.owned) {
+            let owned = now[first..].iter().take_while(|h| h.owned).count();
+            (first, first + owned)
+        } else if at(&self.preceding)
+            .zip(at(&self.following))
+            .is_some_and(|(before, after)| before > after)
+        {
+            let place = now.iter().rposition(|h| h.key < own).map_or(0, |i| i + 1);
+            (place, place)
+        } else {
+            return;
+        };
+        let key = |index: usize| now.get(index).map(|h| h.key.clone());
+        self.preceding = first.checked_sub(1).and_then(key);
+        self.following = key(next);
+    }
 }
 
 pub(crate) struct PreparedEntries {
@@ -615,8 +649,13 @@ impl SavedEntries {
                 }
             };
             entry.expected = EntryPostState::Recorded(expected);
-            // Dotagents writes the whole ignore file anew, so nobody else's line is in it.
-            entry.replaced = if entry.kind == EntryKind::Ignore {
+            // Dotagents also sorts the lock's other rows, which changes nothing in them.
+            let same_rows = entry.kind == EntryKind::Lock && {
+                let before = lock_shape(&entry.file_before, &entry.skill);
+                before.is_some() && before == lock_shape(&text, &entry.skill)
+            };
+            // It writes the whole ignore file anew, so nobody else's line is in it.
+            entry.replaced = if entry.kind == EntryKind::Ignore || same_rows {
                 Some(ReplacedPart::between(&entry.file_before, &text))
             } else {
                 let range = entry.range_before.clone();
@@ -930,6 +969,7 @@ fn prepare(
             *remove = !*remove;
             continue;
         }
+        entry.follow_the_sort(&headers);
         let EntryPostState::Recorded(expected) = &entry.expected else {
             return Err(CoreError::new(ErrorCode::Incomplete, "Dotagents Remove did not record its final ledger state. Undo cannot safely restore the saved entries.").at(&entry.path));
         };

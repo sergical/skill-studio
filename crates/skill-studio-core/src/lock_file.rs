@@ -225,6 +225,24 @@ pub fn restore_lock_entry(
     write_lock_document(fs, scope, path, read.as_deref(), &doc)
 }
 
+/// Sets `skill`'s row. A new row goes where `npx skills` keeps it: that tool sorts the
+/// rows on every write, so a row that Undo brings back takes its old place.
+fn put_row(
+    rows: &mut serde_json::Map<String, serde_json::Value>,
+    skill: &str,
+    row: serde_json::Value,
+) {
+    let place = if !rows.contains_key(skill) && rows.keys().is_sorted() {
+        rows.keys().position(|name| name.as_str() > skill)
+    } else {
+        None
+    };
+    match place {
+        Some(place) => rows.shift_insert(place, skill.to_owned(), row),
+        None => rows.insert(skill.to_owned(), row),
+    };
+}
+
 /// A single CLI-owned lock row before and after an install, update or remove.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LockRowUndo {
@@ -362,9 +380,7 @@ impl LockRowUndo {
             }
             changed = true;
             match &row.previous {
-                Some(previous) => {
-                    skills.insert(row.skill.clone(), previous.clone());
-                }
+                Some(previous) => put_row(skills, &row.skill, previous.clone()),
                 None => {
                     skills.shift_remove(&row.skill);
                 }
