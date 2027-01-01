@@ -8,15 +8,9 @@ use serde_json::Value;
 use std::path::Path;
 
 fn cli(home: &Path, arguments: &[&str]) -> Value {
-    // The writes print the envelope with `full`; `scan` has only that.
-    let json = if arguments[0] == "scan" {
-        "--json"
-    } else {
-        "--json=full"
-    };
     let output = test_home::command(undo_fixtures::cli_binary(), home)
         .args(arguments)
-        .args(["--home", home.to_str().unwrap(), json])
+        .args(["--home", home.to_str().unwrap(), "--json=full"])
         .env("HOME", home)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .output()

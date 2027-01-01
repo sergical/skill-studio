@@ -206,7 +206,7 @@ cmd_dep() {
   [[ $# -eq 1 ]] || die "usage: control-skill-studio dep <skill>"
   local dir
   dir=$(current_run)
-  run_env "$dir" "$CLI" scan "$1" --home "$dir/home" --json | python3 -c 'import json, sys
+  run_env "$dir" "$CLI" scan "$1" --home "$dir/home" --json=full | python3 -c 'import json, sys
 name = sys.argv[1]
 ids = [d["id"] for s in json.load(sys.stdin)["data"]["skills"] if s["name"] == name
        for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"

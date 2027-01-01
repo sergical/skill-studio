@@ -68,10 +68,12 @@ use skill_studio_core::agent::extras_list::ExtrasListRequest;
 use skill_studio_core::agent::history::HistoryRequest;
 use skill_studio_core::agent::install_skills::{self, InstallSkillsRequest};
 use skill_studio_core::agent::packs::PacksRequest;
+use skill_studio_core::agent::skill_facts::SkillStatus;
 use skill_studio_core::agent::skill_lists::SkillListsRequest;
 use skill_studio_core::agent::skill_writes::{
     self, FixRequest, SetReviewRequest, SplitSkillsRequest,
 };
+use skill_studio_core::agent::skills_list::{ModeFilter, SkillsRequest, SkillsSort};
 use skill_studio_core::agent::update_skills::{self, UpdateSkillsRequest};
 use skill_studio_core::agent::usage::{UsageBy, UsageRequest};
 use skill_studio_core::agent::writes::{
@@ -232,29 +234,29 @@ enum Command {
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
+        /// Only show these skills. With compact --json, only with --conflicts.
+        #[arg(value_name = "SKILL")]
+        skills: Vec<String>,
         /// Only show skills from this owner/repo, plugin@marketplace, or manual.
         #[arg(long)]
         source: Option<String>,
-        /// Only show skills in ~/.agents/skills.
+        /// Only show skills in ~/.agents/skills. Not with compact --json.
         #[arg(long, value_parser = ["library"])]
         root: Option<String>,
         /// Only show agent copies with this status against the library copy:
-        /// link, same, differs or stale (older than the last update).
+        /// link, same, differs or stale (older than the last update). Not
+        /// with compact --json.
         #[arg(long, value_parser = parse_copy_status)]
         copy_status: Option<CopyStatus>,
         #[command(flatten)]
+        filter: SkillsFilterArgs,
+        #[command(flatten)]
         scope: ScopeArgs,
-        /// Only show these skills.
-        #[arg(value_name = "SKILL")]
-        skills: Vec<String>,
         /// Include per-phase timings.
         #[arg(long, hide = true)]
         timings: bool,
         #[command(flatten)]
-        view: ViewArgs,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        answer: AnswerArgs,
     },
     /// Find broken skills and say what is wrong with each.
     Diagnose {
@@ -1237,6 +1239,64 @@ impl UsageArgs {
     }
 }
 
+/// The filters that `scan` shares with the MCP `skills` tool.
+#[derive(clap::Args)]
+struct SkillsFilterArgs {
+    /// With compact --json: only skills whose name or description has this text.
+    #[arg(long, value_name = "TEXT", requires = "json")]
+    query: Option<String>,
+    /// With compact --json: only skills not used for this many days, 1 to 30.
+    #[arg(long, value_name = "DAYS", requires = "json")]
+    unused: Option<u32>,
+    /// With compact --json: only skills this agent loads.
+    #[arg(long, value_name = "AGENT", requires = "json", value_parser = AgentId::parse_harness)]
+    agent: Option<AgentId>,
+    /// With compact --json: only skills with a copy in this place: global (the
+    /// shared folder), global/codex or project:app.
+    #[arg(long = "where", value_name = "PLACE", requires = "json")]
+    place: Option<String>,
+    #[allow(clippy::doc_markdown)] // Backticks would show in --help.
+    /// With compact --json: only skills with this status: broken, warning,
+    /// update, duplicate, parked, turned_off, old_copy, changed_copy,
+    /// mode_mismatch, review_due or missing.
+    #[arg(long, value_name = "STATUS", requires = "json", value_parser = parse_wire_name::<SkillStatus>)]
+    status: Option<SkillStatus>,
+    /// With compact --json: only skills loaded as manual or auto, by --agent
+    /// or else by any agent.
+    #[arg(long, value_name = "MODE", requires = "json", value_parser = parse_wire_name::<ModeFilter>)]
+    mode: Option<ModeFilter>,
+    /// With compact --json: only skills that are manual for one agent and
+    /// auto for another, parked copies too.
+    #[arg(long, requires = "json", conflicts_with = "conflicts")]
+    mismatches: bool,
+    /// With compact --json: skills whose copies differ, of the named skills
+    /// or of all.
+    #[arg(long, requires = "json")]
+    conflicts: bool,
+    /// With compact --json: uses (default) or name.
+    #[arg(long, value_name = "ORDER", requires = "json", value_parser = parse_wire_name::<SkillsSort>)]
+    sort: Option<SkillsSort>,
+}
+
+impl SkillsFilterArgs {
+    /// The first flag given, which only compact `--json` has an answer for.
+    fn given(&self) -> Option<&'static str> {
+        [
+            (self.query.is_some(), "--query"),
+            (self.unused.is_some(), "--unused"),
+            (self.agent.is_some(), "--agent"),
+            (self.place.is_some(), "--where"),
+            (self.status.is_some(), "--status"),
+            (self.mode.is_some(), "--mode"),
+            (self.mismatches, "--mismatches"),
+            (self.conflicts, "--conflicts"),
+            (self.sort.is_some(), "--sort"),
+        ]
+        .into_iter()
+        .find_map(|(given, flag)| given.then_some(flag))
+    }
+}
+
 /// What `listing` predicts or compares with, in the text and `--json=full`.
 #[derive(clap::Args)]
 struct ForecastArgs {
@@ -1605,20 +1665,20 @@ fn dispatch(cli: Cli) -> ExitCode {
             copy_status,
             scope,
             skills,
+            filter,
             timings,
-            view,
-            json,
+            answer,
         } => run_scan(
             &scope,
-            &ScanRequest {
+            ScanRequest {
                 source,
                 root: root.map(|_| skill_studio_core::dto::ScanRoot::Library),
                 copy_status,
                 skills: skills.into_iter().map(SkillName).collect(),
                 timings,
             },
-            &view.into(),
-            json,
+            filter,
+            answer,
             time,
         ),
         Command::Diagnose {
@@ -2275,11 +2335,16 @@ fn parse_copy_status(value: &str) -> Result<CopyStatus, String> {
 
 fn run_scan(
     scope: &ScopeArgs,
-    req: &ScanRequest,
-    view: &ViewRequest,
-    json: bool,
+    req: ScanRequest,
+    filter: SkillsFilterArgs,
+    answer: AnswerArgs,
     time: bool,
 ) -> ExitCode {
+    if answer.format.is_compact() {
+        return run_skills_list(scope, req, filter, answer, time);
+    }
+    let (view, json) = answer.envelope(filter.given());
+    let (req, view) = (&req, &view);
     let rt = match build_runtime::<skill_studio_core::dto::Inventory>(scope, Operation::Scan, json)
     {
         Ok(rt) => rt,
@@ -2305,6 +2370,54 @@ fn run_scan(
             with_missing(text, &missing)
         });
     })
+}
+
+/// The MCP `skills` answer, for `scan`.
+fn run_skills_list(
+    scope: &ScopeArgs,
+    scan: ScanRequest,
+    filter: SkillsFilterArgs,
+    answer: AnswerArgs,
+    time: bool,
+) -> ExitCode {
+    let only_envelope = [
+        (scan.root.is_some(), "--root"),
+        (scan.copy_status.is_some(), "--copy-status"),
+        (scan.timings, "--timings"),
+    ];
+    if let Some((_, flag)) = only_envelope.iter().find(|(given, _)| *given) {
+        refuse_arguments(format!("{flag} requires the text or --json=full"));
+    }
+    if !scan.skills.is_empty() && !filter.conflicts {
+        refuse_arguments(
+            "Naming a skill with compact --json requires --conflicts. For one skill, use `show NAME --json`; to search, use `scan --query TEXT --json`",
+        );
+    }
+    let count_by = answer.view.count_by.as_deref().map(parse_wire_name);
+    let request = SkillsRequest {
+        query: filter.query,
+        unused: filter.unused,
+        agent: filter.agent,
+        source: scan.source,
+        r#where: filter.place,
+        status: filter.status,
+        mode: filter.mode,
+        mismatches: filter.mismatches,
+        conflicts: filter.conflicts.then_some(scan.skills),
+        count_by: count_by
+            .transpose()
+            .unwrap_or_else(|error| refuse_arguments(format!("--count-by: {error}"))),
+        sort: filter.sort,
+        detail: answer.format.detail.unwrap_or_default(),
+        ..SkillsRequest::default()
+    };
+    let cache = scope.desktop_usage_cache();
+    CompactCall::local(scope, Operation::Scan, answer, time).run(
+        &("skills", &request),
+        |rt, ctx| {
+            skill_studio_host::agent_reads::skills_answer(rt, ctx, &request, cache.as_deref())
+        },
+    )
 }
 
 /// Under an answer about skills asked for by name: the names that no skill
