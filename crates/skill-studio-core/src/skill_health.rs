@@ -452,9 +452,7 @@ fn linked_root(copy: &DeploymentDto) -> Option<(&AgentId, &Path)> {
     if copy.root.scope != RootScope::Global || !copy.shared_via_whole_dir_link {
         return None;
     }
-    let (RootKind::Harness(agent) | RootKind::Legacy(agent)) = &copy.root.kind else {
-        return None;
-    };
+    let agent = copy.root.kind.owner()?;
     Some((agent, copy.path.parent()?))
 }
 

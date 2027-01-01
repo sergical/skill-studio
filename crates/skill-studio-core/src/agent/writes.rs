@@ -27,7 +27,7 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
-use crate::identity::{DeploymentId, EventId, RootKind};
+use crate::identity::{DeploymentId, EventId};
 use crate::ops::{self, Outcome, MAX_BATCH_ITEMS};
 use crate::ops_undo_move;
 use crate::ports::{HistoryAccess, MutationSession, OpContext, Runtime};
@@ -522,9 +522,9 @@ pub(crate) fn find_copy<'a>(
 
 /// `parked`, or `parked/<agent>` for a copy parked from an agent's own folder.
 pub(crate) fn parked_label(from: &DeploymentDto) -> String {
-    match &from.root.kind {
-        RootKind::Harness(agent) | RootKind::Legacy(agent) => format!("parked/{agent}"),
-        _ => "parked".to_owned(),
+    match from.root.kind.owner() {
+        Some(agent) => format!("parked/{agent}"),
+        None => "parked".to_owned(),
     }
 }
 

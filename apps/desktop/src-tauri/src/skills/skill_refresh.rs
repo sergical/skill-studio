@@ -3067,7 +3067,9 @@ fn describe_root(root: &skill_studio_core::identity::RootRef) -> String {
         }
     };
     let kind = match &root.kind {
-        skill_studio_core::identity::RootKind::Harness(id) => format!("{} root", id.as_str()),
+        skill_studio_core::identity::RootKind::Harness(folder) => {
+            format!("{} root", folder.agent())
+        }
         skill_studio_core::identity::RootKind::Universal => "universal root".to_string(),
         skill_studio_core::identity::RootKind::Legacy(id) => {
             format!("{} legacy root", id.as_str())

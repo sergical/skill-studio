@@ -220,7 +220,7 @@ impl PackStep {
         RootRef {
             scope: self.scope.clone(),
             kind: match &self.agent {
-                Some(agent) => RootKind::Harness(agent.clone()),
+                Some(agent) => RootKind::Harness(agent.clone().into()),
                 None => RootKind::Universal,
             },
         }
@@ -1498,7 +1498,7 @@ fn agent_of(
     let found = inventory.skills.iter().find(|s| s.name.0 == skill.name)?;
     let copy = found.deployments.iter().find(|copy| is_target(copy))?;
     match &copy.root.kind {
-        RootKind::Harness(agent) => Some(agent.clone()),
+        RootKind::Harness(folder) => Some(folder.agent().clone()),
         _ => None,
     }
 }

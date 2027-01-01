@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::OpenSessions;
-use crate::identity::{AgentId, RootKind};
+use crate::identity::{AgentFolder, AgentId, RootKind};
 use crate::ports::{CancelToken, NeverCancel, ProcessSpawner, ProcessSpec, ScopeFs, ToolLookup};
 
 mod registration;
@@ -119,6 +119,11 @@ pub struct RootSpec {
     pub relative_path: String,
     /// Role.
     pub role: RootRole,
+    /// For an agent's second folder of its own: the name that tells it from
+    /// the main one in parked paths and copy ids. See
+    /// [`crate::identity::AgentFolder`].
+    #[serde(skip)]
+    pub folder_key: Option<&'static str>,
     /// True when the harness walks subdirectories for `SKILL.md`.
     pub recursive: bool,
     /// Evidence.
@@ -281,6 +286,20 @@ pub struct HarnessFacts {
     pub usage_source: UsageSourceSpec,
     /// Runner.
     pub runner: RunnerSpec,
+}
+
+impl HarnessFacts {
+    /// The harness's own skills folders, the main one first.
+    pub(crate) fn own_folders(&self) -> Vec<AgentFolder> {
+        let mut folders = vec![AgentFolder::from(self.id.clone())];
+        for root in self.roots.iter().filter(|root| root.role == RootRole::Own) {
+            let folder = AgentFolder::new(self.id.clone(), root.folder_key);
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        folders
+    }
 }
 
 /// The set of harness facts the core runs with.
@@ -481,6 +500,7 @@ fn root(level: ScopeLevel, path: &str, role: RootRole, recursive: bool, ev: Evid
         level,
         relative_path: path.to_string(),
         role,
+        folder_key: None,
         recursive,
         evidence: ev,
     }
@@ -1552,16 +1572,16 @@ pub(crate) fn deployment_visible_to(
 pub(crate) fn root_visible_to(kind: &RootKind, facts: &HarnessFacts) -> bool {
     match kind {
         RootKind::Universal => facts.reads_universal_root.is_yes(),
-        RootKind::Harness(owner) | RootKind::Legacy(owner) if *owner == facts.id => true,
-        RootKind::Harness(owner) => facts.roots.iter().any(|root| {
+        _ if kind.owner() == Some(&facts.id) => true,
+        RootKind::Harness(folder) => facts.roots.iter().any(|root| {
             root.role == RootRole::CrossHarness
-                && cross_root_owner(&root.relative_path) == Some(owner.as_str())
+                && cross_root_owner(&root.relative_path) == Some(folder.key())
         }),
         _ => false,
     }
 }
 
-/// The harness whose own skills folder a cross-harness root is.
+/// The key of the folder, another harness's own, that a cross-harness root is.
 fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
     match relative_path {
         ".claude/skills" => Some(AgentId::CLAUDE_CODE),

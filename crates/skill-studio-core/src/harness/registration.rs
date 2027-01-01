@@ -152,7 +152,7 @@ impl HarnessRegistration {
             .iter()
             .map(|row| row.agent.cli_name())
             .filter(|owner| {
-                let folder = RootKind::Harness(AgentId::from(*owner));
+                let folder = RootKind::Harness(AgentId::from(*owner).into());
                 *owner != own && super::root_visible_to(&folder, &facts)
             })
             .collect()

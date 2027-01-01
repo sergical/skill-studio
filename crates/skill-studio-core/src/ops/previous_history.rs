@@ -6,7 +6,8 @@ use crate::events::{
     parse_restore_backup_inverse, EventFilter, EventKind, EventRecord, EventStatus,
 };
 use crate::identity::{
-    EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
+    AgentFolder, EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName,
+    UNIVERSAL_ROOT_RELATIVE,
 };
 use crate::ops_materialize::{ImportedLink, LinkUndo};
 use crate::ports::{
@@ -251,6 +252,17 @@ fn same_place(rt: &Runtime, one: &Path, other: &Path) -> bool {
         .is_ok_and(|place| fs.canonicalize(other).is_ok_and(|other| place == other))
 }
 
+/// The folder of an agent's own at `scope` that holds the copy at `path`.
+fn own_folder_of(rt: &Runtime, scope: &RootScope, path: &Path) -> Option<AgentFolder> {
+    let folders = super::skills_folders(rt).into_iter();
+    folders
+        .filter(|(at, _, dir)| at == scope && path.parent() == Some(dir.as_path()))
+        .find_map(|(_, kind, _)| match kind {
+            RootKind::Harness(folder) => Some(folder),
+            _ => None,
+        })
+}
+
 fn split_copy_matches(
     rt: &Runtime,
     skill: &SkillName,
@@ -266,11 +278,8 @@ fn split_copy_matches(
     let Some(slot) = copy["slot"].as_str() else {
         return false;
     };
-    let Ok(agent) = crate::identity::AgentId::parse(slot) else {
-        return false;
-    };
-    crate::ops_split::split_target_root(rt, scope, &agent)
-        .is_some_and(|root| root.join(&skill.0) == path)
+    path.ends_with(&skill.0)
+        && own_folder_of(rt, scope, path).is_some_and(|folder| folder.key() == slot)
         && crate::ops_install::copy_deployment_id(
             scope,
             skill,
@@ -340,20 +349,21 @@ fn registered_split(
         None => &serde_json::Value::Null,
     };
     copies.iter().zip(paths).all(|(copy, path)| {
-        let slot = super::harness_slot(&copy.harness);
+        let folder = super::own_folder_holding(rt, scope, &copy.harness, path);
         // A turn-off parks the agent's copy instead of registering it.
         if parked.is_some_and(|parked| parked.slot == *path) {
             return copy.path == *path
                 && original_parent(rt, path, since)
-                && crate::ops_split::split_target_root(rt, scope, &copy.harness)
-                    .is_some_and(|root| root.join(&origin.skill.0) == *path);
+                && path.ends_with(&origin.skill.0)
+                && own_folder_of(rt, scope, path)
+                    .is_some_and(|folder| *folder.agent() == copy.harness);
         }
         let id = crate::ops_install::copy_deployment_id(
             scope,
             &origin.skill,
             path,
             SkillDestination::PerHarness,
-            &slot,
+            folder.key(),
         );
         let Some(entry) = registry.get("copies").and_then(|rows| rows.get(&id)) else {
             return false;
@@ -412,7 +422,7 @@ fn parked_split(rt: &Runtime, origin: &EventRecord, scope: &RootScope) -> Option
     };
     let root = crate::identity::RootRef {
         scope: scope.clone(),
-        kind: RootKind::Harness(agent.clone()),
+        kind: RootKind::Harness(super::own_folder_holding(rt, scope, agent, &slot)),
     };
     let parked = rt.scope.home.lexical.join(super::PARKED_ROOT_RELATIVE);
     let dir = crate::park_layout::parked_slot_dir(&parked, &root, key.as_deref())?;
@@ -1254,8 +1264,10 @@ fn original_agent_folder(
     folder: &Path,
 ) -> bool {
     roots.iter().any(|(scope, kind, dir)| {
-        *scope == RootScope::Global && dir == folder
-            && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if Some(id) == row.harness.as_ref())
+        *scope == RootScope::Global
+            && dir == folder
+            && kind.owner().is_some()
+            && kind.owner() == row.harness.as_ref()
     })
 }
 
@@ -1370,7 +1382,7 @@ fn converted_link(
         || !fs
             .symlink_metadata(&source.join("SKILL.md"))
             .is_ok_and(|m| m.kind == FileKind::File)
-        || parked_skills_from_root(fs, &rt.scope, root, agent.as_str()).contains(name)
+        || parked_skills_from_root(fs, &rt.scope, root).contains(name)
     {
         return Ok(None);
     }

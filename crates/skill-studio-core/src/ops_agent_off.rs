@@ -309,9 +309,10 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
 /// Whether `copy` is parked, and came from `agent`'s own skills folder.
 pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
     copy.root.kind == RootKind::Parked
-        && copy.parked_origin.as_ref().is_some_and(|origin| {
-            matches!(&origin.kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == agent)
-        })
+        && copy
+            .parked_origin
+            .as_ref()
+            .is_some_and(|origin| origin.kind.owner() == Some(agent))
 }
 
 /// The copies that a skill's name can mean when it is turned `off`, or on,
@@ -634,10 +635,7 @@ fn turn_off_for_agent_body(
 /// [`after_folder_move`] for the agent that owns the folder `kind`; `None`
 /// for a folder that belongs to no single agent.
 pub(crate) fn after_owner_folder_move(rt: &Runtime, kind: &RootKind) -> Option<OpenSessions> {
-    match kind {
-        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(after_folder_move(rt, owner)),
-        _ => None,
-    }
+    kind.owner().map(|owner| after_folder_move(rt, owner))
 }
 
 /// What `agent`'s open sessions do after a skill folder it reads moved.
@@ -690,7 +688,7 @@ pub(crate) fn readers(
             .filter(|d| {
                 d.root.scope == deployment.root.scope
                     && d.plugin.is_none()
-                    && d.root.kind == RootKind::Harness(harness.clone())
+                    && matches!(&d.root.kind, RootKind::Harness(folder) if folder.agent() == harness)
             })
             .collect::<Vec<_>>()
     };
@@ -1086,6 +1084,7 @@ fn plan_from_inventory(
             rt,
             &deployment.root.scope,
             &req.agent,
+            &agent_root.join(&skill.name.0),
             &skill.name,
         )?)
         .is_ok()
@@ -1104,16 +1103,17 @@ fn plan_from_inventory(
     }))
 }
 
-/// Where a plain park of `agent`'s copy would put it.
+/// Where a plain park of `agent`'s copy at `path` would put it.
 fn parked_dir(
     rt: &Runtime,
     scope: &RootScope,
     agent: &AgentId,
+    path: &Path,
     skill: &SkillName,
 ) -> Result<PathBuf, CoreError> {
     let origin = crate::identity::RootRef {
         scope: scope.clone(),
-        kind: RootKind::Harness(agent.clone()),
+        kind: RootKind::Harness(ops::own_folder_holding(rt, scope, agent, path)),
     };
     let project_key = match scope {
         RootScope::Global => None,
@@ -1175,7 +1175,7 @@ fn park_agent_copy(
         Err(e) => {
             // The move may have happened before the failure (the journal
             // write after it); put the copy back so the split rollback sees it.
-            if let Ok(dir) = parked_dir(rt, &copy.root.scope, agent, &skill.name) {
+            if let Ok(dir) = parked_dir(rt, &copy.root.scope, agent, &copy.path, &skill.name) {
                 bring_back(rt, session, &dir, &copy.path);
             }
             return Err(e);

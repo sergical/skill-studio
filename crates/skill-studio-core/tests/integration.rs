@@ -33,6 +33,7 @@ mod lock_file_properties;
 mod materialize;
 mod name_and_source_properties;
 mod native_switches;
+mod own_folders_properties;
 mod pack_actions;
 mod pack_export;
 mod pack_list;

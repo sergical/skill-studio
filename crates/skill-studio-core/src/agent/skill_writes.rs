@@ -308,7 +308,7 @@ pub(crate) fn run_split(
             from: from.map(|shared| names.copy_label(shared)),
             to: from.map(|shared| {
                 let mut root = shared.root.clone();
-                root.kind = RootKind::Harness(made.harness.clone());
+                root.kind = RootKind::Harness(made.harness.clone().into());
                 names.root_label(&root)
             }),
             ..Change::default()

@@ -818,10 +818,10 @@ pub(crate) fn is_parked(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> b
 
 /// [`is_parked`] for a copy from any agent's own folder.
 pub(crate) fn is_parked_from_an_agent(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> bool {
-    rt.ports.catalog.facts.iter().any(|agent| {
-        let kind = crate::identity::RootKind::Harness(agent.id.clone());
-        is_parked_from(rt, skill, scope, kind)
-    })
+    let agents = rt.ports.catalog.facts.iter();
+    agents
+        .flat_map(crate::harness::HarnessFacts::own_folders)
+        .any(|folder| is_parked_from(rt, skill, scope, crate::identity::RootKind::Harness(folder)))
 }
 
 fn is_parked_from(

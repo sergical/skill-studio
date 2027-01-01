@@ -347,9 +347,7 @@ fn switched_by_move(
     on: bool,
     open_sessions: Option<OpenSessions>,
 ) -> Option<AgentSwitched> {
-    let (RootKind::Harness(agent) | RootKind::Legacy(agent)) = kind else {
-        return None;
-    };
+    let agent = kind.owner()?;
     Some(AgentSwitched {
         agent: agent.clone(),
         plugin: None,

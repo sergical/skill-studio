@@ -574,7 +574,12 @@ fn record_split_copies(
             scope,
             skill,
             &copy.path,
-            Some(&copy.harness),
+            Some(&crate::ops::own_folder_holding(
+                rt,
+                scope,
+                &copy.harness,
+                &copy.path,
+            )),
         )?;
         if let Some(source) = &split_source {
             if let Some(row) = document
