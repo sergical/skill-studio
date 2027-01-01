@@ -100,7 +100,8 @@ const METHOD_TOOLTIPS = {
 function parseSummary(parsed: ParsedSkillSource | { error: string }): string {
   if ("error" in parsed) return parsed.error;
   if (parsed.kind === "github") {
-    return `github · ${parsed.repo}${parsed.path ? ` · ${parsed.path}` : ""}`;
+    const place = parsed.path ?? parsed.skillName;
+    return `github · ${parsed.repo}${place ? ` · ${place}` : ""}`;
   }
   if (parsed.kind === "git") return `git · ${parsed.url}`;
   return `local · ${parsed.localPath}`;
@@ -450,12 +451,15 @@ function GithubSkillPicker({
   selectedPaths,
   onSelectedPathsChange,
   isInstalled,
+  missingSkill,
 }: {
   state: ListingState & { retry: () => void };
   selectedPaths: string[];
   onSelectedPathsChange: (paths: string[]) => void;
   /** True for a skill already installed in the chosen scope: shown, never ticked. */
   isInstalled: (name: string) => boolean;
+  /** The skill the source names, when no folder in the listing has that name. */
+  missingSkill: string | null;
 }) {
   if (state.status === "idle") return null;
 
@@ -498,6 +502,12 @@ function GithubSkillPicker({
       {skills.length === 0 && (
         <p className="m-0 flex h-9 items-center text-caption text-text-tertiary">
           No SKILL.md found in this repo or path.
+        </p>
+      )}
+
+      {skills.length > 0 && missingSkill && (
+        <p className="m-0 text-caption text-text-tertiary">
+          No folder here is named {missingSkill}. Its folder can have another name.
         </p>
       )}
 
@@ -1130,14 +1140,22 @@ function useAddSkillGithubSelection(
 
   const [selection, setSelection] = useState<{
     listing: GithubSkillListing | null;
+    named: string | undefined;
     paths: string[];
-  }>({ listing: null, paths: [] });
-  // Every new listing starts with each skill not installed yet checked,
-  // without synchronizing derived state in an effect.
+  }>({ listing: null, named: undefined, paths: [] });
+  // A skills.sh link or `owner/repo@skill` names one skill but not its folder. When no folder has
+  // that name, nothing starts checked and the user picks from the list. A lone skill has no
+  // checkbox, so it always starts checked.
+  const named = "error" in parsed || parsed.path ? undefined : parsed.skillName;
+  const isNamed = (skill: GithubSkillEntry) => skill.name.toLowerCase() === named?.toLowerCase();
+  const startsChecked = (skill: GithubSkillEntry) =>
+    !isInstalled(skill.name) && (!named || listedSkills.length === 1 || isNamed(skill));
+  // Every new listing or named skill starts with each skill not installed yet checked, or only the
+  // named one, without synchronizing derived state in an effect.
   const selectedPaths =
-    selection.listing === listingState.listing
+    selection.listing === listingState.listing && selection.named === named
       ? selection.paths
-      : listedSkills.flatMap((skill) => (isInstalled(skill.name) ? [] : [skill.path]));
+      : listedSkills.flatMap((skill) => (startsChecked(skill) ? [skill.path] : []));
   const selectedPathSet = new Set(selectedPaths);
 
   // An installed skill never installs, even when the scope changed after it was checked.
@@ -1148,9 +1166,11 @@ function useAddSkillGithubSelection(
 
   return {
     listingState,
+    missingSkill: named && !listedSkills.some(isNamed) ? named : null,
     githubEntries,
     selectedPaths,
-    setSelectedPaths: (paths: string[]) => setSelection({ listing: listingState.listing, paths }),
+    setSelectedPaths: (paths: string[]) =>
+      setSelection({ listing: listingState.listing, named, paths }),
     listingBlocks,
   };
 }
@@ -1239,8 +1259,14 @@ export function AddSkillSheet({ skills }: { skills: readonly InstalledSkill[] })
 
   const isInstalled = (name: string) =>
     isInstalledIn(skills, name, scope, projectPath ?? undefined);
-  const { listingState, githubEntries, selectedPaths, setSelectedPaths, listingBlocks } =
-    useAddSkillGithubSelection(submitParsed, isInstalled);
+  const {
+    listingState,
+    missingSkill,
+    githubEntries,
+    selectedPaths,
+    setSelectedPaths,
+    listingBlocks,
+  } = useAddSkillGithubSelection(submitParsed, isInstalled);
 
   const {
     isValid,
@@ -1373,6 +1399,7 @@ export function AddSkillSheet({ skills }: { skills: readonly InstalledSkill[] })
               selectedPaths={selectedPaths}
               onSelectedPathsChange={setSelectedPaths}
               isInstalled={isInstalled}
+              missingSkill={missingSkill}
             />
 
             <MethodPicker
