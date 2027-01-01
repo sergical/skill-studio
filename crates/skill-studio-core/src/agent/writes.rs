@@ -596,21 +596,47 @@ fn remove_target<'a>(
     }
 }
 
-/// Whether parking `copy` takes only a duplicate away, by the rule of the
-/// `duplicate` call in `overview`.
-fn is_spare_copy(
+/// The refs of the copies in `passed` that `remove` refuses and that nobody
+/// would miss, by the rule of the `duplicate` call in `overview`.
+fn refused_spare_copies(
     rt: &Runtime,
     ctx: &OpContext,
     inventory: &Inventory,
-    skill: &InstalledSkillDto,
-    copy: &DeploymentDto,
-) -> bool {
-    use crate::agent::skill_facts::{extra_copy_blockers, is_needed_by_a_skill};
-    inventory.completeness == crate::dto::Completeness::Complete
-        && extra_copy_blockers(skill, &[copy], &rt.ports.catalog).is_empty()
-        && crate::ops_skill_links::skill_links_by_name(rt, ctx, inventory).is_ok_and(|found| {
-            found.unreadable.is_empty() && !is_needed_by_a_skill(&found.links, &skill.name.0)
+    passed: &[String],
+) -> Vec<String> {
+    use crate::agent::skill_facts::{duplicate_copies, extra_copy_blockers, is_needed_by_a_skill};
+    let Ok(found) = crate::ops_skill_links::skill_links_by_name(rt, ctx, inventory) else {
+        return Vec::new();
+    };
+    if inventory.completeness != crate::dto::Completeness::Complete || !found.unreadable.is_empty()
+    {
+        return Vec::new();
+    }
+    let mut refused: BTreeMap<&str, (&InstalledSkillDto, Vec<&DeploymentDto>)> = BTreeMap::new();
+    for input in passed {
+        if let Ok((skill, copy)) = crate::agent::resolve_copy(inventory, input.trim()) {
+            if crate::ops_remove::check_removable(copy).is_err() {
+                let (_, copies) = refused
+                    .entry(&skill.name.0)
+                    .or_insert_with(|| (skill, Vec::new()));
+                copies.push(copy);
+            }
+        }
+    }
+    refused
+        .into_iter()
+        .filter(|(name, (skill, copies))| {
+            let duplicates =
+                duplicate_copies(&crate::skill_health::live_copies(skill), &rt.ports.catalog);
+            copies
+                .iter()
+                .all(|copy| duplicates.iter().any(|extra| extra.id == copy.id))
+                && extra_copy_blockers(skill, copies, &rt.ports.catalog).is_empty()
+                && !is_needed_by_a_skill(&found.links, name)
         })
+        .flat_map(|(_, (_, copies))| copies)
+        .map(|copy| crate::agent::copy_ref::copy_ref(&copy.id))
+        .collect()
 }
 
 /// Removes only explicitly selected shared copies. Validate every target
@@ -650,14 +676,24 @@ pub fn remove(
             crate::ops_remove::check_removable(copy).map_err(|refused| {
                 // Names narrowed the scan, so a skill that needs this one may
                 // be missing from it.
-                if names.is_empty() && is_spare_copy(rt, ctx, inventory, skill, copy) {
-                    refused.with_fix(crate::error::FixCall::new(
-                        "park",
-                        serde_json::json!({ "skills": [crate::agent::copy_ref::copy_ref(&copy.id)] }),
-                    ))
-                } else {
-                    refused
+                if !names.is_empty() {
+                    return refused;
                 }
+                let refs = refused_spare_copies(rt, ctx, inventory, &req.skills);
+                if !refs.contains(&crate::agent::copy_ref::copy_ref(&copy.id)) {
+                    return refused;
+                }
+                let mut park = serde_json::json!({ "skills": refs });
+                if req.dry_run {
+                    park["dry_run"] = true.into();
+                }
+                CoreError::new(
+                    ErrorCode::Unsupported,
+                    "remove does not take this extra copy, but park does. The fix parks every \
+                     such copy you passed. Every agent keeps each skill through its other copy.",
+                )
+                .at(&copy.path)
+                .with_fix(crate::error::FixCall::new("park", park))
             })?;
             if targets.contains(&copy.id) {
                 return Err(CoreError::new(
