@@ -6,7 +6,8 @@ use crate::events::{
     parse_restore_backup_inverse, EventFilter, EventKind, EventRecord, EventStatus,
 };
 use crate::identity::{
-    EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
+    AgentFolder, EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName,
+    UNIVERSAL_ROOT_RELATIVE,
 };
 use crate::ops_materialize::{ImportedLink, LinkUndo};
 use crate::ports::{
@@ -251,6 +252,17 @@ fn same_place(rt: &Runtime, one: &Path, other: &Path) -> bool {
         .is_ok_and(|place| fs.canonicalize(other).is_ok_and(|other| place == other))
 }
 
+/// The folder of an agent's own at `scope` that holds the copy at `path`.
+fn own_folder_of(rt: &Runtime, scope: &RootScope, path: &Path) -> Option<AgentFolder> {
+    let folders = super::skills_folders(rt).into_iter();
+    folders
+        .filter(|(at, _, dir)| at == scope && path.parent() == Some(dir.as_path()))
+        .find_map(|(_, kind, _)| match kind {
+            RootKind::Harness(folder) => Some(folder),
+            _ => None,
+        })
+}
+
 fn split_copy_matches(
     rt: &Runtime,
     skill: &SkillName,
@@ -266,11 +278,8 @@ fn split_copy_matches(
     let Some(slot) = copy["slot"].as_str() else {
         return false;
     };
-    let Ok(agent) = crate::identity::AgentId::parse(slot) else {
-        return false;
-    };
-    crate::ops_split::split_target_root(rt, scope, &agent)
-        .is_some_and(|root| root.join(&skill.0) == path)
+    path.ends_with(&skill.0)
+        && own_folder_of(rt, scope, path).is_some_and(|folder| folder.key() == slot)
         && crate::ops_install::copy_deployment_id(
             scope,
             skill,
@@ -345,8 +354,9 @@ fn registered_split(
         if parked.is_some_and(|parked| parked.slot == *path) {
             return copy.path == *path
                 && original_parent(rt, path, since)
-                && crate::ops_split::split_target_root(rt, scope, &copy.harness)
-                    .is_some_and(|root| root.join(&origin.skill.0) == *path);
+                && path.ends_with(&origin.skill.0)
+                && own_folder_of(rt, scope, path)
+                    .is_some_and(|folder| *folder.agent() == copy.harness);
         }
         let id = crate::ops_install::copy_deployment_id(
             scope,
@@ -1372,7 +1382,7 @@ fn converted_link(
         || !fs
             .symlink_metadata(&source.join("SKILL.md"))
             .is_ok_and(|m| m.kind == FileKind::File)
-        || parked_skills_from_root(fs, &rt.scope, root, agent.as_str()).contains(name)
+        || parked_skills_from_root(fs, &rt.scope, root).contains(name)
     {
         return Ok(None);
     }

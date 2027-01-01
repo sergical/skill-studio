@@ -380,18 +380,12 @@ pub fn conversion_undo_refusal(
             return Ok(Some(independent_copy_refusal(name)));
         }
     }
-    let harness = event.payload["harness"]
-        .as_str()
-        .or_else(|| event.harness.as_ref().map(AgentId::as_str))
-        .unwrap_or_default();
-    if !harness.is_empty() {
-        let parked = parked_skills_from_root(fs, scope, &root, harness);
-        if !parked.is_empty() {
-            return Ok(Some(format!(
-                "Cannot undo the folder conversion while these skills are parked from it: {}. Unpark them first.",
-                parked.join(", ")
-            )));
-        }
+    let parked = parked_skills_from_root(fs, scope, &root);
+    if !parked.is_empty() {
+        return Ok(Some(format!(
+            "Cannot undo the folder conversion while these skills are parked from it: {}. Unpark them first.",
+            parked.join(", ")
+        )));
     }
     Ok(None)
 }
@@ -401,7 +395,6 @@ pub(crate) fn parked_skills_from_root(
     fs: &dyn ScopeFs,
     scope: &NormalizedScope,
     root: &Path,
-    harness: &str,
 ) -> Vec<String> {
     let Ok(want) = fs.canonicalize(root) else {
         return Vec::new();
@@ -411,7 +404,7 @@ pub(crate) fn parked_skills_from_root(
         .lexical
         .join(crate::identity::PARKED_ROOT_RELATIVE);
     let mut names = Vec::new();
-    for slot in parked_slots_for_harness(fs, &parked_root, harness) {
+    for slot in parked_slots(fs, &parked_root) {
         let origin_dir = slot.join(crate::park_layout::COPY_ORIGIN_DIR);
         let Ok(entries) = fs.read_dir(&origin_dir) else {
             continue;
@@ -802,10 +795,9 @@ fn plan_root(
     }
     // One park-slot walk per converted folder. Calling the per-skill check
     // inside each link loop re-read every project marker for every live link.
-    let parked: std::collections::BTreeSet<String> =
-        parked_skills_from_root(fs, &rt.scope, root, &record.harness)
-            .into_iter()
-            .collect();
+    let parked: std::collections::BTreeSet<String> = parked_skills_from_root(fs, &rt.scope, root)
+        .into_iter()
+        .collect();
     for entry in fs.read_dir(root).map_err(|e| CoreError::io(root, e))? {
         if entry.kind != FileKind::Symlink {
             continue;
@@ -846,19 +838,18 @@ fn plan_root(
     Ok(plan)
 }
 
-/// Global and every project parked slot for `harness`, regardless of which
+/// Every parked slot, global and of each project, regardless of which
 /// projects the current scope selected.
-fn parked_slots_for_harness(fs: &dyn ScopeFs, parked_root: &Path, harness: &str) -> Vec<PathBuf> {
-    let mut slots = vec![parked_root.join(harness)];
-    let projects = parked_root.join(crate::park_layout::PARKED_PROJECTS_DIR);
-    let Ok(entries) = fs.read_dir(&projects) else {
-        return slots;
+fn parked_slots(fs: &dyn ScopeFs, parked_root: &Path) -> Vec<PathBuf> {
+    let folders_in = |dir: &Path| -> Vec<PathBuf> {
+        let entries = fs.read_dir(dir).unwrap_or_default().into_iter();
+        let folders = entries.filter(|entry| entry.kind == FileKind::Dir);
+        folders.map(|entry| dir.join(&entry.name)).collect()
     };
-    for entry in entries {
-        if entry.kind == FileKind::Dir {
-            slots.push(projects.join(&entry.name).join(harness));
-        }
-    }
+    let projects = parked_root.join(crate::park_layout::PARKED_PROJECTS_DIR);
+    let mut slots = folders_in(parked_root);
+    slots.retain(|slot| *slot != projects);
+    slots.extend(folders_in(&projects).iter().flat_map(|key| folders_in(key)));
     slots
 }
 
