@@ -685,8 +685,9 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
     names_it(&answer.warnings.join(" "), "on");
     let again = agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
     names_it(&again.unchanged[0].why, "on");
-    let refused = turn_off_for_agent(&rt, &ctx(), &global).unwrap_err();
-    names_it(&refused.message, "on");
+    let again = turn_off_for_agent(&rt, &ctx(), &global).unwrap();
+    assert_eq!(again.event_id, None, "{agent}: nothing to undo");
+    assert_eq!(again.exceptions[0].file, Some(one.join(file)), "{agent}");
 
     write_in(&one, file, CLAUDE_OFF);
     let undone = writes::undo(

@@ -965,9 +965,9 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 },
             )?;
             Ran {
-                open_sessions: Some(outcome.open_sessions),
+                open_sessions: outcome.open_sessions,
                 notes: exception_notes(rt, &outcome.skill, &outcome.exceptions),
-                ..Ran::wrote(vec![outcome.event_id])
+                ..Ran::wrote(outcome.event_id.into_iter().collect())
             }
         }
         Step::Switch { switch, off } => {

@@ -24,8 +24,8 @@ use crate::ports::{OpContext, Runtime};
 impl Outcome for AgentOffCheck {}
 
 impl Outcome for AgentOffOutcome {
-    fn event_id(&self) -> Option<crate::identity::EventId> {
-        Some(self.event_id.clone())
+    fn event_id(&self) -> Option<EventId> {
+        self.event_id.clone()
     }
 }
 
@@ -273,7 +273,9 @@ pub fn switch_check(
         });
     }
     if let Some(switch) = switch_in(rt, &inventory, req, off)? {
-        let checked = match off.then(|| already_off(rt, &switch)).flatten() {
+        let already = off.then(|| already_off(rt, &switch)).flatten();
+        let already_off = already.is_some();
+        let checked = match already {
             Some(why) => Err(why),
             None => switch.check(rt, off).map_err(|error| error.message),
         };
@@ -283,7 +285,10 @@ pub fn switch_check(
         };
         return Ok(AgentOffCheck {
             exceptions,
-            refusal: why.map(|why| refusal(why, false)),
+            refusal: why.map(|why| AgentOffRefusal {
+                already_off,
+                ..refusal(why, false)
+            }),
             way: TurnOffWay::Setting,
             settings_file: Some(switch.file(rt)),
             git_tracked: switch.tracked(rt, ctx),
@@ -621,6 +626,7 @@ fn refusal(reason: impl Into<String>, off_everywhere: bool) -> AgentOffRefusal {
     AgentOffRefusal {
         reason: reason.into(),
         off_everywhere,
+        already_off: false,
     }
 }
 
@@ -632,15 +638,7 @@ fn turn_off_for_agent_body(
     ctx.checkpoint()?;
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req, true)? {
-        if let Some(why) = already_off(rt, &switch) {
-            return Err(CoreError::new(ErrorCode::Unsupported, why));
-        }
-        let (event_id, open_sessions) = switch.set(rt, ctx, true)?.ok_or_else(|| {
-            CoreError::new(
-                ErrorCode::DriftConflict,
-                "another change turned it off first",
-            )
-        })?;
+        let (event_id, open_sessions) = switch.set(rt, ctx, true)?.unzip();
         return Ok(AgentOffOutcome {
             event_id,
             deployment_id: req.deployment_id.clone(),
@@ -667,13 +665,13 @@ fn turn_off_for_agent_body(
         CoreError::new(ErrorCode::DriftConflict, "another change parked it first")
     })?;
     Ok(AgentOffOutcome {
-        event_id,
+        event_id: Some(event_id),
         deployment_id: req.deployment_id.clone(),
         skill: skill.name.clone(),
         agent: req.agent.clone(),
         settings_file: None,
         parked_path: Some(parked.parked_path),
-        open_sessions: after_folder_move(rt, &req.agent),
+        open_sessions: Some(after_folder_move(rt, &req.agent)),
         exceptions: Vec::new(),
     })
 }

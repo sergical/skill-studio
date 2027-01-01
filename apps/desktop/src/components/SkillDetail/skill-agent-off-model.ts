@@ -217,12 +217,12 @@ export function turnedOffToast(
   { agentLabel, shared }: Pick<TurnOffAction, "agentLabel" | "shared">,
   { open_sessions, settings_file, exceptions }: AgentOffOutcome,
 ): Omit<Toast, "id"> {
-  const sessions = openSessionsText(open_sessions, agentLabel, "Off");
+  const sessions = open_sessions ? openSessionsText(open_sessions, agentLabel, "Off") : "";
   if (settings_file) {
     const title = `${switchedSkillName(skillName, shared.plugin?.name)} is off for ${agentLabel}`;
     const except = exceptionsText(agentLabel, exceptions);
-    if (except) return exceptToast(title, `${except} ${sessions}`, exceptions);
-    return switchedToast(title, `${sessions} Other agents keep it.`, open_sessions);
+    if (except) return exceptToast(title, `${except} ${sessions}`.trim(), exceptions);
+    return switchedToast(title, `${sessions} Other agents keep it.`.trim(), open_sessions);
   }
   return switchedToast(
     `Parked the ${agentLabel} copy of ${skillName}`,

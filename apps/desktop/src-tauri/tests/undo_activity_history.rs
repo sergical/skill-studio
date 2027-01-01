@@ -576,7 +576,7 @@ fn activity_offers_one_restore_for_a_project_switch() {
     let store = desktop_store(&home, &data_root);
     let rows = activity(&store, &home, &data_root, Some(skill));
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].id, outcome.event_id.0);
+    assert_eq!(Some(&rows[0].id), outcome.event_id.as_ref().map(|id| &id.0));
     assert!(rows[0].restorable);
     assert!(project.join(".agents/skills").join(skill).exists());
 

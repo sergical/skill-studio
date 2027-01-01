@@ -1435,8 +1435,8 @@ pub enum OpenSessions {
 /// Result of `turn_off_for_agent`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffOutcome {
-    /// The event Activity can undo.
-    pub event_id: EventId,
+    /// The event Activity can undo. `None` when the skill was already off.
+    pub event_id: Option<EventId>,
     /// The copy that was turned off.
     pub deployment_id: DeploymentId,
     /// The skill's name.
@@ -1451,8 +1451,9 @@ pub struct AgentOffOutcome {
     /// parked.
     #[schemars(extend("x-untrusted" = true))]
     pub parked_path: Option<PathBuf>,
-    /// What the agent's sessions that are already open do now.
-    pub open_sessions: OpenSessions,
+    /// What the agent's sessions that are already open do now. `None` when
+    /// the skill was already off.
+    pub open_sessions: Option<OpenSessions>,
     /// Where the agent's settings have the skill otherwise after this.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exceptions: Vec<SkillException>,
@@ -1491,12 +1492,15 @@ pub struct AgentOffRefusal {
     pub reason: String,
     /// True when parking the copy for every agent is the way out.
     pub off_everywhere: bool,
+    /// True when the skill is already off, so there is nothing to do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_off: bool,
 }
 
 /// Result of `turn_off_check`: what to show before the user confirms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffCheck {
-    /// Set when `turn_off_for_agent` would refuse.
+    /// Set when `turn_off_for_agent` would refuse or change nothing.
     pub refusal: Option<AgentOffRefusal>,
     /// How it would turn the skill off.
     pub way: TurnOffWay,

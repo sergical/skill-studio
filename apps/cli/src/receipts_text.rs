@@ -487,30 +487,30 @@ pub(super) fn turned_off(
     view: &View<'_>,
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
-    let mut text = format!(
-        "Turned off {} for {agent}{}{}.\n",
-        outcome.skill.0,
-        project_suffix(project, view),
-        SkillException::headline(&outcome.exceptions)
-    );
-    text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
+    let skill = &outcome.skill.0;
+    let place = project_suffix(project, view);
+    let except = SkillException::headline(&outcome.exceptions);
+    let mut text = if outcome.event_id.is_some() {
+        let beyond = beyond_project(outcome.deployment_id.as_str(), in_project);
+        format!("Turned off {skill} for {agent}{place}{except}.\n{beyond}")
+    } else {
+        format!("{skill} is already off for {agent}{place}{except}.\n")
+    };
     if let Some(file) = &outcome.settings_file {
         let _ = writeln!(text, "  {}", shown(file, view));
     }
-    text.push_str(&exceptions_text(
-        &outcome.exceptions,
-        &outcome.skill.0,
-        view,
-    ));
+    text.push_str(&exceptions_text(&outcome.exceptions, skill, view));
     if let Some(path) = &outcome.parked_path {
         let _ = writeln!(text, "{agent}'s copy is parked:\n  {}", shown(path, view));
     }
-    let _ = writeln!(
-        text,
-        "{} A session that already used the skill may keep following it.",
-        open_sessions_text(&outcome.open_sessions, agent, "Off")
-    );
-    Receipt::one(text, Some(&outcome.event_id))
+    if let Some(state) = &outcome.open_sessions {
+        let _ = writeln!(
+            text,
+            "{} A session that already used the skill may keep following it.",
+            open_sessions_text(state, agent, "Off")
+        );
+    }
+    Receipt::one(text, outcome.event_id.as_ref())
 }
 
 /// `turn-off --dry-run`: what turning it off would do, then the command.
@@ -528,6 +528,9 @@ pub(super) fn turn_off_check(
     let agent = agent_name(agent);
     let beyond = beyond_project(copy, in_project);
     if let Some(refusal) = &check.refusal {
+        if refusal.already_off {
+            return format!("{}.\n", refusal.reason);
+        }
         let mut out = format!(
             "Cannot turn off {skill} for {agent} alone. {}\n",
             refusal.reason
