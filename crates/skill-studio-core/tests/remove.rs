@@ -153,7 +153,7 @@ impl ProcessSpawner for FakeNpxSpawner {
                     .iter()
                     .find(|(k, _)| k == "HERMES_HOME")
                     .map_or_else(|| cwd.join(".hermes"), |(_, v)| PathBuf::from(v));
-                // skills 1.12.2 clears Antigravity's config folder, independent of pi's home.
+                // skills 1.13.1 clears Antigravity's config folder, independent of pi's home.
                 let mut targets: Vec<PathBuf> = [
                     ".continue/skills",
                     ".snowflake/cortex/skills",
@@ -1023,7 +1023,7 @@ fn folder_bytes(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// Removing a skills.sh skill also clears Antigravity's 1.12.2 config folder.
+/// Removing a skills.sh skill also clears Antigravity's 1.13.1 config folder.
 /// Undo must restore that unscanned folder with its local notes.
 #[test]
 fn undo_after_remove_restores_antigravity_config_cleared_by_the_skills_cli() {

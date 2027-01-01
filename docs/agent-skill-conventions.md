@@ -131,7 +131,7 @@ Global Universal deployments go in `~/.agents/skills`. Project Universal deploym
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
 directly. For each selected agent with its own folder (Claude Code, and pi and Grok
 Build for native Copy and dotagents installs), a Universal install also writes into
-that folder, as skills CLI 1.12.2 does: a per-skill link to the shared copy with Link,
+that folder, as skills CLI 1.13.1 does: a per-skill link to the shared copy with Link,
 a real folder with Copy. The shared copy in `.agents/skills` is written with Link, or
 with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
 the agents you pick decide which folders get a copy.
@@ -709,7 +709,7 @@ and replace handwritten folders. Skill Studio checks the destination and
 settings again before publishing the requested skill and its entries.
 
 For skills.sh installs and moves, use the underlying repository instead of a
-`https://skills.sh/p/<pack>` page. Even with `--rename`, skills 1.12.2 can
+`https://skills.sh/p/<pack>` page. Even with `--rename`, skills 1.13.1 can
 follow a pack entry to a different skill name and replace that folder. Skill
 Studio refuses those pages before planning a move or starting an install.
 
@@ -1107,7 +1107,7 @@ The host resolves these roots in one place, `agent_home_override` in [discovery.
 | OpenCode    | Non-empty `OPENCODE_CONFIG_DIR` replaces `~/.config/opencode`; otherwise `$XDG_CONFIG_HOME/opencode` when set. Skills and `opencode.json` move with it. History databases follow `XDG_DATA_HOME` and `OPENCODE_DB` (see [Local data sources](#local-data-sources-skill-studio-reads)). | `opencode_config_dir` in `crates/skill-studio-host/src/discovery.rs`, matching upstream `packages/core/src/global.ts`.                                                                           |
 | pi          | Non-empty `PI_CODING_AGENT_DIR` replaces `~/.pi/agent`, including skills, settings and sessions. A leading `~/` expands to the home directory.                                                                                                                                         | Installed `~/.volta/tools/image/packages/@earendil-works/pi-coding-agent/lib/node_modules/@earendil-works/pi-coding-agent/dist/config.js`, `getAgentDir` and `expandTildePath`.                  |
 | Grok Build  | Non-empty `GROK_HOME` replaces `~/.grok`, including skills, hooks, config, plugins and sessions. The value is a directory path used as given.                                                                                                                                          | Grok is not installed on this machine. Checked upstream `xai-org/grok-build`, `crates/codegen/xai-dirs/src/lib.rs`, `resolve_grok_home_from`, and `crates/codegen/xai-grok-config/src/paths.rs`. |
-| skills.sh   | Non-empty `XDG_STATE_HOME` moves the global lock file to `$XDG_STATE_HOME/skills/.skill-lock.json`. Skill folders stay. Skill Studio uses that file (`lock_file::global_lock_file_path`) and starts the skills CLI with the same value, so both keep one list.                         | `skills@1.12.2`, `getSkillLockPath` in `dist/_chunks/global.mjs`, checked on 2026-12-30.                                                                                                         |
+| skills.sh   | Non-empty `XDG_STATE_HOME` moves the global lock file to `$XDG_STATE_HOME/skills/.skill-lock.json`. Skill folders stay. Skill Studio uses that file (`lock_file::global_lock_file_path`) and starts the skills CLI with the same value, so both keep one list.                         | `skills@1.13.1`, `getSkillLockPath` in `dist/_chunks/global.mjs`, checked on 2026-12-31.                                                                                                         |
 
 On macOS, an app opened from Finder or the Dock can start without shell variables. The desktop app asks the login shell for folders once at launch, along with `PATH`. The [MCP server](../apps/mcp/README.md#environment-variables) uses the same lookup on its first tool call when it has the default home and no `XDG_DATA_HOME`.
 
@@ -1115,7 +1115,7 @@ The list is `FOLDER_VARIABLES` in [tools.rs](../crates/skill-studio-host/src/too
 
 When the Mac app gets `XDG_DATA_HOME` from the login shell, Activity lists those older changes and can undo and redo frontmatter repairs and review date changes. Restoring a date preserves every other skill’s date. A global listing limit can be restored when the same personal settings file is still editable and its entire contents and backup match the saved change. An invocation change can also be undone and redone when the saved copy ID still identifies a global skill folder and every affected file and backup matches. Activity can also undo and redo global removals and updates with a verified skills.sh lock entry or Skill Studio copy record. An update needs both versions of that entry and each affected folder. Updates that replaced an agent folder with a link stay read-only in both directions. Activity can reverse a broken link repair between known global skill folders if the original target is still missing and both link states can be verified. Converted folders keep their active link settings and stay read-only for these repairs. Undo and Redo of ordinary global Park and Unpark moves keep the live copy and its edits. The original folder, parked slot and agent links must still match. A later move in either history blocks the older action even if the copy returns to the same path. A later change in the active history blocks Restore, even when the bytes still match. Other older changes stay read-only. If the read fails, it names the folder and still shows current changes.
 
-A variable that Skill Studio sets itself for an installer stays as set: `XDG_CONFIG_HOME` is always `~/.config` there (`cli_env_pins` in [skills_cli_agents.rs](../crates/skill-studio-core/src/skills_cli_agents.rs)). That does not move an install: `skills@1.12.2` and dotagents 3.5.0 put a skill for Codex or OpenCode in `~/.agents/skills`, which both agents read wherever their own folder is, and never in the agent's own folder (checked on 2026-12-30).
+A variable that Skill Studio sets itself for an installer stays as set: `XDG_CONFIG_HOME` is always `~/.config` there (`cli_env_pins` in [skills_cli_agents.rs](../crates/skill-studio-core/src/skills_cli_agents.rs)). That does not move an install: `skills@1.13.1` and dotagents 3.5.0 put a skill for Codex or OpenCode in `~/.agents/skills`, which both agents read wherever their own folder is, and never in the agent's own folder (checked on 2026-12-30).
 
 - A value the app or server inherited wins, even an empty one. The shell fills only a variable the process lacks.
 - A shell profile can print anything. Only a listed variable that the shell exports, with an absolute path, counts. When the shell does not answer in time, missing values fall back to the default folders.
@@ -1128,7 +1128,7 @@ A variable that Skill Studio sets itself for an installer stays as set: `XDG_CON
 restore at a tag, and npm sync. It uses the offline smart-HTTP git fixture in
 `tests/support/git_pack.rs`. Upstream changes overwrite local edits; unchanged
 skills keep edits, and update does not add new upstream skills. Adding with one
-selected agent defaults to copies in 1.12.2 and an update keeps them; a restore links.
+selected agent defaults to copies in 1.13.1 and an update keeps them; a restore links.
 The tests set the host-agent identity to Claude so updates target the same agent
 when run from Codex or another agent.
 
@@ -1137,23 +1137,21 @@ access. Run `cargo test --workspace --all-features -- --ignored skills_cli_contr
 The non-required `skills-cli-contract` workflow runs on pull requests and weekly.
 It also checks the app's universal/pi flags and verifies that every folder
 created by an all-agent install is covered by the removal backup table.
-skills 1.12.2 places every agent that reads `.agents/skills` there, Codex, pi, Cursor,
+skills 1.13.1 places every agent that reads `.agents/skills` there, Codex, pi, Cursor,
 OpenCode and Grok Build among them. In such an agent's own folder it deletes only a link
 to the shared copy, on a removal and on an update. A real folder there stays, so after a
 removal Skill Studio still shows it as a separate copy.
 
-What an update writes depends on how the skill was installed (`placementResolver` in the
-CLI's `update.mjs`). By link, which is a lock row without `installMode: copy` and a shared
-copy with a `SKILL.md`, 1.12.2 writes the shared copy, and Eve's copies in a project. An
-agent's separate copy in a folder of its own, such as `~/.claude/skills` or `~/.trae/skills`,
-stays as it is. By copy, or with no shared copy, it rewrites every real copy it finds in the
-agents' folders. `cli_update_targets` follows this rule, so Update asks about a separate copy,
-and backs it up, only when the CLI writes it. 1.13.0 and 1.13.1 rewrite the separate copies
-of a linked install too: under another pinned version `cli_update_targets` lists every folder
-until its rule is read again.
+An update rewrites every real copy it finds in the agents' folders, such as
+`~/.claude/skills/<name>` or `~/.trae/skills/<name>`, also when the skill was installed as
+links to the shared copy (`placementResolver` in the CLI's `update.mjs`). It leaves links
+alone. `cli_update_targets` lists these folders, so Update asks about a separate copy that
+differs from the shared one, and backs it up. 1.12.2 left the separate copies of a linked
+install alone: read this rule again when the pinned version moves.
 
 Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
-agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
+agents or lock file of a run it starts. The run also ignores the `git.minimumAge` and
+`git.verifiedOnly` settings that 1.13.0 added. Turn telemetry off with `DISABLE_TELEMETRY=1`.
 For a skill from a public GitHub repo, the CLI asks skills.sh for security audits before an
 update and refuses when it receives a critical finding. The update goes on when the service
 does not answer, or when `DISABLE_TELEMETRY` or `DO_NOT_TRACK` is set. An install passes `--yes`, which the CLI takes as agreement.

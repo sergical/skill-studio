@@ -147,6 +147,10 @@ tools keep the schema 1 envelope until later slices replace them.
   the source lines and which agents can follow each link in each project.
   An empty list of known dependents alone cannot establish that a copy
   is safe to remove.
+  `evals` gives the newest saved score per model, with and without the skill
+  (0 to 1). `same_text: false` means SKILL.md changed after the comparison.
+  Scores come from the CLI: see
+  [saving a comparison](../cli/README.md#save-the-scores-of-a-comparison).
 - `skill_lists` summarizes each agent's home budget and names the skills
   it shortens, lists by name only or leaves out. With `detail: "full"`,
   `listed_as: "hidden"` and `hidden_reason` explain exclusions such as

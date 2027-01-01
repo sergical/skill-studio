@@ -97,7 +97,7 @@ impl ProcessSpawner for FakeSkillsCli {
         };
         let cwd = spec.cwd.clone().unwrap_or_else(|| self.home.clone());
         if let Some(code) = *self.fail_auth.lock().unwrap() {
-            // skills@1.12.2 prints its diagnostic code on stdout.
+            // skills@1.13.1 prints its diagnostic code on stdout.
             return Ok(ProcessOutput {
                 status: Some(1),
                 stdout: format!("Failed to clone repository\n[{code}] Access denied.\n"),
@@ -240,8 +240,7 @@ fn installed_from_pack(home: &Path, skill: &str, hash: &str) {
     std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
 }
 
-/// Marks `skill`'s lock row as an install by copy: an update then rewrites
-/// each agent's real copy too. Without the mark it writes the shared copy alone.
+/// Marks `skill`'s lock row as an install by copy.
 fn installed_by_copy(home: &Path, skill: &str) {
     let lock = home.join(".agents/.skill-lock.json");
     let mut doc: serde_json::Value =
@@ -461,7 +460,7 @@ fn pack_add_refuses_a_page_that_can_redirect_the_install_to_another_folder() {
     let home = home("pack_add_page");
     let cli = FakeSkillsCli::new(&home);
     let rt = runtime(&home, cli.clone());
-    // skills 1.12.2 can follow a pointer from review to code-review even with --rename review.
+    // skills 1.13.1 can follow a pointer from review to code-review even with --rename review.
     let request = PackAddRequest {
         source: "https://skills.sh/p/sample".into(),
         ..add(&["review"], None, false)
@@ -622,31 +621,35 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
 }
 
 /// Flow: `skill-studio update` on a home where Claude Code has its own,
-/// edited copy of `alpha`, installed by copy, and where skills.sh knows that `bar` has local
-/// edits while dotagents also declares it beside `foo`.
+/// edited copies of `alpha`, installed by link, and `beta`, installed by copy, and where
+/// skills.sh knows that `bar` has local edits while dotagents also declares it beside `foo`.
 /// Expectation: only the clean skill updates.
 /// Failure means Update destroys a person's edits without saying so.
 #[test]
 fn pack_update_skips_a_skill_whose_update_would_replace_edits_in_another_folder() {
     let home = home("pack_update_other_edits");
     installed_from_pack(&home, "alpha", "deadbeef");
-    installed_by_copy(&home, "alpha");
+    installed_from_pack(&home, "beta", "deadbeef");
+    installed_by_copy(&home, "beta");
     installed_from_pack(&home, "bar", EDITED_TREE);
     write_skill(&home, "foo");
-    let claude = home.join(".claude/skills/alpha");
-    std::fs::create_dir_all(&claude).unwrap();
-    std::fs::write(claude.join("SKILL.md"), "---\nname: alpha\n---\nMine.\n").unwrap();
+    for name in ["alpha", "beta"] {
+        let claude = home.join(".claude/skills").join(name);
+        std::fs::create_dir_all(&claude).unwrap();
+        let mine = format!("---\nname: {name}\n---\nMine.\n");
+        std::fs::write(claude.join("SKILL.md"), mine).unwrap();
+    }
     dotagents_owns(&home, &[("foo", "other/pack"), ("bar", "other/pack")]);
     let cli = FakeSkillsCli::new(&home);
     let rt = runtime(&home, cli.clone());
 
     // Only skills.sh knows of the edit to `bar`, also when just the other
     // source updates.
-    for (source, steps) in [(None, 4), (Some("other/pack"), 2)] {
+    for (source, steps) in [(None, 5), (Some("other/pack"), 2)] {
         let skills = if source.is_some() {
             Vec::new()
         } else {
-            ["alpha", "foo", "bar"].map(String::from).to_vec()
+            ["alpha", "beta", "foo", "bar"].map(String::from).to_vec()
         };
         let request = PackUpdateRequest {
             source: source.map(String::from),

@@ -547,7 +547,12 @@ pub fn removed_dotagents_with_link(home: &Path, later: bool, linked_lock: Option
 
 pub fn assert_dotagents_saved_entries(home: &Path, later: bool, restored: bool) {
     let saved_lock = DOTAGENTS_LOCK.split_once("# exact alpha lock").unwrap().1;
-    let restored_lock = format!("{DOTAGENTS_AFTER_LOCK}# exact alpha lock{saved_lock}");
+    // Undo puts the exact file back, unless the file got another entry since.
+    let restored_lock = if later {
+        format!("{DOTAGENTS_AFTER_LOCK}# exact alpha lock{saved_lock}")
+    } else {
+        DOTAGENTS_LOCK.to_owned()
+    };
     for (name, expected) in [
         (
             "agents.toml",

@@ -8,7 +8,7 @@
 // ============================================================================
 
 import { useState } from "react";
-import { agentDisplayName, parseSkillSource, toWireParsedSkillSource } from "@skill-studio/lib";
+import { agentDisplayName, reinstallSkillSource, toWireParsedSkillSource } from "@skill-studio/lib";
 import type {
   Deployment,
   ForkRecord,
@@ -303,16 +303,12 @@ export function useLocationActions(
         return Promise.resolve(true);
       case "install-again":
         return runWithErrorToast("Couldn't reinstall", async () => {
-          const source = parseSkillSource(skill.source);
-          if ("error" in source || source.kind !== "github" || !source.repo) {
+          const source = reinstallSkillSource(skill.source, skill.name);
+          if (!source) {
             throw new Error(`Cannot reinstall ${skill.name}: no GitHub repository is recorded.`);
           }
           await addSkill({
-            source: toWireParsedSkillSource({
-              ...source,
-              path: source.path ?? skill.name,
-              skillName: skill.name,
-            }),
+            source,
             method: "skills-sh",
             scope: "global",
             destination: "universal",

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
 use serde::{de::IgnoredAny, Deserialize, Serialize};
 
 use super::{plain_dir, ScopeFs, MAX_FILE_BYTES};
@@ -17,6 +18,32 @@ pub struct Summary {
     pub estimated_cost_usd: Option<f64>,
     /// In file order. Case names may contain private text.
     pub cases: Vec<Score>,
+    /// What ran, for saving the scores. Text from the file, so never printed.
+    #[serde(skip)]
+    pub run: RunFacts,
+}
+
+/// The model, judge and start time a report states about itself.
+#[derive(Default)]
+pub struct RunFacts {
+    /// Set only when it reads like a model name.
+    pub model: Option<String>,
+    /// Set only when it reads like a model name.
+    pub judge_model: Option<String>,
+    /// When the comparison started.
+    pub started_at: Option<DateTime<Utc>>,
+    /// Agent runs with and without the skill.
+    pub runs: u32,
+}
+
+/// True for the characters model names use, such as `claude-opus-5-6[1m]`.
+/// Keeps other text out of saved scores and printed commands.
+pub fn is_model_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:/@[]".contains(c))
 }
 
 /// The recorded score and, only for comparable arms, its baseline and difference.
@@ -40,7 +67,16 @@ struct Report {
     partial: bool,
     cost_usd: Option<f64>,
     aggregates: Option<Totals>,
+    started_at: Option<String>,
+    suite: Option<Suite>,
     cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suite {
+    model_override: Option<String>,
+    judge_model: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +153,22 @@ pub fn read(fs: &dyn ScopeFs, path: &Path) -> Result<Summary, CoreError> {
         return Err(invalid());
     }
     let partial = report.partial || total > report.cases.len();
+    let (model, judge_model) = report
+        .suite
+        .map_or((None, None), |s| (s.model_override, s.judge_model));
+    let runs = report
+        .cases
+        .iter()
+        .map(|case| case.arms.with.len() + case.arms.without.len())
+        .sum::<usize>();
+    let run = RunFacts {
+        model: model.filter(|m| is_model_name(m)),
+        judge_model: judge_model.filter(|m| is_model_name(m)),
+        started_at: report.started_at.and_then(|at| at.parse().ok()),
+        runs: u32::try_from(runs).unwrap_or(u32::MAX),
+    };
     Ok(Summary {
+        run,
         partial,
         estimated_cost_usd: report.cost_usd,
         cases: report

@@ -390,6 +390,18 @@ fn apply(
                 .find_map(|list| Some((*list, Some(row_around(target, *list)?))))
         })
         .ok_or(INVALID_CURSOR)?;
+    let whole_rows;
+    let view = if inside.is_some_and(|(row, field)| {
+        repeats_parent_fields(data.pointer(list.pointer), row, field, view)
+    }) {
+        whole_rows = ViewRequest {
+            fields: Vec::new(),
+            ..view.clone()
+        };
+        &whole_rows
+    } else {
+        view
+    };
     // Keep an equal share for each later list, or its size when smaller, so
     // a long first list cannot leave the others without a row.
     let share = budget / lists.len();
@@ -516,6 +528,23 @@ fn apply(
     page.also = also;
     let cut_any = page.returned < page.total || !page.also.is_empty();
     Ok((cut_any || view.is_set()).then_some(page))
+}
+
+/// Whether `fields` is still the one from the call that gave the cursor: it
+/// names fields of `rows`, among them the continued list `name` in row `row`.
+/// The rest of that list is then shown whole. A list whose own rows have a
+/// field `name` is not one.
+fn repeats_parent_fields(rows: Option<&Value>, row: usize, name: &str, view: &ViewRequest) -> bool {
+    let Some(rows) = rows.and_then(Value::as_array) else {
+        return false;
+    };
+    let is_row_field = |field: &String| rows.iter().any(|row| row.get(field).is_some());
+    view.fields.iter().any(|field| field == name)
+        && view.fields.iter().all(is_row_field)
+        && rows
+            .get(row)
+            .and_then(|row| row.get(name)?.as_array())
+            .is_some_and(|nested| nested.iter().all(|row| row.get(name).is_none()))
 }
 
 /// The key fields of the list `name` inside a row of `list`: the declared

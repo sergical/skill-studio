@@ -1666,6 +1666,10 @@ export function installMockTauri(
                   "This source is on the list of sources reported for malware, so nothing was installed.",
               }),
             );
+          // Like the app, a path lists only the skills in that folder.
+          const folder = z.object({ path: z.string().nullish() }).parse(payload).path;
+          const listed = (name: string, path: string) =>
+            !folder || `${path}/`.startsWith(`${folder}/`) ? [{ name, path }] : [];
           const catalog = setup.githubSkills?.get(repo);
           if (catalog || repo === "getsentry/skills") {
             const names = catalog
@@ -1675,10 +1679,7 @@ export function installMockTauri(
               repo,
               git_ref: "main",
               commit: "fixture",
-              skills: names.map((name) => ({
-                name,
-                path: `skills/${name}`,
-              })),
+              skills: names.flatMap((name) => listed(name, `skills/${name}`)),
               truncated: false,
             };
           }
@@ -1686,7 +1687,7 @@ export function installMockTauri(
             repo: "anthropics/skills",
             git_ref: "main",
             commit: "fixture",
-            skills: [{ name: "frontend-design", path: "frontend-design" }],
+            skills: listed("frontend-design", "frontend-design"),
             truncated: false,
           };
         }
