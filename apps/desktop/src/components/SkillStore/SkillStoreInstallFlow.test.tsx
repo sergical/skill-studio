@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
-import { toast } from "sonner";
+import { toast, Toaster } from "sonner";
 import { SkillStoreInstallFlow } from "./SkillStoreInstallFlow";
 
 afterEach(() => {
@@ -14,7 +14,6 @@ afterEach(() => {
 });
 
 it("reports failed defaults and still starts an install with the Universal destination", async () => {
-  const errorToast = vi.spyOn(toast, "error");
   const requests: unknown[] = [];
   mockIPC(
     (command, args) => {
@@ -47,12 +46,9 @@ it("reports failed defaults and still starts an install with the Universal desti
       onInstallComplete={complete}
     />,
   );
-  await waitFor(() =>
-    expect(errorToast).toHaveBeenCalledWith(
-      "Couldn't load install defaults",
-      expect.objectContaining({ description: "Defaults unavailable" }),
-    ),
-  );
+  render(<Toaster />);
+  expect(await screen.findByText("Couldn't load install defaults")).toBeTruthy();
+  expect(await screen.findByText("Defaults unavailable")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Install" }));
   await waitFor(() => expect(requests).toHaveLength(1));
   expect(requests[0]).toEqual(
