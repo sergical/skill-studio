@@ -264,15 +264,6 @@ command = ["target/debug/skill-studio"]
 snapshot = ".gate/snapshots/cli.snap"
 extra_commands = [
   [
-    "enable",
-  ],
-  [
-    "disable",
-  ],
-  [
-    "split",
-  ],
-  [
     "capabilities",
   ],
   [

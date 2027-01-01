@@ -29,7 +29,7 @@ To see which agent uses each skill, and whether to keep it, add `--compare`:
 
 ```sh
 npx -y skill-studio@latest usage --compare
-npx -y skill-studio@latest usage --compare --skill example-review
+npx -y skill-studio@latest usage example-review --compare
 ```
 
 ## MCP

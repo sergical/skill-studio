@@ -489,7 +489,8 @@ fn shared_with(rt: &Runtime, others: &[AgentId], copy: &str, agent: &AgentId) ->
     )
 }
 
-pub(crate) fn is_shared_folder_copy(copy: &DeploymentDto) -> bool {
+/// Whether `copy` is the real copy in the shared folder, which `split` replaces.
+pub fn is_shared_folder_copy(copy: &DeploymentDto) -> bool {
     copy.root.kind == RootKind::Universal
         && copy.backing == BackingRelationship::Canonical
         && !copy.is_symlink

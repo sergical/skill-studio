@@ -9,7 +9,7 @@ Park turns a skill off for every agent by moving it out of the folders agents re
 
 ## How to get to it (user POV)
 
-- `skill-studio park <names>...`, `skill-studio unpark <names>...` (aliases `disable`, `enable`).
+- `skill-studio park <names>...`, `skill-studio unpark <names>...`.
 - Desktop: the selection bar's Park and Unpark on Home and Skills.
 
 ## Driving it with control-skill-studio

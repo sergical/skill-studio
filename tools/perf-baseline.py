@@ -64,7 +64,7 @@ def scan_counts(operation, envelope, expected):
 
 
 def measured_cli(binary, verb, home, projects, env, expected):
-    envelope = "--json=full" if verb == "history" else "--json"
+    envelope = "--json=full" if verb == "events" else "--json"
     args = [str(binary), verb, "--fixture", str(home), envelope]
     for project in projects:
         args += ["--project", project]
@@ -256,11 +256,12 @@ def build_and_run(args, target, binaries):
             env = environment(home, projects)
             metrics = {key: distribution(data.pop(key)) for key in list(data) if key.endswith("_ms")}
             outcomes = {}
-            for verb in ["scan", "doctor", "history"]:
+            # The metrics keep the names that the baseline has.
+            for name, verb in [("scan", "scan"), ("doctor", "doctor"), ("history", "events")]:
                 samples = [measured_cli(target / "skill-studio", verb, home, projects, env, count) for _ in range(args.runs)]
-                outcomes[verb] = [s[2] for s in samples]
-                metrics[f"cli_{verb}_ms"] = distribution([s[0] for s in samples])
-                metrics[f"cli_{verb}_peak_rss_bytes"] = distribution([s[1] for s in samples])
+                outcomes[name] = [s[2] for s in samples]
+                metrics[f"cli_{name}_ms"] = distribution([s[0] for s in samples])
+                metrics[f"cli_{name}_peak_rss_bytes"] = distribution([s[1] for s in samples])
             mcp_times, mcp_results = mcp_samples(target / "skill-studio", env, args.runs, count)
             metrics["mcp_scan_round_trip_ms"] = distribution(mcp_times)
             outcomes["mcp_scan"] = mcp_results

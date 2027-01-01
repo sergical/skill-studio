@@ -46,7 +46,7 @@ fn copy_and_undo_refuse_another_process_lease_then_succeed_after_release() {
     let id = scan["data"]["skills"][0]["deployments"][0]["id"]
         .as_str()
         .unwrap();
-    let copy_args = ["split", "--ref", id, "--harness", "codex"];
+    let copy_args = ["split", "--ref", id, "--agent", "codex"];
     let lease = FileLease::new(home.join(".skill-studio/leases"));
     let key = LeaseKey {
         canonical_root: home.clone(),

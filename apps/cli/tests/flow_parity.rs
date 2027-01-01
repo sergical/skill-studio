@@ -142,7 +142,7 @@ impl Fixture {
     }
     fn check_updates(&self, skills: &[&str], env: &[(String, String)]) -> Value {
         let mut args = vec!["outdated", "--detail", "full"];
-        args.extend(skills.iter().flat_map(|skill| ["--skill", skill]));
+        args.extend(skills);
         let input = json!({"skills": skills, "detail": "full"});
         self.raw_with_env(&args, "check_updates", "outdated", &input, env)
     }
@@ -557,15 +557,7 @@ done
         f.source(name, "Team instructions");
     }
     let install = |preview| {
-        let mut args = vec![
-            "pack",
-            "add",
-            "acme/team",
-            "--skill",
-            "review",
-            "--skill",
-            "triage",
-        ];
+        let mut args = vec!["pack", "add", "acme/team", "review", "triage"];
         if preview {
             args.push("--dry-run");
         }
@@ -1885,7 +1877,7 @@ fn exercise(flow: &str, surface: Surface) {
             std::fs::write(assets.join("icon.png"), [0, 255, 1]).unwrap();
             let dir = f.home.path().join("export");
             let export = |preview| {
-                let mut args = vec!["pack", "export", dir.to_str().unwrap(), "--skill", "gamma"];
+                let mut args = vec!["pack", "export", dir.to_str().unwrap(), "gamma"];
                 if preview {
                     args.push("--dry-run");
                 }
@@ -2193,12 +2185,7 @@ fn exercise(flow: &str, surface: Surface) {
                             && issue["message"].as_str().unwrap().contains("gamma")
                     })
             };
-            let detail = || {
-                warned(
-                    &["diagnose", "--skill", "wrapper"],
-                    json!({"skills":["wrapper"]}),
-                )
-            };
+            let detail = || warned(&["diagnose", "wrapper"], json!({"skills":["wrapper"]}));
             assert!(warned(&["diagnose"], json!({})));
             assert!(detail());
             write("gamma", "Now available to Claude Code.");
@@ -3176,7 +3163,6 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         &home,
         &[
             "outdated",
-            "--skill",
             "shared",
             "--detail",
             "full",

@@ -133,7 +133,7 @@ def main():
         link.symlink_to('../../.agents/skills/roundtrip')
         scan = cli(home, env, log, 'scan')
         deployment = next(d for s in scan['skills'] if s['name'] == 'roundtrip' for d in s['deployments'] if d['root']['kind']['kind'] == 'universal')
-        cli(home, env, log, 'split', '--ref', deployment['id'], '--harness', 'claude-code', '--harness', 'codex')
+        cli(home, env, log, 'split', '--ref', deployment['id'], '--agent', 'claude-code', '--agent', 'codex')
         first = cli(home, env, log, 'undo')
         assert source.is_dir() and (source / 'SKILL.md').read_bytes().endswith(b'Keep these bytes.\n')
         assert link.is_symlink() and os.readlink(link) == '../../.agents/skills/roundtrip'

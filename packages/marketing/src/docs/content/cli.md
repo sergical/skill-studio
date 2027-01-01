@@ -26,10 +26,10 @@ List your skills with their source and number of copies:
 npx skill-studio@latest scan
 ```
 
-See the path and id of each copy of one skill:
+See the path and ref of each copy of one skill:
 
 ```sh
-npx skill-studio@latest scan --skill my-skill
+npx skill-studio@latest scan my-skill
 ```
 
 Find problems, for example broken links or bad frontmatter:

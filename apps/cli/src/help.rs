@@ -30,6 +30,7 @@ const GROUPS: &[(&str, &[&str])] = &[
             "turn-on",
             "invocation",
             "fix",
+            "split",
             "remove",
             "review",
         ],
@@ -119,9 +120,6 @@ fn commands_by_group(cli: &Command) -> String {
                 command.get_name(),
                 about.unwrap_or_default()
             );
-            for alias in command.get_visible_aliases() {
-                let _ = write!(out, " [alias: {alias}]");
-            }
             out.push('\n');
         }
     }

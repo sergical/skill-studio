@@ -213,9 +213,9 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
                 "split",
                 "--ref",
                 &deployment("universal"),
-                "--harness",
+                "--agent",
                 "codex",
-                "--harness",
+                "--agent",
                 "pi",
             ],
         );

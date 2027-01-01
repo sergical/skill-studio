@@ -29,7 +29,6 @@ fn skills_cli_contract_pack_restore_installs_a_teammates_locked_skill() {
             &pack.url,
             "--ref",
             "v1",
-            "--skill",
             "a",
             "--project-path",
             seed_path,

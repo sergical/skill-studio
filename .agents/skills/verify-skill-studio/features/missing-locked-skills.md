@@ -4,7 +4,7 @@ Check whether an install ledger lists a skill whose folder is absent.
 
 ## Sub-features
 
-- `outdated` lists the skill under `missing`. `outdated --skill <name>` shows
+- `outdated` lists the skill under `missing`. `outdated <name>` shows
   `currency: "missing_on_disk"`.
 - `library --source <source>` shows `missing_on_disk: true`.
 
