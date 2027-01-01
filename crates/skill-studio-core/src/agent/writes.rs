@@ -558,7 +558,8 @@ fn is_spare_copy(
     copy: &DeploymentDto,
 ) -> bool {
     use crate::agent::skill_facts::{extra_copy_blockers, is_needed_by_a_skill};
-    extra_copy_blockers(skill, &[copy], &rt.ports.catalog).is_empty()
+    inventory.completeness == crate::dto::Completeness::Complete
+        && extra_copy_blockers(skill, &[copy], &rt.ports.catalog).is_empty()
         && crate::ops_skill_links::skill_links_by_name(rt, ctx, inventory).is_ok_and(|found| {
             found.unreadable.is_empty() && !is_needed_by_a_skill(&found.links, &skill.name.0)
         })

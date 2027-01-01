@@ -231,11 +231,12 @@ pub(crate) fn extra_copy_blockers(
     let parked: BTreeSet<_> = extra.iter().map(|copy| place(copy)).collect();
     let (gone, kept): (Vec<&DeploymentDto>, Vec<&DeploymentDto>) =
         live.iter().partition(|copy| parked.contains(&place(copy)));
+    let in_same_place = |gone: &DeploymentDto, copy: &DeploymentDto| {
+        copy.root.scope == RootScope::Global || copy.root.scope == gone.root.scope
+    };
     let keeps_a_copy = |gone: &DeploymentDto, agent: &HarnessFacts| {
-        kept.iter().any(|copy| {
-            (copy.root.scope == RootScope::Global || copy.root.scope == gone.root.scope)
-                && agent_loads_copy(copy, agent)
-        })
+        kept.iter()
+            .any(|copy| in_same_place(gone, copy) && agent_loads_copy(copy, agent))
     };
     let only_copy = gone.iter().any(|copy| {
         catalog
@@ -245,14 +246,14 @@ pub(crate) fn extra_copy_blockers(
     });
     // An extra copy with its own text is more than a duplicate. One that only
     // missed the library's last update is not.
-    let differing: BTreeSet<_> = skill_health(skill, catalog)
-        .problems
-        .into_iter()
-        .filter(|problem| problem.code == ProblemCode::CopiesDiffer)
-        .filter_map(|problem| problem.copy)
-        .collect();
+    let is_old = |copy: &DeploymentDto| copy.copy_status == Some(CopyStatus::Stale);
     let edited = |copy: &&DeploymentDto| {
-        copy.copy_status != Some(CopyStatus::Stale) && differing.contains(&copy.id)
+        !is_old(copy)
+            && kept.iter().any(|other| {
+                in_same_place(copy, other)
+                    && !is_old(other)
+                    && other.content_hash != copy.content_hash
+            })
     };
     [
         extra
