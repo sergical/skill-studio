@@ -1900,7 +1900,7 @@ pub mod golden {
     pub fn unique_temp_dir(name: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         static SWEEP: std::sync::Once = std::sync::Once::new();
-        SWEEP.call_once(delete_old_temp_dirs);
+        SWEEP.call_once(|| delete_old_temp_dirs(&std::env::temp_dir()));
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         std::env::temp_dir().join(format!(
             "{TEMP_DIR_PREFIX}{name}-{}-{n}",
@@ -1911,24 +1911,30 @@ pub mod golden {
     /// Whether `file_name` is `<prefix><test name>-<process id>-<count>`, the
     /// name [`unique_temp_dir`] gives.
     fn is_unique_temp_dir_name(file_name: &str) -> bool {
-        let number = |part: Option<&str>| {
-            part.is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        let written_by_format = |part: &str, number: Option<u64>| {
+            number.is_some_and(|number| number.to_string() == part)
         };
         file_name.strip_prefix(TEMP_DIR_PREFIX).is_some_and(|rest| {
             let mut parts = rest.rsplitn(3, '-');
-            number(parts.next())
-                && number(parts.next())
-                && parts.next().is_some_and(|name| !name.is_empty())
+            let (Some(count), Some(process), Some(name)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                return false;
+            };
+            let process_id = process.parse::<u32>().ok().filter(|id| *id != 0);
+            !name.is_empty()
+                && written_by_format(process, process_id.map(u64::from))
+                && written_by_format(count, count.parse().ok())
         })
     }
 
     /// Deletes the folders [`unique_temp_dir`] named more than two hours ago,
-    /// which is longer than any test run. It looks only at the entries of the
-    /// temp folder itself, and leaves links alone: neither the file type, the
+    /// which is longer than any test run. It looks only at the entries of
+    /// `temp_dir` itself, and leaves links alone: neither the file type, the
     /// age nor `remove_dir_all` follows one.
-    fn delete_old_temp_dirs() {
+    fn delete_old_temp_dirs(temp_dir: &Path) {
         let two_hours = std::time::Duration::from_hours(2);
-        let entries = std::fs::read_dir(std::env::temp_dir());
+        let entries = std::fs::read_dir(temp_dir);
         for entry in entries.into_iter().flatten().flatten() {
             let is_old_folder = || {
                 let metadata = entry.metadata().ok()?;
@@ -2052,6 +2058,58 @@ pub mod golden {
             .header("expected", "actual")
             .to_string();
         panic!("{label} mismatch:\n{diff}");
+    }
+
+    #[cfg(all(test, unix))]
+    mod temp_dir_sweep {
+        use super::*;
+
+        /// The sweep deletes, so it must stay inside the folders the tests made.
+        #[test]
+        fn deletes_only_old_folders_that_unique_temp_dir_named() {
+            let temp = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("kept.txt"), "kept").unwrap();
+            let long_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(3);
+            let make_old = |path: &Path| {
+                let folder = std::fs::File::open(path).unwrap();
+                folder.set_modified(long_ago).unwrap();
+            };
+            let generated = || {
+                let path = unique_temp_dir("sweep");
+                temp.path().join(path.file_name().unwrap())
+            };
+
+            let old = generated();
+            std::fs::create_dir(&old).unwrap();
+            std::os::unix::fs::symlink(outside.path(), old.join("link")).unwrap();
+            make_old(&old);
+            let new = generated();
+            std::fs::create_dir(&new).unwrap();
+            let link = generated();
+            std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+            make_old(outside.path());
+            let others = [
+                "golden-empty_home-1234-0-1",
+                "golden-home-0123-1",
+                "ss-run-1-2",
+            ]
+            .map(|name| temp.path().join(format!("skill-studio-core-{name}")));
+            for other in &others {
+                std::fs::create_dir(other).unwrap();
+                make_old(other);
+            }
+
+            delete_old_temp_dirs(temp.path());
+
+            assert!(!old.exists(), "an old test folder is still there");
+            assert!(new.exists(), "a running test lost its folder");
+            assert!(link.is_symlink(), "a link was deleted");
+            for other in &others {
+                assert!(other.exists(), "{} was deleted", other.display());
+            }
+            assert!(outside.path().join("kept.txt").exists());
+        }
     }
 }
 
