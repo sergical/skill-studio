@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { lifecycleTargetForDeployment } from "../../lib/skill-lifecycle-target";
+import { forkTargetForCopy, lifecycleTargetForDeployment } from "../../lib/skill-lifecycle-target";
 import { editableDeployments, parseYamlFrontmatterError } from "@skill-studio/lib";
 import type {
   Deployment,
@@ -127,7 +127,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     // `skillMdPath` is only set once `deployment` resolves (see above), so
     // it's non-null here.
     const forkIfNeeded = needsForkToSave
-      ? forkSkill(lifecycleTargetForDeployment(deployment!)).catch((err) => {
+      ? forkSkill(forkTargetForCopy(deployment!)).catch((err) => {
           forkFailed = true;
           addToast({
             type: "error",

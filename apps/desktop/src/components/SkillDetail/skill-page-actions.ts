@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import {
+  forkSource,
   isLiveCopy,
   lifecycleTargetForDeployment,
   lifecycleTargetForPark,
@@ -35,26 +36,9 @@ import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { gitWarningText } from "./skill-location-helpers";
-import { hasUpstreamOwner } from "./skill-location-status";
 import { removeFromSkillPage } from "../SkillList/skill-removal";
 import type { RemovalPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
-
-/**
- * The one copy `fork_selected` in `ops_fork.rs` accepts: the Global Universal folder of a skill
- * that skills.sh or dotagents installed. An agent's link to that folder is another copy, and the
- * backend refuses it. `undefined` means the skill cannot be forked, so the page shows no Fork.
- */
-function forkableFolder(skill: InstalledSkill) {
-  return skill.deployments.find(
-    (d) =>
-      d.scope === "global" &&
-      d.destination === "universal" &&
-      d.backing.kind === "canonical" &&
-      !d.plugin &&
-      hasUpstreamOwner(d),
-  );
-}
 
 type AddToast = ReturnType<typeof useAppStore.getState>["addToast"];
 
@@ -437,7 +421,7 @@ export function useSkillPageActions(
 
   const togglePark = () => runParkAction(skill, addToast, setIsParking);
 
-  const forkDeployment = forkableFolder(skill);
+  const forkDeployment = forkSource(skill);
 
   const doFork = () => {
     if (!forkDeployment) return;

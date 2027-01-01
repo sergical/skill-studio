@@ -693,10 +693,14 @@ describe("forkEditedAndUpdate", () => {
       path: "/home/u/.codex/skills/x",
     };
     expect(forkableDeployment({ deployments: [...skill.deployments, copy] })).toBeUndefined();
-    expect(
-      forkableDeployment({ deployments: [...skill.deployments, { ...copy, is_symlink: true }] })
-        ?.id,
-    ).toBe("dep:global");
+    const link: Deployment = {
+      ...copy,
+      is_symlink: true,
+      backing: { kind: "linked-to", deployment_id: "dep:global" },
+    };
+    expect(forkableDeployment({ deployments: [...skill.deployments, link] })?.id).toBe(
+      "dep:global",
+    );
   });
 
   it("fork_is_offered_only_when_it_keeps_every_edit_or_the_project_copy's_edits_are_replaced", () => {

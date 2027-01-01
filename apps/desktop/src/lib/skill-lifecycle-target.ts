@@ -812,29 +812,37 @@ export async function editedUpdateCopies(
   return new Set((await entriesWithLocalEdits(entries, checkEdits)).map((entry) => entry.key));
 }
 
+/**
+ * The one copy Fork accepts, by the rules of `ops_fork.rs`: the Global Universal folder of a skill
+ * that skills.sh or dotagents installed, while no agent or plugin has a separate global copy.
+ */
+export function forkSource(skill: Pick<InstalledSkill, "deployments">): Deployment | undefined {
+  const global = skill.deployments.filter((deployment) => deployment.scope === "global");
+  if (global.some((deployment) => deployment.backing.kind === "independent")) return undefined;
+  return global.find(
+    (deployment) =>
+      deployment.destination === "universal" &&
+      deployment.backing.kind === "canonical" &&
+      !deployment.plugin &&
+      (deployment.owner_kind === "skills-sh" ||
+        deployment.owner_kind === "dotagents" ||
+        deployment.owner_kind === "wildcard-dotagents"),
+  );
+}
+
+/** Forks the folder behind `deployment`: an agent's link is not a folder that can be forked. */
+export function forkTargetForCopy(deployment: Deployment): LifecycleTarget {
+  return deployment.backing.kind === "linked-to"
+    ? { deployment_id: deployment.backing.deployment_id }
+    : lifecycleTargetForDeployment(deployment);
+}
+
 /** The one deployment a skills.sh skill can be forked from: its Global Universal folder. */
 export function forkableDeployment(
   skill: Pick<InstalledSkill, "deployments">,
 ): Deployment | undefined {
-  if (
-    skill.deployments.some(
-      (deployment) =>
-        deployment.scope === "global" &&
-        deployment.destination === "per-harness" &&
-        !deployment.is_symlink &&
-        !deployment.plugin &&
-        deployment.backing.kind === "independent",
-    )
-  )
-    return undefined;
-  return skill.deployments.find(
-    (deployment) =>
-      deployment.scope === "global" &&
-      deployment.destination === "universal" &&
-      deployment.backing.kind === "canonical" &&
-      deployment.owner_kind === "skills-sh" &&
-      !deployment.plugin,
-  );
+  const source = forkSource(skill);
+  return source?.owner_kind === "skills-sh" ? source : undefined;
 }
 
 /** Whether a fork keeps every edit that the update of `skill` would replace. */
