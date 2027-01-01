@@ -268,21 +268,34 @@ type JsChars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 /// (invalid JS, so a quote was misread) and is dropped; an unterminated
 /// template ends the scan.
 pub(crate) fn exec_input_literals(input: &str) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = JsParts::default();
     read_js_code(&mut input.chars().peekable(), &mut out, 0);
-    out
+    out.literals
+}
+
+/// The same input without its literals and comments. Code inside a
+/// template's `${…}` stays. `None` when a template does not end.
+pub(crate) fn exec_input_code(input: &str) -> Option<String> {
+    let mut out = JsParts::default();
+    read_js_code(&mut input.chars().peekable(), &mut out, 0).then_some(out.code)
+}
+
+#[derive(Default)]
+struct JsParts {
+    literals: Vec<String>,
+    code: String,
 }
 
 /// Reads JS code, pushing each literal it passes, to the end of the input or,
 /// when `nesting > 0`, to the `}` that closes the current `${`. False when
 /// the input ended first.
-fn read_js_code(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) -> bool {
+fn read_js_code(chars: &mut JsChars, out: &mut JsParts, nesting: usize) -> bool {
     let mut braces = 0usize;
     while let Some(c) = chars.next() {
         match c {
-            '"' | '\'' => out.extend(read_js_quoted(chars, c)),
+            '"' | '\'' => out.literals.extend(read_js_quoted(chars, c)),
             '`' => match read_js_template(chars, out, nesting) {
-                Some(text) => out.push(text),
+                Some(text) => out.literals.push(text),
                 None => return false,
             },
             '/' if chars.peek() == Some(&'/') => {
@@ -296,7 +309,7 @@ fn read_js_code(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) -> b
             '{' => braces += 1,
             '}' if nesting > 0 && braces == 0 => return true,
             '}' => braces = braces.saturating_sub(1),
-            _ => {}
+            c => out.code.push(c),
         }
     }
     nesting == 0
@@ -319,8 +332,8 @@ fn read_js_quoted(chars: &mut JsChars, quote: char) -> Option<String> {
 
 /// The decoded text of a template literal whose opening backtick was just
 /// read, without the shell words that hold a `${…}`; literals inside each
-/// `${…}` go to `out`. `None` when the input ends first.
-fn read_js_template(chars: &mut JsChars, out: &mut Vec<String>, nesting: usize) -> Option<String> {
+/// `${…}`, and its code, go to `out`. `None` when the input ends first.
+fn read_js_template(chars: &mut JsChars, out: &mut JsParts, nesting: usize) -> Option<String> {
     let mut text = String::new();
     while let Some(c) = chars.next() {
         match c {
