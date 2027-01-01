@@ -165,6 +165,16 @@ pub(super) fn original_parent(rt: &Runtime, path: &Path, since: DateTime<Utc>) -
     })
 }
 
+// Whether a link in `dir` with this text leads to the skill at `place`. The text can name
+// the real folder behind a linked `~/.agents`. The skill itself may be gone for now.
+fn leads_to(fs: &dyn crate::ports::ScopeFs, dir: &Path, text: &Path, place: &Path) -> bool {
+    let named = dir.join(text);
+    let real_parent = |path: &Path| fs.canonicalize(path.parent()?).ok();
+    crate::fsops::join_lexical(dir, text) == place
+        || (named.file_name() == place.file_name()
+            && real_parent(&named).is_some_and(|real| real_parent(place) == Some(real)))
+}
+
 // Some records name the folder a skill is really in. It still belongs to
 // `root` when that global folder was already a link to it.
 pub(crate) fn in_original_root(
@@ -429,7 +439,7 @@ pub(super) fn split_restore(
                     && root == parent
                     && matches!(kind, RootKind::Harness(_) | RootKind::Legacy(_))
             })
-            || crate::fsops::join_lexical(parent, target) != shared
+            || !leads_to(fs, parent, target, &shared)
         {
             return None;
         }
@@ -657,7 +667,7 @@ fn folder_inverse(
         || count("secondary_post") != Some(copies.len())
         || links.iter().chain(&remove).any(|(link, to)| {
             link.parent()
-                .is_none_or(|dir| crate::fsops::join_lexical(dir, to) != path)
+                .is_none_or(|dir| !leads_to(fs, dir, to, &path))
         })
         || copies.iter().any(|(_, fingerprint)| {
             if post.is_some() {
@@ -1396,7 +1406,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
             }
             fs.read_link(path).ok()
         };
-        if target.is_none_or(|t| crate::fsops::join_lexical(parent, &t) != active) {
+        if target.is_none_or(|t| !leads_to(fs, parent, &t, active)) {
             return false;
         }
     }
