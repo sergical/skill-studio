@@ -31,6 +31,8 @@ export interface AgentSetup {
   name: string;
   /** Adds the server at user scope through the agent's own CLI. */
   command?: string;
+  /** What to change in `command` for a version of the agent that does not take it as it is. */
+  commandNote?: string;
   /** Set when `command` does not reach the agent's app, which has its own way in. */
   commandOnlyInTerminal?: boolean;
   /** Removes the user-scope entry, for an agent whose add refuses a name it already has. */
@@ -91,6 +93,7 @@ export const AGENT_SETUPS: readonly AgentSetup[] = [
     id: "opencode",
     name: "OpenCode",
     command: addCommand("opencode mcp add --global"),
+    commandNote: "OpenCode 1 has no `--global`: leave it out and run the rest in your home folder.",
   },
   {
     id: "pi",
@@ -159,7 +162,9 @@ export const AGENT_SETUP_PROMPT = [
           `   - ${setup.name} in the terminal: ${setup.command}`,
           `   - The ${setup.name} app: do not run that command, the app does not read it. Add the server under \`mcpServers\` in \`${setup.configFile?.path}\`.`,
         ]
-      : [`   - ${setup.name}: ${setup.command}`],
+      : [
+          `   - ${setup.name}: ${setup.command}${setup.commandNote ? ` (${setup.commandNote})` : ""}`,
+        ],
   ),
   `   For any other agent, follow ${MCP_DOCS_MARKDOWN_URL}.`,
   `2. Check my skills now, without changing anything: run \`${CLI_COMMAND_PREFIX} diagnose\` and give me a short list of the problems it found. It exits with code 1 when it finds problems; that is not a failure.`,

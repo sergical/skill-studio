@@ -178,11 +178,24 @@ pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
     {
         return Ok(());
     }
-    run(
-        spawner,
-        &commands.add,
-        &format!("{} couldn't add the server.", commands.display_name),
-    )
+    let summary = format!("{} couldn't add the server.", commands.display_name);
+    let added = run(spawner, &commands.add, &summary);
+    if added.is_err() && commands.add.program == "opencode" && opencode_is_v1(spawner, &home) {
+        let mut add = commands.add;
+        add.args.retain(|arg| arg != "--global");
+        return run(spawner, &add, &summary);
+    }
+    added
+}
+
+/// `OpenCode` 1, which `npm i -g opencode-ai` still installs, has no
+/// `--global`: from the home folder its `mcp add` writes the global config.
+/// `OpenCode` 2 without `--global` writes a project config there instead.
+fn opencode_is_v1(spawner: &dyn ProcessSpawner, home: &Path) -> bool {
+    let version = spec("opencode", &["--version"], home, ADD_TIMEOUT_MS);
+    spawner
+        .run(&version, &NeverCancel)
+        .is_ok_and(|output| output.stdout.trim().starts_with("1."))
 }
 
 #[tauri::command]
@@ -230,7 +243,11 @@ mod tests {
                 .map(|(_, stderr)| stderr);
             Ok(ProcessOutput {
                 status: Some(i32::from(failure.is_some())),
-                stdout: String::new(),
+                stdout: if command == "opencode --version" {
+                    "1.19.6\n".to_string()
+                } else {
+                    String::new()
+                },
                 stderr: failure.unwrap_or_default().to_string(),
                 timed_out: false,
             })
@@ -287,6 +304,24 @@ mod tests {
 
         assert!(connect_agent(&runtime(home.path(), recorder.clone()), "vscode").is_err());
         assert!(recorder.commands().is_empty());
+    }
+
+    /// First met by pressing Connect with the real `OpenCode` 1.19.6, which
+    /// answers `--global` with its help and exit code 1.
+    #[test]
+    fn connecting_opencode_1_adds_the_server_without_the_option_it_does_not_have() {
+        let home = tempfile::tempdir().unwrap();
+        let recorder = spawner(Some((
+            "opencode mcp add --global",
+            "opencode mcp add [name]",
+        )));
+
+        connect_agent(&runtime(home.path(), recorder.clone()), "opencode").unwrap();
+
+        assert_eq!(
+            recorder.commands().last().unwrap(),
+            "opencode mcp add skill-studio -- npx -y skill-studio@latest mcp"
+        );
     }
 
     /// First met by running each agent's real `mcp add`: Connect over an entry

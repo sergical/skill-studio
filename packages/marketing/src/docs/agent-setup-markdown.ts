@@ -31,6 +31,7 @@ function agentSection(setup: AgentSetup): string {
   if (setup.command) {
     const or = setup.commandOnlyInTerminal ? "Or connect only the terminal:" : "Or run:";
     parts.push(setup.installLink ? or : "Run:", fence("sh", setup.command));
+    if (setup.commandNote) parts.push(setup.commandNote);
   }
   if (setup.remove) {
     parts.push(
