@@ -253,8 +253,8 @@ change time when the link is made, and no program can set it back. A link made
 or replaced after the change could lead to another copy, so older changes
 through it stay read-only.
 
-A manual or automatic change, a Park or Unpark, a Split and one agent's own
-setting can belong to a project. The record names the project, and the app
+A manual or automatic change, a Park or Unpark, a Split, an Add, an update, a
+removal and one agent's own setting can belong to a project. The record names the project, and the app
 must still find it: a project that moved or is no longer known has no folders
 to check the record against, so its changes stay read-only.
 
@@ -302,8 +302,8 @@ history stopped before changing anything, a retry still needs the intact
 folder, note and links. A park that belongs to an agent turn-off has no
 separate Undo.
 
-Activity can also undo and redo a global removal or update
-with known skill folders and a saved skills.sh lock entry or Skill Studio
+Activity can also undo and redo a removal or update, global or in a project
+the app still finds, with known skill folders and a saved skills.sh lock entry or Skill Studio
 copy record. A Universal update needs both versions of the entry, the shared
 folder and every agent copy it replaced. A folder that became a link stays
 read-only in both directions because Redo cannot restore a link from a
@@ -322,12 +322,12 @@ a verified backup and both versions of its registration for the same skill,
 agent and source. Undo and Redo leave skipped copies alone. They change the
 source's folder hash only when the update recorded both lock entries.
 
-An older global skills.sh Add can be undone when the folder and agent links
+An older skills.sh Add can be undone when the folder and agent links
 started empty and the change recorded both sides of the lock entry. A local
 pack can record an empty slot on both sides. Each link fingerprint must
-match the exact relative or absolute target for this skill. A write to
-shared Add preferences stays read-only because the event saved only their
-previous values. A Redo that leaves preferences alone can still qualify.
+match the exact relative or absolute target for this skill. An Add also saved
+which agents to offer next time, without the value it wrote. Undo and Redo
+leave that choice alone.
 An earlier Undo that stored a link as a file backup has no usable Redo,
 just as in ordinary Activity.
 
@@ -335,7 +335,7 @@ Older removals saved only the global lock entry. Restore expects its slot
 to be empty and records the row for Redo. Undo of an Add and Redo of a
 removal move each folder whole into the usual quarantine so an interruption
 cannot leave half a folder.
-A fresh installer run, a project add, update or removal, fork ownership or unverified config files need
+A fresh installer run, fork ownership or unverified config files need
 information the old history cannot verify, so those rows stay read-only.
 
 The app resolves the event ID itself, locks both history folders in host order,

@@ -87,6 +87,21 @@ fn install_inverse(rt: &Runtime, row: &EventRecord) -> Option<serde_json::Value>
     Some(crate::events::with_remove_links(inverse, &links))
 }
 
+// An Add also saved which agents to offer next time, with no expected value to
+// check. Undo and Redo leave that choice as the person has it now.
+fn without_preferences<'a>(mut inverse: serde_json::Value) -> Cow<'a, serde_json::Value> {
+    if let Some(edits) = inverse["registry_undo"].as_array_mut() {
+        edits.retain(|edit| {
+            !(edit["id"].is_null()
+                && matches!(
+                    edit["key"].as_str(),
+                    Some("preferred_method" | "preferred_harnesses")
+                ))
+        });
+    }
+    Cow::Owned(inverse)
+}
+
 // Translate older records for the same drift checks and Redo as today's
 // folder changes. Leave the original history entry intact.
 pub(super) fn guarded_inverse<'a>(
@@ -95,7 +110,10 @@ pub(super) fn guarded_inverse<'a>(
 ) -> Option<Cow<'a, serde_json::Value>> {
     let inverse = row.inverse.as_ref()?;
     if row.kind() == Some(EventKind::Install) {
-        return install_inverse(rt, row).map(Cow::Owned);
+        return install_inverse(rt, row).map(without_preferences);
+    }
+    if row.kind() == Some(EventKind::Restore) && inverse["registry_undo"].is_array() {
+        return Some(without_preferences(inverse.clone()));
     }
     if inverse.get("lock_entry").is_none() {
         return Some(Cow::Borrowed(inverse));
@@ -619,7 +637,21 @@ fn folder_inverse(
         return false;
     };
     let name = &row.skill.0;
-    let home = &rt.scope.home.lexical;
+    let Some(scope) = recorded_scope(rt, origin) else {
+        return false;
+    };
+    let (base, lock_path, lock_version) = match &scope {
+        RootScope::Global => (
+            &rt.scope.home.lexical,
+            crate::lock_file::global_lock_file_path(&rt.scope),
+            3,
+        ),
+        RootScope::Project(project) => (
+            &project.0,
+            crate::lock_file::project_lock_file_path(&project.0),
+            1,
+        ),
+    };
     let update = origin.kind() == Some(EventKind::Update);
     let split = update && origin.payload["split_copies"] == true;
     let install = origin.kind() == Some(EventKind::Install);
@@ -629,12 +661,11 @@ fn folder_inverse(
         Some(EventKind::Update) if pre.is_some() && post.is_some() => ("destination", "method"),
         _ => return false,
     };
-    if origin.scope.as_deref() != Some("global")
-        || origin.project_path.is_some()
-        || row.scope.as_deref() != Some("global")
-        || row.project_path.is_some()
+    if row.scope != origin.scope
+        || row.project_path != origin.project_path
+        || (split && scope != RootScope::Global)
         || (!split && origin.payload[recorded] != inverse["path"])
-        || ((update || install) && !split && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
+        || ((update || install) && !split && path != base.join(UNIVERSAL_ROOT_RELATIVE).join(name))
         || inverse["op"] != "restore_backup"
         || path.file_name().and_then(|s| s.to_str()) != Some(name)
         || !inverse["pre_fingerprint"].is_string()
@@ -661,17 +692,15 @@ fn folder_inverse(
     {
         return false;
     }
-    let targets = crate::skills_cli_agents::cli_removal_targets(home, &RootScope::Global, name)
+    let targets = crate::skills_cli_agents::cli_removal_targets(base, &scope, name)
         .into_iter()
         .chain(crate::skills_cli_agents::cli_unlink_targets(
-            home,
-            &RootScope::Global,
-            name,
+            base, &scope, name,
         ))
         .chain(
             super::skills_folders(rt)
                 .into_iter()
-                .filter(|(scope, _, _)| *scope == RootScope::Global)
+                .filter(|(owner, _, _)| *owner == scope)
                 .map(|(_, _, root)| root.join(name)),
         )
         .collect::<HashSet<_>>();
@@ -724,12 +753,8 @@ fn folder_inverse(
             let paths = std::iter::once(&path)
                 .chain(copies.iter().map(|(p, _)| p))
                 .collect::<Vec<_>>();
-            return original_file(rt, &crate::ops_install::registry_path(home), row.ts)
-                && original_file(
-                    rt,
-                    &crate::lock_file::global_lock_file_path(&rt.scope),
-                    row.ts,
-                )
+            return original_file(rt, &crate::ops_install::registry_path(base), row.ts)
+                && original_file(rt, &lock_path, row.ts)
                 && split_update_matches(rt, origin, inverse, &paths);
         }
         if !copies.is_empty() {
@@ -755,6 +780,8 @@ fn folder_inverse(
             let Ok(locks) = crate::lock_file::LockRowUndo::from_inverse(inverse) else {
                 return false;
             };
+            // Releases up to 0.5.6 did not save the lock file entry of a project skill
+            // they removed. Undo could not put it back.
             let [lock] = locks.as_slice() else {
                 return false;
             };
@@ -767,7 +794,7 @@ fn folder_inverse(
                     let Some(edit) = install_inverse(rt, origin) else {
                         return false;
                     };
-                    Cow::Owned(edit)
+                    without_preferences(edit)
                 };
                 let (occupied, present, empty, link_key) = if post.is_some() {
                     ("post_fingerprint", "expected", "previous", "remove_links")
@@ -797,9 +824,9 @@ fn folder_inverse(
                     && lock.expected.is_some() == post.is_some()
             };
             slots_match
-                && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
+                && lock.path == lock_path
                 && original_file(rt, &lock.path, row.ts)
-                && lock.version == 3
+                && lock.version == lock_version
                 && lock.skill == *name
                 && lock
                     .previous
@@ -811,7 +838,7 @@ fn folder_inverse(
             let edit = &inverse["registry_undo"][0];
             let id = if update {
                 crate::ops_install::copy_deployment_id(
-                    &RootScope::Global,
+                    &scope,
                     &row.skill,
                     &path,
                     SkillDestination::Universal,
@@ -834,10 +861,10 @@ fn folder_inverse(
                 })
             };
             inverse["lock_row_undo"].is_null()
-                && original_file(rt, &crate::ops_install::registry_path(home), row.ts)
+                && original_file(rt, &crate::ops_install::registry_path(base), row.ts)
                 && (!update || copies.is_empty())
                 && count("registry_undo") == Some(1)
-                && edit["root"] == serde_json::json!(home)
+                && edit["root"] == serde_json::json!(base)
                 && edit["key"] == "copies"
                 && !id.is_empty()
                 && edit["id"] == id
@@ -1787,33 +1814,35 @@ pub fn previous_history_refusal(
             .filter(|edit| folder_inverse(rt, previous, &origin, row, edit))
         else {
             return Ok(Some(match origin.kind() {
-                Some(EventKind::Install) if inverse["registry_undo"].as_array().is_some_and(|a| !a.is_empty()) =>
-                    "This Add did not save enough information to restore your settings safely.",
                 Some(EventKind::Install) =>
-                    "The original global skill, installation record or agent links could not be verified.",
+                    "The original skill, installation record or agent links could not be verified.",
                 Some(EventKind::Update) if origin.payload["split_copies"] == true =>
                     "The original agent copies or their source could not be verified.",
                 Some(EventKind::Update) =>
-                    "Restoring an older update requires a global skill and a verified backup of each folder.",
+                    "Restoring an older update requires its original folders and a verified backup of each.",
+                Some(EventKind::Remove)
+                    if row.project_path.is_some()
+                        && origin.payload["owner_kind"] == "skills_sh"
+                        && inverse["lock_row_undo"].is_null() =>
+                    "This older removal did not save the skill’s skills-lock.json entry. Add the skill again instead.",
                 _ => READ_ONLY,
             }));
         };
         let split =
             origin.kind() == Some(EventKind::Update) && origin.payload["split_copies"] == true;
-        if origin.kind() == Some(EventKind::Install) || split {
-            if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
-                return Ok(Some(reason));
-            }
-            let retry =
-                history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
-            let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
-                && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
-            return Ok((!matches).then_some(if split {
-                "A copy, its backup or its registration changed since this update."
-            } else {
-                "The added skill, its agent links or its installation record changed."
-            }));
+        if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
+            return Ok(Some(reason));
         }
+        let retry = history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
+        let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
+            && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
+        return Ok((!matches).then_some(match origin.kind() {
+            Some(EventKind::Install) => {
+                "The added skill, its agent links or its installation record changed."
+            }
+            _ if split => "A copy, its backup or its registration changed since this update.",
+            _ => "The skill, its links or its installation record changed since.",
+        }));
     }
     let watch = if origin.kind() == Some(EventKind::ListingSettingChange) {
         Watch::Settings(&inverse["path"])
