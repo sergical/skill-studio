@@ -178,7 +178,7 @@ describe("buildInstalledSkillSourceLedgerModel", () => {
     );
 
     expect(manual.lifecycleOwner).toBe("Manual");
-    expect(manual.lifecycleManagement).toBe("Read-only");
+    expect(manual.lifecycleManagement).toBe("Yours");
     expect(ambiguous.lifecycleOwner).toBe("Ambiguous");
     expect(ambiguous.lifecycleManagement).toBe("Read-only");
   });

@@ -8895,31 +8895,6 @@ pub(crate) fn find_all_links<'a>(
         .collect()
 }
 
-/// Per-harness symlinks that resolve to `target`'s folder but scan as
-/// `Independent`, because the folder is an agent's own
-/// (`~/.claude/skills/foo -> ~/.codex/skills/foo`), not the Universal root.
-/// [`find_all_links`] only sees links into the Universal root.
-fn find_independent_links<'a>(
-    skill: &'a InstalledSkillDto,
-    target: &DeploymentDto,
-    fs: &dyn ScopeFs,
-) -> Vec<&'a DeploymentDto> {
-    let Ok(canonical_target) = fs.canonicalize(&target.path) else {
-        return Vec::new();
-    };
-    skill
-        .deployments
-        .iter()
-        .filter(|d| {
-            d.id != target.id
-                && d.is_symlink
-                && d.backing == BackingRelationship::Independent
-                && !d.shared_via_whole_dir_link
-                && d.link_target.as_deref() == Some(canonical_target.as_path())
-        })
-        .collect()
-}
-
 pub use crate::extras::extras;
 pub use crate::ops_discard::discard;
 pub use crate::ops_doctor::doctor;
@@ -9847,13 +9822,16 @@ pub(crate) fn links_into(
     skill: &InstalledSkillDto,
     deployment: &DeploymentDto,
 ) -> Vec<PathBuf> {
-    // The scan can be older than this item: a batch scans once. Only a link
-    // that still leads to this folder comes down.
-    let here = fs.canonicalize(&deployment.path).ok();
-    find_all_links(skill, &deployment.path, fs)
-        .into_iter()
-        .chain(find_independent_links(skill, deployment, fs))
-        .filter(|d| fs.canonicalize(&d.path).ok() == here)
+    // Read now, because the scan can be older than this item: a batch scans
+    // once. A link counts from any skills folder, the shared one included.
+    let Ok(here) = fs.canonicalize(&deployment.path) else {
+        return Vec::new();
+    };
+    skill
+        .deployments
+        .iter()
+        .filter(|d| d.id != deployment.id && d.is_symlink && !d.shared_via_whole_dir_link)
+        .filter(|d| fs.canonicalize(&d.path).is_ok_and(|target| target == here))
         .map(|d| d.path.clone())
         .collect()
 }

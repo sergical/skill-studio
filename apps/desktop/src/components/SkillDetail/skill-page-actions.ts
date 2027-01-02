@@ -128,15 +128,18 @@ function parkForEveryAgentApi(): ParkForEveryAgentApi {
   return { parkSkills, unparkSkills, parkCheck, ask, rescan: rescanAfterWrite };
 }
 
+/** The warning for a folder in a project, when git tracks it or the check fails. */
+const projectGitWarning = (folder: Deployment, check: GitCheck, doing: string) =>
+  check({ deployment_id: folder.id }).then(
+    (answer) => gitWarningText(answer.git_tracked, doing),
+    () => gitWarningText(null, doing),
+  );
+
 /** The confirm text for parking project folders, with the git warning for each tracked one. */
 async function projectParkMessage(folders: Deployment[], check: GitCheck): Promise<string> {
   const lines = await Promise.all(
     folders.map(async (folder) => {
-      const gitTracked = await check({ deployment_id: folder.id }).then(
-        (answer) => answer.git_tracked,
-        () => null,
-      );
-      const warning = gitWarningText(gitTracked, "parking");
+      const warning = await projectGitWarning(folder, check, "parking");
       return warning
         ? `${homeRelativePath(folder.path)}\n${warning}`
         : homeRelativePath(folder.path);
@@ -468,7 +471,10 @@ export function useSkillPageActions(
     );
 
   const doRemove = async (choice: SkillRemovalChoice) => {
-    const confirmed = await ask(choice.confirmMessage, {
+    const [folder] = choice.selection.projectPath ? choice.preview.managedDeployments : [];
+    const { parkCheck } = useAppStore.getState();
+    const warning = folder && (await projectGitWarning(folder, parkCheck, "removing"));
+    const confirmed = await ask([choice.confirmMessage, warning].filter(Boolean).join("\n\n"), {
       title: choice.confirmTitle,
       kind: "warning",
       okLabel: choice.label,

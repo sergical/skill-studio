@@ -177,10 +177,10 @@ wrote it, copied it there or cloned it. Remove takes it from the shared folder a
 agent's own folder, global or project (`check_removable` in `ops_remove.rs`). It moves the
 folder to the quarantine in `~/.agents/skills`, also for a project, so the repository gets no
 new files. Undo brings the folder back with its bytes, modes, dates and the links into it.
-When git tracks the folder, the app says so before it removes it.
+When git tracks a folder in a project, the skill's page says so before it removes it.
 
-Remove refuses a link that stands alone, a skill in a skills folder that is itself a link, a
-plugin's skill, a dotagents wildcard's skill and a parked copy. A parked copy is turned on
+Remove refuses a link that stands alone, a skill in an agent's skills folder that is itself a
+link, a plugin's skill, a dotagents wildcard's skill and a parked copy. A parked copy is turned on
 first.
 
 Per harness never writes `.agents/skills` and never creates links back to Universal.

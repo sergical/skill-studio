@@ -23,21 +23,27 @@ import {
   AlertDialogTitle,
   Button,
 } from "@skill-studio/ui";
-import type { InstalledSkill } from "@skill-studio/lib";
+import { homeRelativePath, isProjectScope } from "@skill-studio/lib";
+import type { InstalledSkill, SkillListFilterScope } from "@skill-studio/lib";
 import { PackExportDialog } from "../Packs/PackExportDialog";
 import { INVOCATION_POLICY_OPTIONS } from "../SkillDetail/skill-location-status";
 import { MenuControl, MenuItem } from "../ui/MenuControl";
 import { TooltipControl } from "../ui/TooltipControl";
-import { bulkDisabledReason, describeSkipped, planBulkAction } from "./skill-bulk-actions";
+import {
+  bulkDisabledReason,
+  describeSkipped,
+  listedRemovals,
+  planBulkAction,
+} from "./skill-bulk-actions";
 import { rowState } from "./skill-row-state";
 import type { BulkAction } from "./skill-bulk-actions";
 import { UpdateOverwritesEditsDialog } from "../SkillDetail/UpdateOverwritesEditsDialog";
 import { useSkillBulkActions } from "./useSkillBulkActions";
 
 interface SkillListSelectionBarProps {
-  /** The project Pack takes each skill's copy from: the project the owning list is scoped to,
-   * or null for the home folder. */
-  packProjectPath: string | null;
+  /** What the owning list shows. Remove takes only the copies in it, and Pack takes each skill's
+   * copy from its project, or else from the home folder. */
+  scope: SkillListFilterScope;
   /** The skills whose rows are checked, in list order. */
   selectedSkills: InstalledSkill[];
   /** The skill with its plugin copies, which its row leaves out. */
@@ -98,7 +104,7 @@ export function SkillListSelectionBar({
   onActionFinished,
   onAct,
   onOpen,
-  packProjectPath,
+  scope,
 }: SkillListSelectionBarProps) {
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [packing, setPacking] = useState<{
@@ -114,7 +120,7 @@ export function SkillListSelectionBar({
     setPacking({
       skills: selectedSkills.map((skill) => skill.name),
       dir,
-      projectPath: packProjectPath,
+      projectPath: isProjectScope(scope) ? scope.project : null,
     });
   };
   const { running, progress, run, updatePrompt } = useSkillBulkActions(
@@ -128,7 +134,8 @@ export function SkillListSelectionBar({
   const invocationAction: BulkAction = { kind: "invocation", policy: "both" };
   const invocationPlan = planBulkAction(selectedSkills, invocationAction);
   const updatePlan = planBulkAction(selectedSkills, { kind: "update" });
-  const removePlan = planBulkAction(selectedSkills, { kind: "remove" });
+  const removeAction: BulkAction = { kind: "remove", scope };
+  const removePlan = planBulkAction(selectedSkills, removeAction);
 
   const invocationDisabled = bulkDisabledReason(invocationAction, invocationPlan);
   const showPark = parkPlan.applicable.length > 0 || unparkPlan.applicable.length === 0;
@@ -140,7 +147,7 @@ export function SkillListSelectionBar({
 
   const handleConfirmRemove = () => {
     setConfirmingRemove(false);
-    void run({ kind: "remove" }, selectedSkills);
+    void run(removeAction, selectedSkills);
   };
 
   return (
@@ -242,7 +249,7 @@ export function SkillListSelectionBar({
         </BarButton>
         <BarButton
           running={running}
-          disabledReason={bulkDisabledReason({ kind: "remove" }, removePlan)}
+          disabledReason={bulkDisabledReason(removeAction, removePlan)}
           onClick={() => setConfirmingRemove(true)}
           className="rounded-sm px-2 text-error"
         >
@@ -288,13 +295,22 @@ export function SkillListSelectionBar({
               {removePlan.applicable.length === 1 ? "" : "s"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This removes each skill's folders and the links to them. Separate copies elsewhere
-              stay. You can undo this.
+              This removes these folders and the links to them. Separate copies elsewhere stay. You
+              can undo this.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <ul className="m-0 max-h-48 list-none overflow-y-auto p-0 text-small text-text-primary">
             {removePlan.applicable.map((skill) => (
-              <li key={skill.name}>{skill.name}</li>
+              <li key={skill.name}>
+                {skill.name}
+                {listedRemovals(skill, scope)
+                  .flatMap(({ preview }) => preview.managedDeployments)
+                  .map(({ id, path }) => (
+                    <span key={id} className="block break-all text-text-tertiary">
+                      {homeRelativePath(path)}
+                    </span>
+                  ))}
+              </li>
             ))}
           </ul>
           {removePlan.skipped.length > 0 && (

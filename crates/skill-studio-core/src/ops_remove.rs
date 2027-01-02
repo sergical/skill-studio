@@ -848,10 +848,13 @@ pub(crate) fn remove_in_session(
 }
 
 /// `remove` takes a real folder in the shared folder or an agent's own folder,
-/// also one the user put there, unless someone else manages it: a plugin, a dotagents wildcard, or two
-/// installers at once. A copy that Split made from a skills.sh skill keeps
-/// that skill's owner id: its lock row speaks for all the split copies, so it
-/// stays. A parked copy has to be turned on first.
+/// also one the user put there, unless someone else manages it: a plugin, a
+/// dotagents wildcard, or two installers at once. The shared folder may itself
+/// be a link, as into a dotfiles repository: its skills live nowhere else for
+/// the agents, and Undo puts them back there. A copy that Split made from a
+/// skills.sh skill keeps that skill's owner id: its lock row speaks for all the
+/// split copies, so it stays. Once the user edits it, it is their own. A parked
+/// copy has to be turned on first.
 pub(crate) fn check_removable(deployment: &DeploymentDto) -> Result<(), CoreError> {
     let refuse =
         |message: &str| Err(CoreError::new(ErrorCode::Unsupported, message).at(&deployment.path));

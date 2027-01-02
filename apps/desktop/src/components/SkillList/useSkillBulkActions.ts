@@ -18,7 +18,6 @@ import {
   namedEditLosses,
   partitionForkableSkills,
   recordCheckedFolders,
-  skillRemovalChoices,
   skipReportedUpdates,
   skillsWithLocalEdits,
 } from "../../lib/skill-lifecycle-target";
@@ -32,6 +31,7 @@ import {
   bulkProgressLabel,
   bulkRowPastTense,
   bulkUpdateProgressLabel,
+  listedRemovals,
   planBulkAction,
   withoutRunningRows,
 } from "./skill-bulk-actions";
@@ -154,7 +154,8 @@ export function useSkillBulkActions(
     if (plan.applicable.length === 0) return;
     if (action.kind === "remove") {
       onFinished(false);
-      await removeSkillsBehindPage(plan, skillRemovalChoices, readerSkill);
+      const { scope } = action;
+      await removeSkillsBehindPage(plan, (skill) => listedRemovals(skill, scope), readerSkill);
       return;
     }
     if (action.kind === "update") {

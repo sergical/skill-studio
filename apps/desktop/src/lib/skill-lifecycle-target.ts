@@ -298,7 +298,7 @@ export function lifecycleTargetForDeployment(deployment: Deployment): LifecycleT
 }
 
 /** A real folder that no installer knows: the user wrote it, copied it there or cloned it. */
-function isPlacedByUser(deployment: Deployment): boolean {
+export function isPlacedByUser(deployment: Deployment): boolean {
   return (
     (deployment.owner_kind === "manual" || deployment.owner_kind === "in-repo") &&
     !deployment.plugin &&

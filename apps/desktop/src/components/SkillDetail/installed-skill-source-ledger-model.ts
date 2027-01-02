@@ -3,6 +3,7 @@
 // Derives source and lifecycle facts without exposing deployment locations.
 // ============================================================================
 
+import { isPlacedByUser } from "../../lib/skill-lifecycle-target";
 import { formatBytes, formatTokens, pluginSourceLabel } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill, LifecycleOwnerKind, PluginInfo } from "@skill-studio/lib";
 
@@ -10,7 +11,7 @@ import type { Deployment, InstalledSkill, LifecycleOwnerKind, PluginInfo } from 
 interface InstalledSkillSourceLedgerModel {
   source: string;
   lifecycleOwner: string;
-  lifecycleManagement: "Managed" | "Read-only" | "Mixed" | "Unknown";
+  lifecycleManagement: "Managed" | "Yours" | "Read-only" | "Mixed" | "Unknown";
   installed: string;
   lastModified?: string;
   updateState: string;
@@ -97,6 +98,7 @@ function lifecycleManagementLabel(
 ): InstalledSkillSourceLedgerModel["lifecycleManagement"] {
   if (deployments.length === 0) return "Unknown";
   const resolvedDeployments = effectiveDeployments(deployments);
+  if (resolvedDeployments.every(isPlacedByUser)) return "Yours";
   const hasMutable = resolvedDeployments.some((deployment) => deployment.mutability === "mutable");
   const hasReadOnly = resolvedDeployments.some(
     (deployment) => deployment.mutability === "read-only",
