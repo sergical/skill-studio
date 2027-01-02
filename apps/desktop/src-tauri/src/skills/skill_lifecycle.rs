@@ -304,7 +304,8 @@ fn require_mutable_target(deployment: &Deployment, action: &str) -> Result<(), E
 }
 
 /// Every deployment sharing `owner_id` in the current snapshot, including
-/// read-only dependent links that an owner-wide action can clean up.
+/// read-only dependent links that an owner-wide action can clean up. A
+/// parked copy keeps its owner id, but the owner's CLI never touches it.
 pub fn preview_owner_deployments(
     snapshot: &SkillSnapshot,
     owner_id: &str,
@@ -321,7 +322,7 @@ pub fn preview_owner_deployments(
             continue;
         }
         for dep in &skill.deployments {
-            if dep.owner_id.as_deref() != Some(owner_id) {
+            if dep.owner_id.as_deref() != Some(owner_id) || dep.scope == "parked" {
                 continue;
             }
             out.push(AffectedDeployment {
