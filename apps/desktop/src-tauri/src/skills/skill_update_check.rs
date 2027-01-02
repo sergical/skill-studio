@@ -1387,28 +1387,31 @@ pub fn clear_owners_after_update(
 /// Start the background loop on its own thread: waits `INITIAL_DELAY`, checks,
 /// sleeps `UPDATE_CHECK_INTERVAL`, repeats for the app's lifetime.
 pub fn spawn_update_check_loop(app: AppHandle) {
-    let state = UpdateCheckState::default();
-    app.manage(state.clone());
+    app.manage(UpdateCheckState::default());
 
     std::thread::spawn(move || {
         std::thread::sleep(INITIAL_DELAY);
         loop {
-            let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
-            let started = std::time::Instant::now();
-            if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
-                "check_skill_updates_now",
-                || check_now(&app, &state, &refresh_state),
-            ) {
-                crate::timing_log::record_local_background_failure(
-                    &app,
-                    "check_skill_updates_now",
-                    started.elapsed().as_millis() as u64,
-                    &e,
-                );
-            }
+            check_in_background(&app);
             std::thread::sleep(UPDATE_CHECK_INTERVAL);
         }
     });
+}
+
+/// One check that no one asked for and waits on.
+pub fn check_in_background(app: &AppHandle) {
+    let started = std::time::Instant::now();
+    if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
+        "check_skill_updates_now",
+        || check_now(app, &app.state::<UpdateCheckState>(), &app.state()),
+    ) {
+        crate::timing_log::record_local_background_failure(
+            app,
+            "check_skill_updates_now",
+            started.elapsed().as_millis() as u64,
+            &e,
+        );
+    }
 }
 
 #[cfg(test)]

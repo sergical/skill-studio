@@ -18,7 +18,7 @@ use super::skill_dto::{BulkTargetResult, Deployment, LifecycleTarget, SkillEvent
 use super::skill_path_validation::validate_skill_dir_name;
 use super::skill_refresh::{self, SkillRefreshState, SkillSnapshot};
 use skill_studio_core::dto::{RestoreCapability, RestoreOutcome};
-use skill_studio_core::events::{EventFilter, EventRecord};
+use skill_studio_core::events::{EventFilter, EventKind, EventRecord};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::ports::{HistoryAccess, HistoryStore, Runtime};
 use tauri::Manager;
@@ -602,11 +602,38 @@ pub async fn restore_skill_event(
             let outcome = core_restore_event_at(&home, &data_root, &app_data, &event_id, force)?;
             if !outcome.already_restored {
                 skill_refresh::request_snapshot_rebuild(&app);
+                check_updates_after_undo(&app, vec![event_id]);
             }
             Ok(outcome)
         },
     )
     .await
+}
+
+/// An update records its skill as current. After its Undo an older version is
+/// there, so check again now and offer the update, not at the next check hours
+/// later. The same goes for a Redo, which installs the newer one again.
+fn check_updates_after_undo(app: &tauri::AppHandle, event_ids: Vec<String>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let moved_version = |rt: &Runtime| {
+            let store = rt
+                .ports
+                .history
+                .open(&rt.scope, HistoryAccess::ReadIfExists)
+                .ok()??;
+            Some(event_ids.iter().any(|id| {
+                let row = store.get(&EventId(id.clone())).ok().flatten();
+                let kind = row.and_then(|row| row.kind());
+                matches!(kind, Some(EventKind::Update | EventKind::Restore))
+            }))
+        };
+        if super::core_runtime::build_runtime_write()
+            .is_ok_and(|rt| moved_version(&rt) == Some(true))
+        {
+            super::skill_update_check::check_in_background(&app);
+        }
+    });
 }
 
 /// Undoes each event a toast names, with one runtime and one targeted list
@@ -702,6 +729,7 @@ pub async fn restore_skill_events(
             let (results, names) =
                 restore_events_with_runtime(&home, &data_root, &app_data, &event_ids)?;
             super::skill_park::emit_snapshot_for_names(&app, "restore_skill_events", names);
+            check_updates_after_undo(&app, event_ids);
             Ok(results)
         },
     )
