@@ -482,6 +482,11 @@ pub struct EventFilter {
     pub limit: u32,
     /// Only rows whose id sorts before this one (older), for paging.
     pub after: Option<EventId>,
+    /// Leave out rows that succeeded and [changed nothing](EventRecord::changed_nothing),
+    /// such as an update of a skill that was current: what a person reads as
+    /// history says only what changed.
+    #[serde(default)]
+    pub changes_only: bool,
 }
 
 /// The date of one file or folder in a backed-up folder.

@@ -6322,6 +6322,7 @@ fn list_events_body(
             req.limit
         },
         after: req.after.clone(),
+        changes_only: true,
     };
     let rows = store.list(&filter)?;
     let capabilities = crate::ops_undo_move::undo_capabilities(
@@ -10889,6 +10890,7 @@ fn find_active_park_row(
             skill: Some(skill.clone()),
             limit: DEFAULT_EVENT_LIMIT,
             after: after.clone(),
+            changes_only: false,
         })?;
         let Some(last) = page.last() else {
             return Ok(None);

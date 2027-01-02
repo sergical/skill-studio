@@ -1839,6 +1839,10 @@ pub struct UpdateOutcome {
     /// A source or revision correction is undoable even with identical files.
     #[serde(skip)]
     pub ledger_changed: bool,
+    /// The installed version was the newest, so the update wrote nothing and
+    /// its event has nothing to undo.
+    #[serde(skip)]
+    pub wrote_nothing: bool,
 }
 
 impl UpdateOutcome {

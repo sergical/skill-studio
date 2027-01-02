@@ -904,6 +904,7 @@ pub trait HistoryStore: Send {
                 skill: None,
                 limit: PAGE,
                 after,
+                changes_only: false,
             })?;
             let full = page.len() as u32 == PAGE;
             after = page.last().map(|row| row.id.clone());

@@ -2381,6 +2381,18 @@ esac
             assert_eq!(planned["changed"], answer["changed"]);
             assert_eq!(changed.len(), skills.len(), "{answer}");
             assert_eq!(updated(), [true, all], "{answer}");
+            // A second update finds nothing new. History then has no row for
+            // it, and the first update can still be undone.
+            // The installer dates the lock row anew all the same.
+            std::fs::write(
+                &npx,
+                "#!/bin/sh\nlock=\"$HOME/.agents/.skill-lock.json\"\nrows=$(/usr/bin/sed s/2024-01/2025-01/g \"$lock\")\necho \"$rows\" > \"$lock\"\n",
+            )
+            .unwrap();
+            let events = f.events();
+            let again = f.raw_with_env(&args, "update", "update", &request, &env);
+            assert_eq!(again["changed"], json!([]), "{again}");
+            assert_eq!(f.events(), events, "{again}");
             let undone = f.undo(&answer);
             for name in skills {
                 assert!(changed.iter().any(|row| row["skill"] == name), "{answer}");

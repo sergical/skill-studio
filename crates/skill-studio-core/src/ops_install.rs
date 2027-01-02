@@ -1764,6 +1764,7 @@ fn last_install_at(
         skill: Some(name.clone()),
         limit: 32,
         after: None,
+        changes_only: false,
     };
     loop {
         let rows = store.list(&filter)?;

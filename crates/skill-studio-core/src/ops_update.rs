@@ -1235,6 +1235,7 @@ fn finish_update(
         tree_hash_before,
         tree_hash_after,
         ledger_changed,
+        wrote_nothing: req.method != InstallMethod::Copy && published == 0 && !ledger_changed,
     })
 }
 

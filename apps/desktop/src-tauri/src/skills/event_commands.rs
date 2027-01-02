@@ -209,6 +209,7 @@ pub fn activity_at(
         skill: skill.map(|name| SkillName(name.to_owned())),
         limit: u32::try_from(limit).unwrap_or(u32::MAX),
         after: None,
+        changes_only: true,
     };
     // Finding every project is slow, so only a row that needs them pays for it.
     let full = std::cell::OnceCell::<Result<Runtime, String>>::new();

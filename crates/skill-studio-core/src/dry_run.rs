@@ -417,6 +417,9 @@ impl HistoryStore for DryRunStore {
                 .as_ref()
                 .is_none_or(|skill| row.skill == *skill)
                 && filter.after.as_ref().is_none_or(|after| row.id.0 < after.0)
+                && !(filter.changes_only
+                    && row.status == EventStatus::Done
+                    && row.changed_nothing())
         });
         rows.reverse();
         rows.truncate(filter.limit as usize);

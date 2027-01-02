@@ -2062,6 +2062,7 @@ fn newer_change(
                     skill: None,
                     limit: 64,
                     after: window.last().map(|(r, _)| r.id.clone()),
+                    changes_only: false,
                 })?;
                 if rows.is_empty() {
                     break;

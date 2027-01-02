@@ -249,6 +249,7 @@ mod tests {
                             tree_hash_before: "a".to_string(),
                             tree_hash_after: "b".to_string(),
                             ledger_changed: false,
+                            wrote_nothing: false,
                         }),
                     });
                 }
