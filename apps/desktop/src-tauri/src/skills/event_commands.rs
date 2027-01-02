@@ -532,9 +532,18 @@ fn core_restore_event_at(
             skill_studio_core::ops::restore_previous_history(old, &rt, ctx, &request)
         });
     }
-    core_restore_in(&rt, event_id, force, |rt, ctx, request| {
+    let outcome = core_restore_in(&rt, event_id, force, |rt, ctx, request| {
         skill_studio_core::ops::restore_event(rt, ctx, &request)
-    })
+    })?;
+    // The next check for updates saves the same, so a failure only waits.
+    if let Err(error) = super::skill_update_check::save_installed_after_undo(
+        &rt,
+        app_data,
+        &outcome.reverted_event_id,
+    ) {
+        eprintln!("[undo] saving the installed version failed: {error}");
+    }
+    Ok(outcome)
 }
 
 /// Runs `restore`, one of the core's two undo operations, on one event with a

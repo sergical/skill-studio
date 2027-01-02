@@ -21,10 +21,13 @@ use chrono::Utc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::dto::ScanRequest;
+use skill_studio_core::events::{EventKind, EventRecord};
 use skill_studio_core::identity::CorrelationId;
-use skill_studio_core::identity::{OwnerId, SourceKind};
+use skill_studio_core::identity::{EventId, OwnerId, SourceKind};
 use skill_studio_core::ops::OwnerCurrency;
-use skill_studio_core::ports::OpContext;
+use skill_studio_core::ports::{HistoryAccess, HistoryStore, OpContext, Runtime};
+use skill_studio_core::{CoreError, ErrorCode};
+use skill_studio_host::NoGhLookup;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::skill_dto::InstallScope;
@@ -1382,6 +1385,92 @@ pub fn clear_owners_after_update(
         write_store(app_data, &store)?;
     }
     Ok(())
+}
+
+/// An update saves its copy as current. Undo brings the older version back, so
+/// save that one as installed: next to the newest from the last check it is an
+/// update again, with no request to GitHub. Undo of that Undo brings the newer
+/// one back, and the copy is current again.
+pub fn save_installed_after_undo(
+    rt: &Runtime,
+    app_data: &Path,
+    undone: &EventId,
+) -> Result<(), CoreError> {
+    let history = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?;
+    let Some((update, newer_is_back)) = history
+        .map(|rows| undone_update(rows.as_ref(), undone))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(());
+    };
+    let project = update
+        .project_path
+        .map(|p| p.to_string_lossy().into_owned());
+    let is_its_copy = |owner: &str| {
+        super::skill_ownership::parse_owner_id(owner)
+            .is_some_and(|id| id.name == update.skill.0 && id.project_path == project)
+    };
+    let mut installed = BTreeMap::new();
+    if !newer_is_back {
+        let request = ScanRequest {
+            skills: vec![update.skill.clone()],
+            ..ScanRequest::default()
+        };
+        installed = skill_studio_core::ops::outdated_by_owner(
+            rt,
+            &update_check_context(),
+            &request,
+            &NoGhLookup,
+            &NoGhLookup,
+        )?;
+    }
+
+    let _edit = lock_store_edits();
+    let mut store = read_update_check_store(app_data);
+    let mut changed = false;
+    for (owner, saved) in &mut store.owners {
+        if !is_its_copy(owner) {
+            continue;
+        }
+        let now = if newer_is_back {
+            saved.latest_commit.clone()
+        } else {
+            let found = installed.iter().find(|(id, _)| id.as_str() == owner);
+            found.and_then(|(_, copy)| copy.record.installed_commit.clone())
+        };
+        if now.is_some() && saved.installed_commit != now {
+            saved.installed_commit = now;
+            changed = true;
+        }
+    }
+    if changed {
+        write_store(app_data, &store).map_err(|e| CoreError::new(ErrorCode::Io, e))?;
+    }
+    Ok(())
+}
+
+/// The update that `undone` leads back to through Undos of Undos, and whether
+/// undoing `undone` brought its newer version back. `None` for other changes.
+fn undone_update(
+    history: &dyn HistoryStore,
+    undone: &EventId,
+) -> Result<Option<(EventRecord, bool)>, CoreError> {
+    let mut id = undone.clone();
+    for undos in 0..100 {
+        let Some(row) = history.get(&id)? else {
+            break;
+        };
+        match (row.kind(), row.payload["target_event"].as_str()) {
+            (Some(EventKind::Update), _) => return Ok(Some((row, undos % 2 == 1))),
+            (Some(EventKind::Restore), Some(target)) => id = EventId(target.to_owned()),
+            _ => break,
+        }
+    }
+    Ok(None)
 }
 
 /// Start the background loop on its own thread: waits `INITIAL_DELAY`, checks,
