@@ -127,7 +127,7 @@ function countSkillsByProject(snapshot: SkillSnapshot | undefined): Map<string, 
 }
 
 /** The row's secondary line: a missing-folder warning, a pattern's match count, or a plain
- * folder's discovered/added label and skill count. Split out of `FolderRow` to keep it a single
+ * folder's skill count, and "Added by you" on the few that were not found in agent history. Split out of `FolderRow` to keep it a single
  * flat branch instead of nested ternaries. */
 function FolderSecondaryText({
   folder,
@@ -163,8 +163,7 @@ function FolderSecondaryText({
   }
   return (
     <>
-      {isDiscovered ? "Found in agent history" : "Added by you"}
-      {" · "}
+      {!isDiscovered && "Added by you · "}
       <span className="tabular-nums">
         {skillCount} {skillCount === 1 ? "skill" : "skills"}
         {folder.worktrees > 0 &&
@@ -307,15 +306,17 @@ function FolderList({
       <CollapsiblePanel>
         {addFormOpen && <ProjectFolderAddForm onAdd={onAddTypedPath} onClose={onCloseAddForm} />}
         <ul className="m-0 list-none border-t border-border-subtle p-0">
-          {folders.map((folder) => (
-            <FolderRow
-              key={folder.path}
-              folder={folder}
-              skillCount={skillCounts.get(folder.path) ?? 0}
-              onStopTracking={onStopTracking}
-              onRemove={onRemove}
-            />
-          ))}
+          {[...folders]
+            .sort((a, b) => Number(b.missing) - Number(a.missing))
+            .map((folder) => (
+              <FolderRow
+                key={folder.path}
+                folder={folder}
+                skillCount={skillCounts.get(folder.path) ?? 0}
+                onStopTracking={onStopTracking}
+                onRemove={onRemove}
+              />
+            ))}
         </ul>
       </CollapsiblePanel>
     </Collapsible>

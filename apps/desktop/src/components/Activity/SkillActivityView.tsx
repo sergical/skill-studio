@@ -165,8 +165,7 @@ function ActivityScope({ reading }: ActivityScopeProps) {
         aria-hidden={reading}
         className={`col-start-1 row-start-1 text-text-tertiary ${reading ? "invisible" : ""}`}
       >
-        From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the
-        skills they serve.
+        From agent sessions recorded on this Mac.
       </span>
       {reading && (
         <span role="status" className="col-start-1 row-start-1 text-text-secondary">

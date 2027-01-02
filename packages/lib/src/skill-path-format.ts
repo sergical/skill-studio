@@ -70,11 +70,13 @@ export function copyProjectName(copy: CopyPlace): string | undefined {
   return `${repo}, worktree ${worktree}`;
 }
 
-/** `folders` for a change that is saved in the chosen folder: every one, the worktrees last and
- * those of one repository together. */
+/** `folders` for a change that is saved in the chosen folder: every one by name, then the
+ * worktrees, those of one repository together. */
 export function worktreesLast(folders: readonly string[], repos: Record<string, string> = {}) {
   const repoOf = (folder: string) => repos[folder] ?? "";
-  return [...folders].sort((a, b) => repoOf(a).localeCompare(repoOf(b)));
+  return [...folders].sort(
+    (a, b) => repoOf(a).localeCompare(repoOf(b)) || basename(a).localeCompare(basename(b)),
+  );
 }
 
 /**
