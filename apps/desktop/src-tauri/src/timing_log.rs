@@ -130,6 +130,15 @@ impl IpcTrace {
         Self(header.and_then(TraceParent::from_sentry_trace))
     }
 
+    /// The trace of the command that runs now, for work that outlives it.
+    pub(crate) fn current() -> Self {
+        Self(CommandSpan::current().map(|span| TraceParent {
+            trace_id: span.trace_id,
+            span_id: span.span_id,
+            sampled: Some(span.sampled),
+        }))
+    }
+
     fn start_span(self) -> CommandSpan {
         CommandSpan::start(Trigger::User, self.0)
     }
@@ -240,7 +249,7 @@ pub async fn time_command_blocking<T: Send + 'static>(
 }
 
 /// Human-readable local text, the code returned to the caller, and the telemetry classification.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CommandError {
     pub(crate) code: Option<ErrorCode>,
     pub(crate) force_restorable: bool,
@@ -343,8 +352,9 @@ pub(crate) async fn time_core_command_with_steps<T: Send + 'static>(
     time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, f).await
 }
 
-/// [`time_core_command_blocking`] for a read that must also run when startup
-/// recovery stopped, such as naming the files recovery could not settle.
+/// [`time_core_command_blocking`] for work that must also run when startup
+/// recovery stopped, such as naming the files recovery could not settle, or
+/// the install a command has already accepted.
 pub(crate) async fn time_command_after_recovery_attempt<T: Send + 'static>(
     app: &AppHandle,
     trace: IpcTrace,
