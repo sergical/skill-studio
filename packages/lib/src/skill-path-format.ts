@@ -63,7 +63,11 @@ export function isCopyInProject(copy: CopyPlace, project: string): boolean {
 export function copyProjectName(copy: CopyPlace): string | undefined {
   if (!copy.project_path) return undefined;
   const folder = basename(copy.project_path);
-  return copy.project_repo ? `${basename(copy.project_repo)}, worktree ${folder}` : folder;
+  if (!copy.project_repo) return folder;
+  const repo = basename(copy.project_repo);
+  // Codex gives each worktree the repository's own name, in a folder of its own.
+  const worktree = folder === repo ? basename(parentDirectory(copy.project_path)) : folder;
+  return `${repo}, worktree ${worktree}`;
 }
 
 /** `folders` for a change that is saved in the chosen folder: every one, the worktrees last and

@@ -57,6 +57,7 @@ export function SelectControl({
       {/* Drop the kit's macOS-style overlay positioning (alignItemWithTrigger) and
           its anchor-width sizing: a narrow trigger would clip longer item labels. */}
       <SelectContent
+        align="start"
         alignItemWithTrigger={false}
         className="w-auto min-w-(--anchor-width) gap-px rounded-md border border-border bg-bg-secondary p-1 shadow-md"
       >
