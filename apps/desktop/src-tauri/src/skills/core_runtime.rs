@@ -265,6 +265,7 @@ pub(crate) fn finish_core_command_reporting<T: Outcome>(
         .err()
         .map(|error| CommandFailure::from_core(error.code, error.source.as_ref(), &error.message));
     let force_restorable = result.as_ref().is_err_and(|error| error.force_restorable);
+    let result = result.map_err(CoreError::without_command_hint);
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, ctx, result);
     match envelope.data {
         Some(data) if envelope.status != OpStatus::Error => Ok((data, envelope.warnings)),

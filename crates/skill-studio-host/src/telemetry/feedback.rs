@@ -279,7 +279,7 @@ fn envelope_bytes(
         "timestamp": chrono::Utc::now().timestamp_millis() as f64 / 1000.0,
         "platform": "other",
         "level": "info",
-        "user": { "ip_address": null },
+        "user": { "ip_address": null, "geo": {} },
         "contexts": { "feedback": { "message": message, "source": feedback.source.source() } },
         "tags": tags,
     });
@@ -1192,6 +1192,7 @@ mod tests {
         assert!(text.contains("\"feedback.tool\":\"scan\""), "{text}");
         assert!(text.contains("\"surface\":\"mcp\""), "{text}");
         assert!(text.contains("\"ip_address\":null"), "{text}");
+        assert!(text.contains("\"geo\":{}"), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");

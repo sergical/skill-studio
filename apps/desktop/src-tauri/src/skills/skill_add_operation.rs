@@ -29,6 +29,7 @@ use super::skill_trust_policy::{
     normalize_confirmation_identity, record_trusted_dotagents_source_locked,
     UNTRUSTED_DOTAGENTS_SOURCE_MESSAGE,
 };
+use crate::timing_log::CommandError;
 
 /// Event name every Add Skill operation status is emitted on.
 pub const ADD_SKILL_OPERATION_EVENT: &str = "skills://add-skill-operation";
@@ -431,7 +432,7 @@ fn reconcile_affected(
 /// `require_trusted_dotagents_source` pre-check produced, built from
 /// `ops::install`'s own answer instead of a duplicate local check.
 fn terminal_for_result(
-    result: Result<skill_install::InstallAdapterOutcome, crate::timing_log::CommandError>,
+    result: Result<skill_install::InstallAdapterOutcome, CommandError>,
 ) -> (
     AddSkillOperationPhase,
     String,
@@ -472,7 +473,8 @@ fn terminal_for_result(
 /// install through `skill_install`'s `ops::install` adapter. Unit 3.5c: this
 /// used to shell out and diff directory listings itself; `ops::install`'s
 /// own `InstallOutcome` is now the one source of truth for what changed, so
-/// there is nothing left here to fingerprint.
+/// there is nothing left here to fingerprint. Returns the first failure, for telemetry: the
+/// window reads the outcome from `state`.
 fn run_operation_body(
     app: Option<&AppHandle>,
     state: &AddSkillOperationState,
@@ -480,9 +482,9 @@ fn run_operation_body(
     build_runtime: impl FnOnce() -> Result<Runtime, String>,
     fetch: &dyn super::skill_fork::UpstreamFetch,
     lookup: &dyn super::github_lookup::CommitLookup,
-) {
+) -> Result<(), CommandError> {
     let Ok(kind) = state.kind(operation_id) else {
-        return;
+        return Ok(());
     };
     // Only checked before any work starts - `ops::install` runs to
     // completion once called (see the follow-up doc on cancellation). The
@@ -491,11 +493,11 @@ fn run_operation_body(
     // a `request_cancel` that returns `Ok` can never be followed by this
     // worker completing an install anyway.
     let Ok(started) = state.start_or_cancelled(operation_id) else {
-        return;
+        return Ok(());
     };
     emit_status(app, &started);
     if started.phase == AddSkillOperationPhase::Cancelled {
-        return;
+        return Ok(());
     }
 
     let rt = match build_runtime() {
@@ -507,9 +509,9 @@ fn run_operation_body(
                 operation_id,
                 AddSkillOperationPhase::Failed,
                 error.clone(),
-                |event| event.error = Some(error),
+                |event| event.error = Some(error.clone()),
             );
-            return;
+            return Err(error.into());
         }
     };
 
@@ -536,6 +538,7 @@ fn run_operation_body(
     match kind {
         AddSkillOperationKind::Single(request) => {
             let outcome = skill_install::install_one(&rt, &request, fetch, lookup, None);
+            let failure = outcome.as_ref().err().cloned();
             let (phase, message, result, error, untrusted_source) = terminal_for_result(outcome);
             let names = result
                 .iter()
@@ -557,6 +560,7 @@ fn run_operation_body(
                     untrusted_source,
                 },
             );
+            failure.map_or(Ok(()), Err)
         }
         AddSkillOperationKind::Batch(request) => {
             let total = request.skills.len();
@@ -597,9 +601,12 @@ fn run_operation_body(
                         error.clone(),
                         |event| event.error = Some(error.clone()),
                     );
-                    return;
+                    return Err(error.clone().into());
                 }
             }
+            let failure = installed
+                .iter()
+                .find_map(|outcome| outcome.as_ref().err().cloned());
             let mut outcomes = Vec::with_capacity(total);
             let mut names = Vec::new();
             let mut untrusted = None;
@@ -639,7 +646,7 @@ fn run_operation_body(
                         untrusted_source,
                     },
                 );
-                return;
+                return Ok(());
             }
             let phase = if any_success {
                 AddSkillOperationPhase::Completed
@@ -682,6 +689,7 @@ fn run_operation_body(
                     untrusted_source: None,
                 },
             );
+            failure.map_or(Ok(()), Err)
         }
     }
 }
@@ -751,31 +759,41 @@ fn finish_operation(
     });
 }
 
+/// Runs the install after its command has answered, as a command of its own in the same trace:
+/// the answer cannot report a failure that comes later.
 fn spawn_operation(app: AppHandle, state: AddSkillOperationState, operation_id: String) {
-    crate::timing_log::spawn_blocking_after_answer(move || {
-        let run = || match skill_install::resolve_fetch_and_lookup(&app) {
-            Ok((fetch, lookup)) => run_operation_body(
-                Some(&app),
-                &state,
-                &operation_id,
-                super::core_runtime::build_runtime_write,
-                fetch.as_ref(),
-                lookup.as_ref(),
-            ),
-            Err(error) => {
-                let _ = publish(
-                    Some(&app),
+    let trace = crate::timing_log::IpcTrace::current();
+    tauri::async_runtime::spawn(async move {
+        let worker = app.clone();
+        let _ = crate::timing_log::time_core_command_blocking(
+            &app,
+            trace,
+            "run_add_skill_operation",
+            move || match skill_install::resolve_fetch_and_lookup(&worker) {
+                Ok((fetch, lookup)) => run_operation_body(
+                    Some(&worker),
                     &state,
                     &operation_id,
-                    AddSkillOperationPhase::Failed,
-                    error.clone(),
-                    |event| {
-                        event.error = Some(error);
-                    },
-                );
-            }
-        };
-        run();
+                    super::core_runtime::build_runtime_write,
+                    fetch.as_ref(),
+                    lookup.as_ref(),
+                ),
+                Err(error) => {
+                    let _ = publish(
+                        Some(&worker),
+                        &state,
+                        &operation_id,
+                        AddSkillOperationPhase::Failed,
+                        error.clone(),
+                        |event| {
+                            event.error = Some(error.clone());
+                        },
+                    );
+                    Err(error.into())
+                }
+            },
+        )
+        .await;
     });
 }
 
@@ -1145,7 +1163,8 @@ mod tests {
             || Ok(rt),
             &NeverFetch,
             &NeverLookup,
-        );
+        )
+        .unwrap();
         let status = state.snapshot("op-trust").unwrap();
         assert_eq!(status.phase, AddSkillOperationPhase::NeedsTrust);
         assert_eq!(
@@ -1185,7 +1204,8 @@ mod tests {
             || Ok(rt),
             &NeverFetch,
             &NeverLookup,
-        );
+        )
+        .unwrap();
 
         let lock =
             super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
@@ -1254,7 +1274,8 @@ mod tests {
             || Ok(rt),
             &NeverFetch,
             &NeverLookup,
-        );
+        )
+        .unwrap();
 
         let lock = Arc::new(super::super::write_lease::WriteLease::with_lease_root(
             tmp.path().join("leases"),
@@ -1382,7 +1403,8 @@ mod tests {
                         || Ok(rt),
                         &NeverFetch,
                         &NeverLookup,
-                    );
+                    )
+                    .unwrap();
                 })
             };
 
@@ -1481,7 +1503,8 @@ mod tests {
             || Ok(rt),
             &fetch,
             &NeverLookup,
-        );
+        )
+        .unwrap();
 
         let status = state.snapshot("op-batch-once").unwrap();
         assert_eq!(status.phase, AddSkillOperationPhase::Completed);
@@ -1504,7 +1527,8 @@ mod tests {
             || Ok(test_runtime(home)),
             &NeverFetch,
             &NeverLookup,
-        );
+        )
+        .unwrap();
         let retry = state.snapshot("op-retry").unwrap();
         assert_eq!(retry.phase, AddSkillOperationPhase::Completed, "{retry:?}");
         assert_eq!(retry.message, "3 skills already installed");
@@ -1569,7 +1593,7 @@ mod tests {
         // The repository is not trusted yet: the whole group pauses for
         // trust, and the retry after the confirmation runs the same group.
         let rt = test_runtime(home);
-        run_operation_body(None, &state, "op-batch", || Ok(rt), &fetch, &NeverLookup);
+        run_operation_body(None, &state, "op-batch", || Ok(rt), &fetch, &NeverLookup).unwrap();
         let paused = state.snapshot("op-batch").unwrap();
         assert_eq!(paused.phase, AddSkillOperationPhase::NeedsTrust);
         assert!(!home.join(".agents/skills/visual-recap").exists());
@@ -1591,7 +1615,8 @@ mod tests {
             || Ok(rt),
             &fetch,
             &NeverLookup,
-        );
+        )
+        .unwrap_err();
         let status = state.snapshot("op-batch-retry").unwrap();
         assert_eq!(status.phase, AddSkillOperationPhase::Completed);
         let outcomes = status.outcomes.unwrap();

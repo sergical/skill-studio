@@ -143,8 +143,12 @@ pub struct CoreError {
     pub force_restorable: bool,
     /// Stable code.
     pub code: ErrorCode,
-    /// Human-readable message.
+    /// Human-readable message. The app shows it as it is, so it names no
+    /// flag or command; those go in [`Self::with_command_hint`].
     pub message: String,
+    /// What a CLI or MCP caller can add to the call. Behind two references,
+    /// so the error stays small.
+    command_hint: Option<&'static &'static str>,
     /// Path the error refers to, when there is one.
     pub path: Option<PathBuf>,
     /// Underlying I/O cause, kept for logs only.
@@ -208,6 +212,7 @@ impl CoreError {
         CoreError {
             code: self.code,
             message: self.message.clone(),
+            command_hint: self.command_hint,
             path: self.path.clone(),
             source: None,
             batch: self.batch.clone(),
@@ -223,6 +228,7 @@ impl CoreError {
         CoreError {
             code,
             message: message.into(),
+            command_hint: None,
             path: None,
             source: None,
             busy: None,
@@ -238,6 +244,35 @@ impl CoreError {
         let mut error = Self::new(ErrorCode::DriftConflict, message);
         error.force_restorable = true;
         error
+    }
+
+    /// A [`Self::restore_conflict`] that the same call with force gets past.
+    pub(crate) fn changed_since(message: impl Into<String>) -> Self {
+        Self::restore_conflict(message).with_command_hint(&"; pass force to restore anyway")
+    }
+
+    /// Attaches the option or command that gets past this error. Only the CLI
+    /// and MCP show it, right after the message; the app has buttons instead.
+    #[must_use]
+    pub(crate) fn with_command_hint(mut self, hint: &'static &'static str) -> Self {
+        self.command_hint = Some(hint);
+        self
+    }
+
+    /// The error as the app's window shows it: with buttons, not with options to pass.
+    #[must_use]
+    pub fn without_command_hint(mut self) -> Self {
+        self.command_hint = None;
+        self
+    }
+
+    /// The message with its command hint, for a CLI or MCP answer.
+    pub(crate) fn command_message(&self) -> String {
+        format!(
+            "{}{}",
+            self.message,
+            self.command_hint.map_or("", |hint| *hint)
+        )
     }
 
     pub(crate) fn with_completed_events(mut self, ids: Vec<crate::identity::EventId>) -> Self {
@@ -344,6 +379,7 @@ impl CoreError {
         CoreError {
             code: ErrorCode::Io,
             message: source.to_string(),
+            command_hint: None,
             path: Some(path),
             source: Some(source),
             busy: None,
@@ -359,7 +395,7 @@ impl CoreError {
     pub fn sanitized(&self, scope: &impl ScopePathDisplay) -> ErrorEntry {
         ErrorEntry {
             code: self.code,
-            message: self.message.clone(),
+            message: self.command_message(),
             path: self.path.as_deref().map(|path| scope.display_path(path)),
             busy: self.busy.as_deref().copied(),
             detail: self.detail.clone(),

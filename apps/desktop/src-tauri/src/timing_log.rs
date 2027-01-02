@@ -130,6 +130,15 @@ impl IpcTrace {
         Self(header.and_then(TraceParent::from_sentry_trace))
     }
 
+    /// The trace of the command that runs now, for work that outlives it.
+    pub(crate) fn current() -> Self {
+        Self(CommandSpan::current().map(|span| TraceParent {
+            trace_id: span.trace_id,
+            span_id: span.span_id,
+            sampled: Some(span.sampled),
+        }))
+    }
+
     fn start_span(self) -> CommandSpan {
         CommandSpan::start(Trigger::User, self.0)
     }
@@ -152,13 +161,6 @@ pub fn spawn_blocking_in_span<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> tauri::async_runtime::JoinHandle<T> {
     tauri::async_runtime::spawn_blocking(CommandSpan::bind_current(f))
-}
-
-/// As [`spawn_blocking_in_span`], for work the command does not wait for.
-pub fn spawn_blocking_after_answer<T: Send + 'static>(
-    f: impl FnOnce() -> T + Send + 'static,
-) -> tauri::async_runtime::JoinHandle<T> {
-    tauri::async_runtime::spawn_blocking(CommandSpan::bind_current_answered(f))
 }
 
 /// Times a synchronous `#[tauri::command]` body and appends one record for
@@ -247,7 +249,7 @@ pub async fn time_command_blocking<T: Send + 'static>(
 }
 
 /// Human-readable local text, the code returned to the caller, and the telemetry classification.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct CommandError {
     pub(crate) code: Option<ErrorCode>,
     pub(crate) force_restorable: bool,

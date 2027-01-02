@@ -276,6 +276,15 @@ fn client_options(
     options.sample_rate(1.0)
 }
 
+/// Sentry works out a city from the connection of every event that names no location, also when
+/// the project drops IP addresses. `infer_ip: never` does not stop it; an empty location does.
+fn user_without_location() -> sentry::User {
+    sentry::User {
+        other: Map::from([("geo".to_owned(), serde_json::json!({}))]),
+        ..Default::default()
+    }
+}
+
 /// `before_send`'s body, factored out so a test can call it directly. A
 /// safety net behind the panic hook: every *event* passes through here.
 /// Raw envelopes (`Client::send_envelope`, the path transactions will use)
@@ -283,7 +292,7 @@ fn client_options(
 fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
     event.dist = Some(std::env::consts::ARCH.into());
     event.server_name = None;
-    event.user = None;
+    event.user = Some(user_without_location());
     event.request = None;
     event.breadcrumbs = Default::default();
     event.extra = Map::new();
@@ -759,7 +768,6 @@ fn capture_command_failure(
             span_id: trace.span_id,
             parent_span_id: trace.parent_span_id,
             sampled: true,
-            answered: false,
         }
         .enter(|| structured_logs::record_failure_log(surface, name, code));
     }
@@ -892,27 +900,22 @@ impl Telemetry for SentryTelemetry {
             contexts,
             tags,
             server_name: None,
-            user: None,
+            user: Some(user_without_location()),
             ..Default::default()
         };
 
-        // A desktop command owns its issue while it waits for the operation. Headless
-        // operations are their own roots.
-        let reports_itself =
-            command.is_none_or(|command| command.answered) || self.surface != Surface::Desktop;
         if let Some(client) = Hub::current().client() {
             CommandSpan {
                 trace_id,
                 span_id: root_span_id,
                 parent_span_id: command.map(|command| command.span_id),
                 sampled: true,
-                answered: false,
             }
             .enter(|| {
                 for count in record.scanned_skill_counts {
                     application_metrics::record_scan_count(self.surface, count);
                 }
-                if reports_itself {
+                if command.is_none() || self.surface != Surface::Desktop {
                     application_metrics::record_command_metrics(
                         self.surface,
                         &op,
@@ -921,7 +924,8 @@ impl Telemetry for SentryTelemetry {
                     );
                 }
             });
-            if reports_itself {
+            // A desktop command owns its issue. Headless operations are their own roots.
+            if command.is_none() || self.surface != Surface::Desktop {
                 if let Some(failure) = failure.filter(|failure| failure.opens_issue()) {
                     capture_command_failure(
                         &client,
@@ -1085,7 +1089,7 @@ fn send_timing(
         contexts,
         tags,
         server_name: None,
-        user: None,
+        user: Some(user_without_location()),
         ..Default::default()
     };
 
@@ -1839,7 +1843,11 @@ mod tests {
         );
 
         assert!(event.server_name.is_none(), "server_name must be redacted");
-        assert!(event.user.is_none(), "user must be redacted");
+        assert_eq!(
+            serde_json::to_value(&event.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} }),
+            "user must be redacted"
+        );
         assert!(event.request.is_none(), "request must be redacted");
         assert!(event.breadcrumbs.is_empty(), "breadcrumbs must be redacted");
         assert!(event.extra.is_empty(), "extra must be redacted");
@@ -1952,7 +1960,10 @@ mod tests {
         let redacted = redact_event(event, Surface::Desktop);
 
         assert!(redacted.server_name.is_none());
-        assert!(redacted.user.is_none());
+        assert_eq!(
+            serde_json::to_value(&redacted.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} })
+        );
         assert!(redacted.request.is_none());
         assert!(redacted.breadcrumbs.is_empty());
         assert!(redacted.extra.is_empty());
@@ -2128,49 +2139,6 @@ mod tests {
             unreachable!("every transaction this module builds carries a trace context");
         };
         (**trace).clone()
-    }
-
-    /// guards: a skill that fails to install from the app opening no issue. The install runs
-    /// after its command has answered, so the command reports success.
-    #[test]
-    fn a_failure_after_the_command_answered_opens_one_issue() {
-        let options = client_options(
-            "https://examplePublicKey@o0.ingest.sentry.io/0"
-                .parse()
-                .expect("fixture DSN"),
-            Surface::Desktop,
-            "9.9.9",
-            Consent::new(true),
-        );
-        let command = CommandSpan::start(Trigger::User, None);
-        let envelopes = sentry::test::with_captured_envelopes_options(
-            || {
-                let mut install = three_step_record("skill.install");
-                install.operation = Operation::Install;
-                install.outcome = OpOutcome::Err {
-                    code: ErrorCode::ExecutionFailed,
-                    io_cause: None,
-                };
-                let work = command
-                    .enter(|| CommandSpan::bind_current_answered(|| telemetry().record(install)));
-                work();
-            },
-            options,
-        );
-        let events: Vec<_> = envelopes
-            .iter()
-            .flat_map(Envelope::items)
-            .filter_map(|item| match item {
-                sentry::protocol::EnvelopeItem::Event(event) => Some(event),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(events.len(), 1, "expected one issue event");
-        assert_eq!(events[0].tags["command"], "skill.install");
-        let Some(Context::Trace(trace)) = events[0].contexts.get("trace") else {
-            unreachable!("the issue names its trace");
-        };
-        assert_eq!(trace.trace_id, command.trace_id);
     }
 
     #[test]

@@ -52,7 +52,7 @@ it("Activity Undo offers Force for a changed source-lock row or leaves the confl
     throw JSON.stringify({
       code: "drift_conflict",
       force_restorable: true,
-      message: "the updated lock row changed; pass force to restore anyway",
+      message: "the updated lock row changed",
     });
   });
   let caught: unknown;

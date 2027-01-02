@@ -10,7 +10,8 @@ import type { CloudflareOptions, ErrorEvent } from "@sentry/cloudflare";
 
 /** Keep the route, known upstream failures and original stack frames. */
 export function scrubSentryEvent<E extends ErrorEvent>(event: E): E {
-  delete event.user;
+  // Without a location, Sentry works out a city from the connection.
+  event.user = { geo: {} };
   delete event.breadcrumbs;
   if (event.contexts) delete event.contexts.culture;
   if (event.request) {
