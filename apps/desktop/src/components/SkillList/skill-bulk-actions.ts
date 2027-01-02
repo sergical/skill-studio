@@ -28,6 +28,7 @@ import {
   skillLifecycleScopes,
   skillParkVerb,
   skillRemovableScopes,
+  skillRemovalBlockedReason,
   skillRemovalChoices,
   skillUpdateAvailability,
   isPluginOwnerId,
@@ -125,7 +126,10 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
     }
     case "remove": {
       const scopes = skillRemovableScopes(skill).filter((at) => isListed(at, action.scope));
-      if (scopes.length === 0) return "no removable copy";
+      if (scopes.length === 0) {
+        const reason = skillRemovalBlockedReason(skill) ?? "no removable copy";
+        return reason[0].toLowerCase() + reason.slice(1);
+      }
       // Every location must be removable, or "removed" would leave a copy behind.
       return listedRemovals(skill, action.scope).length === scopes.length
         ? null

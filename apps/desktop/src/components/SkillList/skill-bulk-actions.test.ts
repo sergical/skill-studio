@@ -138,7 +138,9 @@ describe("planBulkAction", () => {
   it("removes skills with a mutable copy and skips a plugin skill; fails if a read-only plugin copy is offered for removal", () => {
     const plan = planBulkAction([unparked, plugin], { kind: "remove" });
     expect(names(plan.applicable)).toEqual(["unparked"]);
-    expect(plan.skipped).toEqual([{ skill: plugin, reason: "no removable copy" }]);
+    expect(plan.skipped).toEqual([
+      { skill: plugin, reason: "comes with a plugin; uninstall the plugin from Locations" },
+    ]);
   });
 
   it("skips a skill whose global scope has two lifecycle owners, because removal would be ambiguous; fails if the removal availability check is bypassed", () => {

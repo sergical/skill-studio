@@ -493,7 +493,7 @@ export function skillRemovalChoices(skill: SkillLifecycleView): SkillRemovalChoi
   });
 }
 
-/** Why the page header offers no Remove, when the answer is somewhere else - `null` otherwise. */
+/** Why neither the page header nor the selection bar offers Remove - `null` when one does. */
 export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | null {
   if (skillRemovalChoices(skill).length > 0) return null;
   if (skill.deployments.some(isRemovableCopy)) {
@@ -501,6 +501,18 @@ export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | n
   }
   if (skill.deployments.some((deployment) => deployment.plugin)) {
     return "Comes with a plugin; uninstall the plugin from Locations";
+  }
+  if (skill.deployments.some((deployment) => deployment.scope === "parked")) {
+    return "Parked; turn it on first";
+  }
+  if (skill.deployments.some((deployment) => deployment.owner_kind === "wildcard-dotagents")) {
+    return "Managed by dotagents; take it out of agents.toml first";
+  }
+  if (skill.deployments.some((deployment) => deployment.shared_via_whole_dir_link)) {
+    return "In a skills folder that is a link; remove it where the link points to";
+  }
+  if (skill.deployments.some((deployment) => deployment.is_symlink)) {
+    return "A link to a folder elsewhere; remove the link from Locations";
   }
   return null;
 }
