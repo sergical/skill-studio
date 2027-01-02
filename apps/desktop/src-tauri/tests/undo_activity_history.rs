@@ -1833,7 +1833,8 @@ fn undo_of_an_update_offers_the_update_again() {
         serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
     before["skills"][name]["skillPath"] = format!("skills/{name}/SKILL.md").into();
     let mut after = before.clone();
-    after["skills"][name]["skillFolderHash"] = "newest".into();
+    // Not the revision the check saw: the source moved on before the update.
+    after["skills"][name]["skillFolderHash"] = "newer-than-checked".into();
 
     let id = allocate_id();
     let pre = fingerprint_path(&folder);
@@ -1871,7 +1872,7 @@ fn undo_of_an_update_offers_the_update_again() {
     let current = serde_json::json!({
         "version": skill_studio_host::UPDATE_CHECK_VERSION, "gh_status": {"kind": "ok"},
         "owners": {&owner: {
-            "installed_commit": "newest", "latest_commit": "newest",
+            "installed_commit": "checked", "latest_commit": "checked",
             "checked_at": "2026-01-01T00:00:00Z",
         }},
     });
