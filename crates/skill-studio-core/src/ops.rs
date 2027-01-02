@@ -6506,10 +6506,7 @@ pub(crate) fn changed_since(
     if let Some((path, _, post)) = crate::events::parse_restore_backup_inverse(inverse) {
         if live.hex(&path)? != post.as_deref().unwrap_or("absent") {
             return Ok(Some(
-                CoreError::restore_conflict(
-                    "the file changed since this event; pass force to restore anyway",
-                )
-                .at(&path),
+                CoreError::changed_since("the file changed since this event").at(&path),
             ));
         }
     }
@@ -6518,10 +6515,7 @@ pub(crate) fn changed_since(
         let now = live.hex(&copy)?;
         if now != "absent" && now != expected && expected != crate::events::UNREADABLE_FINGERPRINT {
             return Ok(Some(
-                CoreError::restore_conflict(
-                    "a split copy changed since this event; pass force to restore anyway",
-                )
-                .at(&copy),
+                CoreError::changed_since("a split copy changed since this event").at(&copy),
             ));
         }
     }
@@ -6544,20 +6538,17 @@ pub(crate) fn changed_since(
         };
         if !intact {
             return Ok(Some(
-                CoreError::restore_conflict(
-                    "a link this restore created changed since; pass force to restore anyway",
-                )
-                .at(link),
+                CoreError::changed_since("a link this restore created changed since").at(link),
             ));
         }
     }
     for copy in crate::events::parse_restore_write_back(inverse) {
         let is_recorded_link = remove_links.iter().any(|(link, _)| *link == copy);
         if !is_recorded_link && fs.symlink_metadata(&copy).is_ok() {
-            return Ok(Some(CoreError::restore_conflict(
-                "something now sits where this restore removed a copy; pass force to restore anyway",
-            )
-            .at(&copy)));
+            return Ok(Some(
+                CoreError::changed_since("something now sits where this restore removed a copy")
+                    .at(&copy),
+            ));
         }
     }
     // A file with a saved Dotagents entry counts by that entry, not by its other lines.
@@ -6570,10 +6561,8 @@ pub(crate) fn changed_since(
     for (secondary, expected) in crate::events::parse_restore_secondary_post(inverse) {
         if !dotagents_paths.contains(&secondary) && live.hex(&secondary)? != expected {
             return Ok(Some(
-                CoreError::restore_conflict(
-                    "a file this event also changed was edited since; pass force to restore anyway",
-                )
-                .at(&secondary),
+                CoreError::changed_since("a file this event also changed was edited since")
+                    .at(&secondary),
             ));
         }
     }
@@ -8783,12 +8772,17 @@ fn restore_event_body(
         }
         let names: Vec<String> = unrestored.iter().map(|p| p.display().to_string()).collect();
         let paths = names.join(", ");
-        let message = if older_paths {
-            format!("Restore could not put back {paths}. Fix the cause and try Restore again.")
+        let error = if older_paths {
+            let message =
+                format!("Restore could not put back {paths}. Fix the cause and try Restore again.");
+            CoreError::new(ErrorCode::Io, message)
         } else {
-            format!("the restore is incomplete: could not put back {paths}. Fix the cause and restore again with force.")
+            let message = format!(
+                "the restore is incomplete: could not put back {paths}. Fix the cause and restore again."
+            );
+            CoreError::new(ErrorCode::Io, message).with_command_hint(&" Pass force then.")
         };
-        return Err(CoreError::new(ErrorCode::Io, message).at(&unrestored[0]));
+        return Err(error.at(&unrestored[0]));
     }
     let restored_fingerprint = match file_output {
         Some(written) => written,

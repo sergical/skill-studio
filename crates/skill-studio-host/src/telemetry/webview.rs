@@ -600,6 +600,7 @@ fn stamp_common(out: &mut Map<String, Value>, stamp: &Stamp<'_>) {
     tags.insert("surface".into(), "desktop".into());
     tags.insert("source".into(), "webview".into());
     out.insert("tags".into(), Value::Object(tags));
+    out.insert("user".into(), serde_json::json!({ "geo": {} }));
     let mut sdk = Map::new();
     sdk.insert("name".into(), SDK_NAME.into());
     put(
@@ -1173,6 +1174,7 @@ mod tests {
             );
         }
         let event = &items_of(body)[0];
+        assert_eq!(event["user"], serde_json::json!({ "geo": {} }));
         let exception = &event["exception"]["values"][0];
         assert_eq!(exception["type"], "TypeError");
         assert_eq!(exception["mechanism"]["handled"], false);

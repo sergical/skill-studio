@@ -294,6 +294,17 @@ describe("sent data", () => {
     expect(JSON.stringify(scrubSentryEnvelope(envelope))).not.toContain("PRIVATE");
   });
 
+  it("gives Sentry an empty location in place of the visitor's", () => {
+    // Failure: Sentry works out the visitor's city from the connection and stores it.
+    const envelope: SentryEnvelope = [
+      { event_id: "1", sent_at: "2026-11-10T00:00:00.000Z" },
+      [[{ type: "event" }, { transaction: "/docs" }]],
+    ];
+    const [, [[, payload]]] = scrubSentryEnvelope(envelope);
+
+    expect(payload).toEqual({ transaction: "/docs", user: { geo: {} } });
+  });
+
   it("keeps text that is not a URL", () => {
     // Failure: an error message with a question mark loses its words.
     const envelope: SentryEnvelope = [

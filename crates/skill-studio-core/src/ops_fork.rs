@@ -461,7 +461,10 @@ fn origin_and_tree(
         }
         _ => {
             return Err(unsupported(
-                "Only a skill installed through dotagents or skills.sh can be forked. For any other skill, name the repo to follow: `fork <skill> --from owner/repo/folder`",
+                "Only a skill installed through dotagents or skills.sh can be forked.",
+            )
+            .with_command_hint(
+                &" For any other skill, name the repo to follow: `fork <skill> --from owner/repo/folder`",
             ))
         }
     };

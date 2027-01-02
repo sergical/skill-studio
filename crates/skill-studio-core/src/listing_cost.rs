@@ -792,9 +792,7 @@ pub(crate) fn listed_skills_reusing(
                 }
                 if codex.as_ref().is_some_and(Option::is_none) {
                     entries.entry(key).or_insert(ListedSkill {
-                        hidden: Some(
-                            "invalid frontmatter, Codex cannot load it (see skill-studio diagnose)",
-                        ),
+                        hidden: Some("invalid frontmatter, Codex cannot load it"),
                         ..entry
                     });
                     continue;

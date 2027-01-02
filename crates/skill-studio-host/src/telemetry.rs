@@ -276,6 +276,15 @@ fn client_options(
     options.sample_rate(1.0)
 }
 
+/// Sentry works out a city from the connection of every event that names no location, also when
+/// the project drops IP addresses. `infer_ip: never` does not stop it; an empty location does.
+fn user_without_location() -> sentry::User {
+    sentry::User {
+        other: Map::from([("geo".to_owned(), serde_json::json!({}))]),
+        ..Default::default()
+    }
+}
+
 /// `before_send`'s body, factored out so a test can call it directly. A
 /// safety net behind the panic hook: every *event* passes through here.
 /// Raw envelopes (`Client::send_envelope`, the path transactions will use)
@@ -283,7 +292,7 @@ fn client_options(
 fn redact_event(mut event: Event<'static>, surface: Surface) -> Event<'static> {
     event.dist = Some(std::env::consts::ARCH.into());
     event.server_name = None;
-    event.user = None;
+    event.user = Some(user_without_location());
     event.request = None;
     event.breadcrumbs = Default::default();
     event.extra = Map::new();
@@ -891,7 +900,7 @@ impl Telemetry for SentryTelemetry {
             contexts,
             tags,
             server_name: None,
-            user: None,
+            user: Some(user_without_location()),
             ..Default::default()
         };
 
@@ -1080,7 +1089,7 @@ fn send_timing(
         contexts,
         tags,
         server_name: None,
-        user: None,
+        user: Some(user_without_location()),
         ..Default::default()
     };
 
@@ -1834,7 +1843,11 @@ mod tests {
         );
 
         assert!(event.server_name.is_none(), "server_name must be redacted");
-        assert!(event.user.is_none(), "user must be redacted");
+        assert_eq!(
+            serde_json::to_value(&event.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} }),
+            "user must be redacted"
+        );
         assert!(event.request.is_none(), "request must be redacted");
         assert!(event.breadcrumbs.is_empty(), "breadcrumbs must be redacted");
         assert!(event.extra.is_empty(), "extra must be redacted");
@@ -1947,7 +1960,10 @@ mod tests {
         let redacted = redact_event(event, Surface::Desktop);
 
         assert!(redacted.server_name.is_none());
-        assert!(redacted.user.is_none());
+        assert_eq!(
+            serde_json::to_value(&redacted.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} })
+        );
         assert!(redacted.request.is_none());
         assert!(redacted.breadcrumbs.is_empty());
         assert!(redacted.extra.is_empty());

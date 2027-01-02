@@ -12,7 +12,11 @@ import { attentionBySkill, attentionCategoryOf } from "./skill-attention";
 import type { AttentionFilter } from "./skill-attention";
 import type { HealthIssueKind } from "./skill-health";
 import { agentsCoveredByDeployment, collectDashboardIssues } from "./skill-health";
-import { agentIdFromDeploymentLabel, skillReadByAgent } from "./skill-coverage";
+import {
+  agentIdFromDeploymentLabel,
+  isUnresolvedDeployment,
+  skillReadByAgent,
+} from "./skill-coverage";
 import { isPluginOnly, pluginDeployments } from "./skill-plugin-partition";
 import type { AgentId, Deployment, InstalledSkill, SkillSourceKind } from "./skill-types";
 
@@ -91,9 +95,18 @@ export function deploymentMatchesHarness(deployment: Deployment, harness: string
   return agentsCoveredByDeployment(deployment.agent).includes(harness);
 }
 
-/** `agent` is the filter's agent id; `null` or `shared` for a label no agent has, which lists nothing. */
-function readsSkill(skill: InstalledSkill, agent: AgentId | "shared" | null): boolean {
-  return agent !== null && agent !== "shared" && skillReadByAgent(skill, agent) !== "none";
+/** Whether `agent` reads the skill, or would if the link in its own folder led somewhere: that
+ * skill's row names the agent in "1 broken link · Claude Code". `agent` is the filter's agent id;
+ * `null` or `shared` for a label no agent has, which lists nothing. */
+function belongsToAgent(skill: InstalledSkill, agent: AgentId | "shared" | null): boolean {
+  if (agent === null || agent === "shared") return false;
+  return (
+    skillReadByAgent(skill, agent) !== "none" ||
+    (!skill.parked &&
+      skill.deployments.some(
+        (d) => agentIdFromDeploymentLabel(d.agent) === agent && isUnresolvedDeployment(d),
+      ))
+  );
 }
 
 /** Hyphens, underscores, slashes, dots, and spaces all count as one word break. */
@@ -130,7 +143,8 @@ function matchesQuery(skill: InstalledSkill, query: string): boolean {
  * recomputed here so a caller filtering a large list repeatedly doesn't pay
  * for it more than once per render. Usage filters read the snapshot's history for the agents
  * the user keeps, so the unused list matches Home's count (see `skillUsageIn30Days`). `readerOf` gives a skill with
- * its plugin copies, so the agent filter lists what the row's agent icons show (`skillReadByAgent`).
+ * its plugin copies, so the agent filter lists what the row's agent icons show (`skillReadByAgent`)
+ * and the skills whose link for that agent is broken.
  */
 export function applySkillListFilter(
   skills: InstalledSkill[],
@@ -154,7 +168,7 @@ export function applySkillListFilter(
     if (!matchesScope(skill, filter.scope)) return false;
     if (
       harness !== undefined &&
-      !readsSkill(skillForCoverageScope(readerOf(skill), filter.scope), harness)
+      !belongsToAgent(skillForCoverageScope(readerOf(skill), filter.scope), harness)
     ) {
       return false;
     }

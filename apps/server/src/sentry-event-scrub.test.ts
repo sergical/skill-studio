@@ -37,4 +37,9 @@ describe("scrubSentryEvent", () => {
 
     expect(scrubbed.exception?.values?.[0]?.value).toBe("Skills proxy request failed");
   });
+  it("an event gives Sentry an empty location in place of the caller", () => {
+    const scrubbed = scrubSentryEvent({ type: undefined, user: { ip_address: "203.0.113.7" } });
+
+    expect(scrubbed.user).toEqual({ geo: {} });
+  });
 });
