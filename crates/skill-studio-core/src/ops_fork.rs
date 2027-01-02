@@ -676,10 +676,7 @@ fn fork_selected(
     )?;
     let files = stage_files(tree.files);
     let result = (|| {
-        let parent = base
-            .parent()
-            .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
-        ops::ensure_dir_all_locked(rt, guard, fs, parent)?;
+        ensure_fork_folder(rt, guard, &base)?;
         ops::restore_write_dir(rt, guard, &base, &files)?;
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
             return Err(CoreError::new(
@@ -1054,10 +1051,13 @@ impl ForkRecord {
             .spawner
             .as_ref()
             .ok_or_else(|| unsupported("Fork needs the install tool on this host"))?;
-        let output = spawner.run(
-            &crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone())),
-            ctx.cancel.as_ref(),
-        )?;
+        let mut process =
+            crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone()));
+        let live = home.join(".agents/skills").join(name);
+        if let Some(mode) = crate::fsops::dir_mode(fs, &live).filter(|_| managed) {
+            crate::skills_cli_agents::open_no_wider(&mut process, mode);
+        }
+        let output = spawner.run(&process, ctx.cancel.as_ref())?;
         if output.status != Some(0) || output.timed_out {
             return Err(crate::ops_update::cli_failure("The install tool", &output));
         }
@@ -1495,11 +1495,7 @@ fn save_base(
         ForkRevision::Commit(&target.record.base_commit),
         ctx.cancel.as_ref(),
     )?;
-    let parent = target
-        .base
-        .parent()
-        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
-    ops::ensure_dir_all_locked(rt, &session.guard, fs, parent)?;
+    ensure_fork_folder(rt, &session.guard, &target.base)?;
     ops::restore_write_dir(rt, &session.guard, &target.base, &stage_files(tree.files))?;
     let mut row = target
         .original
@@ -1848,8 +1844,24 @@ fn read_draft(
     })
 }
 
-/// Saves the merged skill and the new upstream for someone to resolve, in a
-/// folder that only the owner can open: the skill's own folder can be private.
+/// Makes the folder that holds a fork's saved upstream and its drafts, which
+/// only the owner can open: the skill's own folder can be private.
+fn ensure_fork_folder(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    content: &Path,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let folder = content
+        .parent()
+        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
+    ops::ensure_dir_all_locked(rt, guard, fs, folder)?;
+    let root = crate::fsops::Root::open(fs, folder.to_path_buf())
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(folder))?;
+    (root.writer().fsops_set_dir_mode(folder, 0o700)).map_err(|e| CoreError::io(folder, e))
+}
+
+/// Saves the merged skill and the new upstream for someone to resolve.
 fn write_draft(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -1872,12 +1884,8 @@ fn write_draft(
             ..file.clone()
         }));
     }
-    let only_owner = crate::events::BackupDate {
-        relative: PathBuf::new(),
-        dir_mode: Some(0o700),
-        modified: None,
-    };
-    ops::restore_write_dir_dated(rt, guard, dir, &files, &[only_owner])
+    ensure_fork_folder(rt, guard, dir)?;
+    ops::restore_write_dir(rt, guard, dir, &files)
 }
 
 /// Pull the latest version of a fork's upstream and keep both local and upstream changes.
@@ -2119,6 +2127,7 @@ pub fn pull_upstream_with_approval(
         )?;
         let mut swapped = 0;
         let change = (|| {
+            ensure_fork_folder(rt, &session.guard, &target.base)?;
             for ((path, expected), files) in paths.iter().zip(&before).zip([&merged, &upstream]) {
                 if crate::events::fingerprint_path(fs, path)? != *expected {
                     return Err(CoreError::new(

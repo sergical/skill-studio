@@ -89,6 +89,20 @@ pub(crate) fn owner_tool_process(
     spec
 }
 
+/// Makes the process create its files and folders no wider than `mode`, the
+/// permissions of the folder it replaces.
+pub(crate) fn open_no_wider(process: &mut ProcessSpec, mode: u32) {
+    if mode & 0o055 == 0o055 {
+        return;
+    }
+    let closed = !mode & 0o077;
+    let script = format!("umask {closed:03o}; exec \"$0\" \"$@\"");
+    let program = std::mem::replace(&mut process.program, "/bin/sh".into());
+    process
+        .args
+        .splice(0..0, ["-c".to_owned(), script, program]);
+}
+
 /// Whether `npx` already installed exactly [`SKILLS_CLI_PACKAGE`], so it can start the tool
 /// without the registry. npm keeps what `npx <package>` installed in its cache, in `_npx/<first
 /// 16 hex digits of the SHA-512 of "<package>">` (`libnpmexec`), so that folder holds no other
