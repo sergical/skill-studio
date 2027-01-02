@@ -509,14 +509,14 @@ mod app_map {
         );
     }
 
-    /// The commands in `tauri::generate_handler![...]`, by module.
+    /// The commands in `app_commands![...]`, by module.
     fn desktop_commands(root: &Path, out: &mut String) {
         let lib = read(root, "apps/desktop/src-tauri/src/lib.rs");
         let start = lib
-            .find("generate_handler![")
+            .find("\napp_commands![")
             .expect("lib.rs registers its commands");
-        let body = &lib[start + "generate_handler![".len()..];
-        let body = &body[..body.find(']').expect("generate_handler! closes")];
+        let body = &lib[start + "\napp_commands![".len()..];
+        let body = &body[..body.find(']').expect("app_commands! closes")];
         let body: String = body
             .lines()
             .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
