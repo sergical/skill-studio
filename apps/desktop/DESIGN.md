@@ -184,11 +184,11 @@ what came of it ("45 skills updated").
 ## Places
 
 Home, Skills, Plugins, Packs, Agents, Activity, then Parked. Agents has two
-tabs: What it sees (`kind: "listing"`) and What it used
-(`kind: "sessions"`); both keep the `harness` in the view, so a tab switch
-keeps the chosen agent. Home links to the page that answers in full: the week
-opens Activity, the agents row opens Agents, a count opens Skills filtered to
-exactly those skills.
+tabs: What it sees (`kind: "listing"`) and What it used (`kind: "sessions"`);
+both keep the `harness` in the view, so a tab switch keeps the chosen agent.
+Home links to the page that answers in full: the This week row opens Activity,
+the Agents row opens Agents, and each count in Needs attention opens Skills
+filtered to exactly those skills.
 
 Home says whether your skills need you, and which ones. It is one card with two
 quiet rows under it:
@@ -210,10 +210,10 @@ quiet rows under it:
 - **Agents** is one row: the agents the user keeps and, in the warning color,
   how many skills their skill lists cut.
 
-Counts, rows and the prompt read one source (`homeCounts`), from the history
-of the agents the user keeps, so a row never disagrees with a number and the
+Counts, rows and the prompt read one source (`homeCounts`), from the history of
+the agents the user keeps, so a row never disagrees with a number and the
 numbers agree with the Skills filter. None of them counts or names a parked
-skill. A row opens its skill's page.
+skill. A skill's row opens its page.
 
 With nothing broken, Home says so once. With no count and nothing to copy,
 the card is one line: "Nothing needs you". The review says whose use was checked and over what period. For a skill list
