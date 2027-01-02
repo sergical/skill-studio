@@ -266,9 +266,10 @@ describe("sent data", () => {
     ];
 
     const scrubbed = scrubSentryEnvelope(envelope);
-    const [, [, [recordingHeader, recordingText]]] = scrubbed;
+    const [, [[, replayEvent], [recordingHeader, recordingText]]] = scrubbed;
 
     expect(JSON.stringify(scrubbed)).not.toContain("PRIVATE");
+    expect(replayEvent).toMatchObject({ user: { geo: { region: "not recorded" } } });
     expect(recordingText).toEqual(expect.any(String));
     // SAFETY: the line above just checked that the recording is a string.
     const text = recordingText as string;
@@ -302,7 +303,10 @@ describe("sent data", () => {
     ];
     const [, [[, payload]]] = scrubSentryEnvelope(envelope);
 
-    expect(payload).toEqual({ transaction: "/docs", user: { geo: {} } });
+    expect(payload).toEqual({
+      transaction: "/docs",
+      user: { geo: { region: "not recorded" } },
+    });
   });
 
   it("keeps text that is not a URL", () => {

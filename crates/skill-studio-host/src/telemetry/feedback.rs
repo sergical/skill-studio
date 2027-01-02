@@ -274,12 +274,14 @@ fn envelope_bytes(
             tags["feedback.tool"] = serde_json::json!(scrub(tool));
         }
     }
+    // Without a named location Sentry stores the sender's city. Feedback needs a text
+    // in it: unlike for an error, Sentry ignores an empty one.
     let mut payload = serde_json::json!({
         "event_id": id,
         "timestamp": chrono::Utc::now().timestamp_millis() as f64 / 1000.0,
         "platform": "other",
         "level": "info",
-        "user": { "ip_address": null, "geo": {} },
+        "user": { "ip_address": null, "geo": { "region": "not recorded" } },
         "contexts": { "feedback": { "message": message, "source": feedback.source.source() } },
         "tags": tags,
     });
@@ -1192,7 +1194,10 @@ mod tests {
         assert!(text.contains("\"feedback.tool\":\"scan\""), "{text}");
         assert!(text.contains("\"surface\":\"mcp\""), "{text}");
         assert!(text.contains("\"ip_address\":null"), "{text}");
-        assert!(text.contains("\"geo\":{}"), "{text}");
+        assert!(
+            text.contains("\"geo\":{\"region\":\"not recorded\"}"),
+            "{text}"
+        );
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");

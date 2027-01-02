@@ -56,6 +56,8 @@ const MAX_EARLY_ERRORS = 20;
 const URL_QUERY_OR_FRAGMENT_IN_JSON = /(\/(?:[^"\s?#\\]|\\.)*)[?#](?:[^"\s\\]|\\.)*/g;
 
 // Sentry works out a city from the connection for each of these that names no location.
+// It takes an empty location as "not named" on a replay, so this one has a text.
+const USER_WITHOUT_LOCATION = { geo: { region: "not recorded" } };
 const ITEMS_WITH_USER = new Set<string>(["event", "transaction", "replay_event"]);
 
 export function siteSentryEnvironment({ branch, mode }: Pick<SiteSentryEnv, "branch" | "mode">) {
@@ -82,7 +84,9 @@ function scrubEnvelopeItem(item: SentryEnvelopeItem): SentryEnvelopeItem {
     return [{ ...header, length }, recording] as SentryEnvelopeItem;
   }
   const scrubbed = JSON.parse(withoutUrlQueries(JSON.stringify(payload)));
-  if (ITEMS_WITH_USER.has(header.type ?? "")) scrubbed.user = { geo: {} };
+  if (ITEMS_WITH_USER.has(header.type ?? "")) {
+    scrubbed.user = USER_WITHOUT_LOCATION;
+  }
   // SAFETY: the payload is the SDK's own JSON; a string replace inside its values keeps the shape,
   // and every kind in ITEMS_WITH_USER has an optional `user`.
   return [header, scrubbed] as SentryEnvelopeItem;
