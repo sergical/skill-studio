@@ -10,6 +10,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { ask } from "../../lib/confirm-dialog";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
+import { addProgressToast } from "../../lib/toast";
 import {
   forkSource,
   isLiveCopy,
@@ -323,7 +324,6 @@ const isUnforkEvent = (event: SkillEvent) => event.kind === "install" && event.m
 async function undoLastChange(
   name: string,
   isThisChange: (event: SkillEvent) => boolean,
-  addToast: AddToast,
 ): Promise<Toast["action"]> {
   const { listSkillEvents, restoreSkillEvent } = useAppStore.getState();
   const [event] = await listSkillEvents(1, name).then(
@@ -331,16 +331,19 @@ async function undoLastChange(
     () => [],
   );
   if (!event || !isThisChange(event) || !event.restorable) return undefined;
-  const undo = () =>
-    restoreSkillEvent(event.id, false).then(
-      () => addToast({ type: "success", title: `Undone for ${name}` }),
+  const undo = () => {
+    // Undo of a fork reads the source first, which can take half a minute.
+    const finish = addProgressToast(`Undoing for ${name}…`);
+    return restoreSkillEvent(event.id, false).then(
+      () => finish({ type: "success", title: `Undone for ${name}` }),
       (err) =>
-        addToast({
+        finish({
           type: "error",
           title: `Couldn't undo for ${name}`,
           message: invokeErrorMessage(err),
         }),
     );
+  };
   return { label: "Undo", onClick: () => void undo() };
 }
 
@@ -467,7 +470,7 @@ export function useSkillPageActions(
         type: "success",
         title: `Forked ${skill.name}`,
         message: "It is now yours to edit.",
-        action: await undoLastChange(skill.name, isForkEvent, addToast),
+        action: await undoLastChange(skill.name, isForkEvent),
       });
     });
   };
@@ -491,7 +494,7 @@ export function useSkillPageActions(
         type: "success",
         title: `Un-forked ${skill.name}`,
         message: linked ? `It no longer follows ${origin}.` : `It is reinstalled from ${origin}.`,
-        action: await undoLastChange(skill.name, isUnforkEvent, addToast),
+        action: await undoLastChange(skill.name, isUnforkEvent),
       });
     });
   };

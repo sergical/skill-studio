@@ -73,21 +73,30 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     settleSkills([...updated], "Updated");
     releaseSkills(names.filter((name) => !updated.has(name)));
     const conflictNote = conflictedSkillsNote(tally.conflicted ?? []);
+    const failures = updateAllFailureMessage(tally);
+    const notes = (failed: string | undefined) =>
+      [
+        failed,
+        conflictNote,
+        skippedNames.size > 0 ? `Skipped ${[...skippedNames].join(", ")}` : null,
+        reported.message,
+      ]
+        .filter(Boolean)
+        .join(". ") || undefined;
     addToast({
       type:
         reported.message || tally.failures > 0 || conflictNote || tally.stopped
           ? "warning"
           : "success",
       title: updateAllTitle(tally),
-      message:
-        [
-          updateAllFailureMessage(tally),
-          conflictNote,
-          skippedNames.size > 0 ? `Skipped ${[...skippedNames].join(", ")}` : null,
-          reported.message,
-        ]
-          .filter(Boolean)
-          .join(". ") || undefined,
+      ...(failures
+        ? {
+            message: notes(
+              `${tally.failures} ${tally.failures === 1 ? "copy was" : "copies were"} not updated`,
+            ),
+            details: notes(failures),
+          }
+        : { message: notes(undefined) }),
       ...forkConflictHandOver(tally.conflicted),
     });
     const dotfiles = dotfilesToast(tally.dotfiles);

@@ -278,6 +278,9 @@ test("Fork, and Fork and save, use the shared folder of a skill that Claude Code
   await openSkillPage(page, "code-review");
   await page.getByRole("button", { name: "Fork", exact: true }).click();
   await expect(toasts(page).getByText("Forked code-review", { exact: true })).toBeVisible();
+  await toasts(page).getByRole("button", { name: "Undo" }).click();
+  await expect(toasts(page).getByText("Undone for code-review", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Fork", exact: true })).toBeVisible();
 
   // Claude Code's own list opens the skill at the link.
   await openSidebarPage(page, "Agents");

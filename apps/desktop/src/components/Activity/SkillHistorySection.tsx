@@ -129,7 +129,7 @@ function undoneToast(event: SkillEvent): Omit<Toast, "id"> {
   return {
     type: "success",
     title: event.skill ? `Undone for ${event.skill}` : "Undone",
-    message: `Took back: ${eventLabel(event, agent)}.`,
+    message: `${event.skill ? "It is" : "All is"} as it was before “${eventLabel(event, agent)}”.`,
   };
 }
 

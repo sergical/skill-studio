@@ -180,8 +180,8 @@ export interface Toast {
   /** Text that opens on the toast's "Details" button: paths, or what a tool wrote. */
   details?: string;
   duration?: number;
-  /** A secondary button - see `ToastContainer`. */
-  action?: { label: string; onClick: () => void };
+  /** The toast closes on a press, or stays with `keepsToast`: the person still needs its text. */
+  action?: { label: string; onClick: () => void; keepsToast?: boolean };
   /** A second button beside `action`. */
   cancel?: { label: string; onClick: () => void };
 }

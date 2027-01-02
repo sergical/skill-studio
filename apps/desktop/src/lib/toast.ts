@@ -7,10 +7,11 @@
 
 import { createElement } from "react";
 
+import { Button } from "@skill-studio/ui";
 import { toast } from "sonner";
 
 import { ToastMessage } from "../components/ui/ToastMessage";
-import { failureAdvice } from "./failure-advice";
+import { failureAdvice, isToolOutput } from "./failure-advice";
 
 import type { Toast } from "@skill-studio/lib";
 
@@ -24,6 +25,9 @@ const PROBLEM_MS = 8000;
 const MESSAGE_FITS = 140;
 /** What a caught value that says nothing reads as (`invokeErrorMessage`). */
 const SAYS_NOTHING = "Unknown error";
+
+/** Sonner finds its buttons, and App.css lays out two of them, by these attributes. */
+const SECOND_BUTTON = { "data-button": true, "data-cancel": true };
 
 const isProblem = ({ type }: Pick<Toast, "type">) => type === "error" || type === "warning";
 
@@ -56,13 +60,14 @@ function problemText({ type, message, details }: Omit<Toast, "id">): [string?, s
       failed ? "Try again. If it keeps failing, send feedback from Settings." : undefined,
       details,
     ];
-  const text = message.trim();
+  // The backend writes "Could not"; every screen says "Couldn't".
+  const text = message.trim().replace(/\bCould not /g, "Couldn't ");
   const advice = failureAdvice(text);
   if (advice) return [advice, text];
-  const isToolOutput = text.includes("\n");
-  if (!isToolOutput && text.length <= MESSAGE_FITS) return [text];
+  const ownWords = !isToolOutput(text);
+  if (ownWords && text.length <= MESSAGE_FITS) return [text];
   const [firstSentence] = text.split(/(?<=[.!?])\s/);
-  if (!isToolOutput && firstSentence.length <= MESSAGE_FITS) return [firstSentence, text];
+  if (ownWords && firstSentence.length <= MESSAGE_FITS) return [firstSentence, text];
   return [
     failed ? "Try again. If it fails again, Details says why." : "Details says what went wrong.",
     text,
@@ -78,7 +83,13 @@ export function showToast(id: string, input: Omit<Toast, "id">): string {
   const closeButton = duration === Infinity && !cancel;
   const text = (shown: string | undefined) =>
     shown ? createElement(ToastMessage, { text: shown }) : undefined;
-  const actionButton = action && { label: action.label, onClick: action.onClick };
+  const actionButton = action && {
+    label: action.label,
+    onClick: (event: { preventDefault: () => void }) => {
+      if (action.keepsToast) event.preventDefault();
+      action.onClick();
+    },
+  };
   // The toast stays, with the whole text in it, until the person closes it.
   const openDetails = (event: { preventDefault: () => void }) => {
     event.preventDefault();
@@ -96,11 +107,7 @@ export function showToast(id: string, input: Omit<Toast, "id">): string {
   const secondButton = cancel
     ? { label: cancel.label, onClick: cancel.onClick }
     : details && actionButton
-      ? createElement(
-          "button",
-          { type: "button", "data-button": true, "data-cancel": true, onClick: openDetails },
-          detailsLabel,
-        )
+      ? createElement(Button, { size: "xs", ...SECOND_BUTTON, onClick: openDetails }, detailsLabel)
       : undefined;
 
   toast[type](title, {

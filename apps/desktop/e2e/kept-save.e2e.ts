@@ -6,9 +6,13 @@
 import { expect, test } from "@playwright/test";
 import { openApp } from "./app-harness";
 
-test("a save kept aside by a crash is announced once and both files open", async ({ page }) => {
+test("a save kept aside by a crash is announced once, and its notice stays after the files open", async ({
+  page,
+}) => {
   await openApp(page, "/?kept-save");
-  await expect(page.getByRole("button", { name: "Open both" })).toHaveCount(1);
+  const openBoth = page.getByRole("button", { name: "Open both" });
+  await expect(openBoth).toHaveCount(1);
+  await openBoth.click();
   await page.getByRole("button", { name: "Details" }).click();
   const kept = page.getByText("~/.agents/skills/.skill-studio-recovery-find-bugs-01JFX3", {
     exact: false,

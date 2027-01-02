@@ -37,7 +37,7 @@ export function useKeptEditorSavesNotice() {
             )
             .join("\n\n"),
           duration: Infinity,
-          action: { label: "Open both", onClick: () => void openFiles() },
+          action: { label: "Open both", onClick: () => void openFiles(), keepsToast: true },
         });
       })
       .catch(() => undefined);

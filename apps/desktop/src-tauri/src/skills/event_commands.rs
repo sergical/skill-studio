@@ -1231,18 +1231,24 @@ pub async fn open_kept_editor_saves(
     trace: crate::timing_log::IpcTrace,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    crate::timing_log::time_core_command_blocking(&app, trace, "open_kept_editor_saves", || {
-        let paths: Vec<std::path::PathBuf> = read_kept_editor_saves()?
-            .into_iter()
-            .flat_map(|save| [save.kept, save.original])
-            .filter(|path| path.exists())
-            .collect();
-        if paths.is_empty() {
-            return Err("No save is kept aside any more.".to_string().into());
-        }
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        Ok(super::skill_editor::open_paths_in_editor(&home, &paths)?)
-    })
+    // As the read above: a kept save can be why recovery does not finish, and the files open anyway.
+    crate::timing_log::time_command_after_recovery_attempt(
+        &app,
+        trace,
+        "open_kept_editor_saves",
+        || {
+            let paths: Vec<std::path::PathBuf> = read_kept_editor_saves()?
+                .into_iter()
+                .flat_map(|save| [save.kept, save.original])
+                .filter(|path| path.exists())
+                .collect();
+            if paths.is_empty() {
+                return Err("No save is kept aside any more.".to_string().into());
+            }
+            let home = dirs::home_dir().ok_or("Could not find home directory")?;
+            Ok(super::skill_editor::open_paths_in_editor(&home, &paths)?)
+        },
+    )
     .await
 }
 
