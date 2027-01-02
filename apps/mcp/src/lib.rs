@@ -1470,11 +1470,10 @@ impl SkillStudioServer {
         };
         // Host delivery waits on HTTP. Run it on the blocking pool so a
         // Tokio worker stays free for other MCP traffic (ping, cancel).
-        match tokio::task::spawn_blocking(move || {
+        let send = skill_studio_host::telemetry::CommandSpan::bind_current(move || {
             skill_studio_host::telemetry::send_feedback(&feedback)
-        })
-        .await
-        {
+        });
+        match tokio::task::spawn_blocking(send).await {
             Ok(Ok(feedback_id)) => {
                 CallToolResult::structured(serde_json::json!({ "feedback_id": feedback_id }))
             }

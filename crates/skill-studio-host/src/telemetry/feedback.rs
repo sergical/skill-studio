@@ -8,7 +8,9 @@
 
 use sentry::{Client, Hub};
 
-use super::{consent_from_registry, resolve_consent, Surface, PROCESS, SHUTDOWN_FLUSH};
+use super::{
+    consent_from_registry, resolve_consent, CommandSpan, Surface, PROCESS, SHUTDOWN_FLUSH,
+};
 
 const TASK_MAX: usize = 200;
 const DESCRIPTION_MAX: usize = 4096;
@@ -177,7 +179,17 @@ pub fn send_feedback(feedback: &Feedback) -> Result<String, FeedbackError> {
         return Err(error);
     }
     let client = Hub::current().client().ok_or(FeedbackError::Unavailable)?;
-    deliver(feedback, client.as_ref())
+    deliver(feedback, client.as_ref(), sent_trace())
+}
+
+/// The trace of the action that sends this report. None while the telemetry switch is off,
+/// because then nothing else of that action reaches Sentry.
+fn sent_trace() -> Option<CommandSpan> {
+    PROCESS
+        .get()
+        .filter(|(_, consent)| consent.enabled())
+        .and_then(|_| CommandSpan::current())
+        .filter(|span| span.sampled)
 }
 
 enum Gate {
@@ -213,13 +225,18 @@ fn feedback_gate() -> Gate {
     }
 }
 
-fn deliver(feedback: &Feedback, client: &Client) -> Result<String, FeedbackError> {
+fn deliver(
+    feedback: &Feedback,
+    client: &Client,
+    trace: Option<CommandSpan>,
+) -> Result<String, FeedbackError> {
     let options = client.options();
     let dsn = options.dsn.as_ref().ok_or(FeedbackError::Unavailable)?;
     let (id, bytes) = envelope_bytes(
         feedback,
         options.release.as_deref(),
         options.environment.as_deref(),
+        trace,
     )?;
     let auth = dsn.to_auth(Some(options.user_agent.as_ref())).to_string();
     let url = dsn.envelope_api_url().to_string();
@@ -263,6 +280,7 @@ fn envelope_bytes(
     feedback: &Feedback,
     release: Option<&str>,
     environment: Option<&str>,
+    trace: Option<CommandSpan>,
 ) -> Result<(String, Vec<u8>), FeedbackError> {
     let id = event_id();
     let message = scrub(&feedback.message);
@@ -288,6 +306,12 @@ fn envelope_bytes(
     }
     if let Some(environment) = environment {
         payload["environment"] = serde_json::json!(environment);
+    }
+    if let Some(trace) = trace {
+        payload["contexts"]["trace"] = serde_json::json!({
+            "trace_id": trace.trace_id,
+            "span_id": trace.span_id,
+        });
     }
     let payload_bytes = serde_json::to_vec(&payload).map_err(|_| FeedbackError::Unavailable)?;
     let mut bytes = serde_json::to_vec(&serde_json::json!({
@@ -1181,7 +1205,8 @@ mod tests {
 
         let (ok_port, ok_rx) = loopback_receiver("200 OK");
         let ok_client = client_for_port(ok_port);
-        let id = deliver(&feedback, &ok_client).unwrap();
+        let trace = CommandSpan::start(crate::telemetry::Trigger::User, None);
+        let id = deliver(&feedback, &ok_client, Some(trace)).unwrap();
         let body = ok_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let text = String::from_utf8(body).unwrap();
         assert!(text.contains("\"type\":\"feedback\""), "{text}");
@@ -1193,6 +1218,8 @@ mod tests {
         assert!(text.contains("\"surface\":\"mcp\""), "{text}");
         assert!(text.contains("\"ip_address\":null"), "{text}");
         assert!(text.contains("\"geo\":{}"), "{text}");
+        let trace_id = format!("\"trace_id\":\"{}\"", trace.trace_id);
+        assert!(text.contains(&trace_id), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");
@@ -1280,7 +1307,7 @@ mod tests {
         let (fail_port, fail_rx) = loopback_receiver("503 Service Unavailable");
         let fail_client = client_for_port(fail_port);
         assert_eq!(
-            deliver(&feedback, &fail_client),
+            deliver(&feedback, &fail_client, None),
             Err(FeedbackError::SendFailed)
         );
         let failed_body = fail_rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1322,7 +1349,10 @@ mod tests {
             let _ = stream.write_all(response.as_bytes());
         });
         let client = client_for_port(redirect_port);
-        assert_eq!(deliver(&feedback, &client), Err(FeedbackError::SendFailed));
+        assert_eq!(
+            deliver(&feedback, &client, None),
+            Err(FeedbackError::SendFailed)
+        );
         assert!(
             ok_rx.recv_timeout(Duration::from_millis(200)).is_err(),
             "following the redirect would POST to the 200 sink"
