@@ -4,9 +4,9 @@ Skill Studio answers three questions about a person's skills: did an agent use
 it, did the agent see its description, and is anything broken. Every page
 answers one question, in the same words and the same shapes as the others, and
 shows the rows that have a decision in them. What needs nothing from the person
-is behind one quiet link, or gone. A list for finding something, such as Skills,
-keeps every row and puts the ones with a decision first. Read this before you
-add a page, a card or a string.
+is behind one quiet link, or gone. The Skills page also answers where a skill
+is, so it lists all of them, under the ones that need a decision. Read this
+before you add a page, a card or a string.
 
 ## Before you design
 
@@ -102,8 +102,9 @@ characters").
 
 A count names the one thing it counts, and the same count is the same number on
 every screen. A skill counts once, however many copies it has. The number above
-a list equals the rows in it; a folded row and a "12 more" link say how many
-rows they stand for and count as that many.
+a list equals the rows in it. A folded row and a "more" link say how many rows
+they stand for, so the sum still fits: "100 sessions" stands above seven rows
+and one folded "No skills used · 93 sessions".
 
 ## Page anatomy
 
@@ -158,8 +159,7 @@ rows they stand for and count as that many.
 A list that grows with the person's skills, projects or sessions stays easy to
 use with 450 skills. It says its order and its count, and has a search that
 ranks like the command palette: the best match first. A worktree counts as its
-repo. Rows that say the same are folded into one ("No skills used · 93
-sessions").
+repo. Rows that say the same are folded into one.
 
 ## Toasts
 
@@ -187,16 +187,16 @@ Home, Skills, Plugins, Packs, Agents, Activity, then Parked. Agents has two
 tabs: What it sees (`kind: "listing"`) and What it used
 (`kind: "sessions"`); both keep the `harness` in the view, so a tab switch
 keeps the chosen agent. Home links to the page that answers in full: the week
-opens Activity, an agent opens its What it sees tab, a count opens Skills
-filtered to exactly those skills.
+opens Activity, the agents row opens Agents, a count opens Skills filtered to
+exactly those skills.
 
-Home says whether your skills need you, and which ones. It has three blocks:
+Home says whether your skills need you, and which ones. It is one card with two
+quiet rows under it:
 
-- **Needs attention** shows Broken, Warnings and Updates first. Each count opens
-  Skills filtered to exactly those skills. Show up to six names, or three when
-  there is also a usage review. Show Copy prompt and MCP setup together, in
-  Agent options when the review stands alone. Keep safety warnings on each
-  affected prompt line.
+- **Needs attention** shows Broken, Warnings and Updates first. Show up to six
+  names, or three when there is also a usage review. Show Copy prompt and MCP
+  setup together, in Agent options when the review stands alone. Keep safety
+  warnings on each affected prompt line.
 - **Usage review** lives inside the same card. Selected agents determine the
   unused count. The all-agent comparison shared with skill detail and the CLI
   supplies the reasons. Review opens the suggestions, and one quiet link opens
@@ -206,12 +206,9 @@ Home says whether your skills need you, and which ones. It has three blocks:
   incomplete. Search across the whole group, ten rows per page. Opening a review
   changes nothing. Park acts at once and offers Undo, as it does in the Skills
   list.
-
-- **This week**: the uses of the last seven days as one number and a bar per
-  day, then the six skills used most in those days, each with a bar of its
-  share and its count.
-- **Agents**: one row per agent the user keeps, with what it sees, what its
-  skill list cuts (in the warning color) and its uses this week.
+- **This week** is one row: the uses of the last seven days as one number.
+- **Agents** is one row: the agents the user keeps and, in the warning color,
+  how many skills their skill lists cut.
 
 Counts, rows and the prompt read one source (`homeCounts`), from the history
 of the agents the user keeps, so a row never disagrees with a number and the
@@ -224,13 +221,10 @@ that cuts skills and no other counts, it says "Nothing broken, no warnings". It 
 back can still have failed to resolve one skill. When a cut skill list is the only thing to hand
 over, the headline names it ("Codex lists 2 skills by name only"), so the
 prompt never stands beside a line that says nothing is wrong. With no uses
-this week, Most used is not drawn: no empty list, no repeat of "No readable
-history".
+this week, the This week row is not drawn.
 
-The blocks share one grid. Narrow, they stack: card, week, agents. From 44rem
-the week and the agents share a row under the card. Home is at most 60rem
-wide: past that, a row's name and its number drift too far apart to read as
-one line.
+Home is at most 60rem wide: past that, a row's name and its number drift too far
+apart to read as one line.
 
 The command palette opens on Needs attention, in the Skills table's order; its
 Go to list shows the same places as the sidebar.
@@ -239,9 +233,9 @@ Go to list shows the same places as the sidebar.
 
 - `accent` is for things a person can press or has selected: buttons, focus
   rings, toggles.
-- `data` (`--color-data`) is for counts drawn as shapes: Home's bars and the
-  Activity heatmap. It shares the accent hue today; use the `data` name so the
-  two jobs can split in one place.
+- `data` (`--color-data`) is for counts drawn as shapes, such as the Activity
+  heatmap. It shares the accent hue today; use the `data` name so the two jobs
+  can split in one place.
 - `error`, `warning` and `success` mean broken, drifted and done. Never use
   them for decoration.
 
