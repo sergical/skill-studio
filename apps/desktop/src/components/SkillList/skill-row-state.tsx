@@ -10,6 +10,7 @@ import {
   ATTENTION_ORDER,
   attentionCategoryOf,
   copiesThatDiffer,
+  copyProjectName,
   describeSpecViolations,
   headerProblemMessages,
   hiddenCodeScripts,
@@ -366,7 +367,7 @@ export function whereFacts(
     if (!locationsByKey.has(key)) {
       locationsByKey.set(key, {
         kind: "project",
-        name: d.project_path.split("/").filter(Boolean).pop() ?? d.project_path,
+        name: copyProjectName(d) ?? d.project_path,
         path: d.project_path,
         entries: [],
       });
