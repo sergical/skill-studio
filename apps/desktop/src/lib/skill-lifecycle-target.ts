@@ -512,7 +512,7 @@ export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | n
     return "In a skills folder that is a link; remove it where the link points to";
   }
   if (skill.deployments.some((deployment) => deployment.is_symlink)) {
-    return "A link to a folder elsewhere; remove the link from Locations";
+    return "A link to a folder elsewhere; delete the link to remove it here";
   }
   return null;
 }
