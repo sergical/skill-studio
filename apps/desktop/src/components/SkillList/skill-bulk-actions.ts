@@ -26,6 +26,7 @@ import {
   pullsExistingFork,
   pullSkillFork,
   skillLifecycleScopes,
+  isLiveCopy,
   skillParkVerb,
   skillRemovableScopes,
   skillRemovalBlockedReason,
@@ -480,6 +481,13 @@ export function bulkActionToast(
   const changed = result.succeeded.length;
   const parts: string[] = [];
   if (plan.skipped.length > 0) parts.push(describeSkipped(plan.skipped));
+  const onInProject =
+    action.kind === "park"
+      ? result.succeeded.filter(({ deployments }) =>
+          deployments.some((at) => at.scope === "project" && isLiveCopy(at)),
+        ).length
+      : 0;
+  if (onInProject > 0) parts.push(`${onInProject} still on in a project`);
   const copies = result.copies;
   const showCopies =
     action.kind === "update" &&
