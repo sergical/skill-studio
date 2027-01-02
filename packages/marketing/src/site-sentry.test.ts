@@ -302,7 +302,10 @@ describe("sent data", () => {
     ];
     const [, [[, payload]]] = scrubSentryEnvelope(envelope);
 
-    expect(payload).toEqual({ transaction: "/docs", user: { geo: {} } });
+    expect(payload).toEqual({
+      transaction: "/docs",
+      user: { geo: { region: "not recorded" } },
+    });
   });
 
   it("keeps text that is not a URL", () => {
