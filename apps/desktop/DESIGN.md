@@ -2,8 +2,11 @@
 
 Skill Studio answers three questions about a person's skills: did an agent use
 it, did the agent see its description, and is anything broken. Every page
-answers one of them, in the same words and the same shapes as the others.
-Read this before you add a page, a card or a string.
+answers one question, in the same words and the same shapes as the others, and
+shows the rows that have a decision in them. What needs nothing from the person
+is behind one quiet link, or gone. A list for finding something, such as Skills,
+keeps every row and puts the ones with a decision first. Read this before you
+add a page, a card or a string.
 
 ## Before you design
 
@@ -22,7 +25,10 @@ Read this before you add a page, a card or a string.
 ## Words
 
 Use these words in every string a person reads. Code identifiers may keep
-`harness`, `client` and `listing`; UI text may not.
+`harness`, `client` and `listing`; UI text may not. One thing has one name on
+every screen, and the name means something to a person who does not know how the
+app is built. Change a word that needs a dictionary. The name of a tool, a file
+or a setting is a label only where the person has something to choose there.
 
 | Say                                                                       | Never say                             | Means                                                  |
 | ------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------ |
@@ -59,6 +65,8 @@ the same problem reads the same in every short form. The rules it follows:
   OpenCode", "Copy differs · Universal folder".
 - Never repeat the state shown beside it: no "Broken link" next to a Broken
   mark.
+- Fit the text in its column at 900×600: choose shorter words, so that no
+  ellipsis cuts the reason.
 - Never show an absolute path. A path goes in the row's tooltip, from the home
   folder (`~/.claude/skills/commit`), in monospace.
 - Name where by agent, with the project first for a project copy. Leave out
@@ -67,10 +75,12 @@ the same problem reads the same in every short form. The rules it follows:
 The long text (`HealthIssue.detail`) stays for the skill's own page, where
 there is room to explain.
 
-Broken means an agent does not load the skill. Which category a skill is in
-comes from [`skill-attention.ts`](../../packages/lib/src/skill-attention.ts),
-so Home's counts, the Skills groups and filter, and the command palette list
-the same skills in the same order.
+Broken means an agent does not load the skill. A skill is in one category, the
+worst that applies: one with a warning and an update is under Warnings only. The
+category comes from
+[`skill-attention.ts`](../../packages/lib/src/skill-attention.ts), so Home's
+counts, the Skills groups and filter, and the command palette list the same
+skills in the same order.
 
 Known gap: notes the core writes (`crates/skill-studio-core/src/skill_sessions.rs`,
 `listing_visibility.rs`) still say "listing". The CLI and MCP print the same
@@ -84,11 +94,21 @@ says "the Grok Build app" and "the terminal"; neither is the name of an agent.
 ## Headlines name the consequence
 
 A summary card's number says what the person gets, not the input that caused
-it. "0 of 35 skills keep a description", not "300 characters". The input goes
-in the line under it ("Budget 300 characters · 0.01% of context").
+it. "Claude Code sees only the name of 35 skills", not "300 characters". The
+input goes in the line under it where the person can change it ("Budget 300
+characters").
+
+## Counts
+
+A count names the one thing it counts, and the same count is the same number on
+every screen. A skill counts once, however many copies it has. The number above
+a list equals the rows in it; a folded row and a "12 more" link say how many
+rows they stand for and count as that many.
 
 ## Page anatomy
 
+- A page fits the smallest window, 900×600: nothing overlaps or runs out of the
+  window, and the main content is in view without scrolling.
 - Every page is a `PageShell`. Its title is the sidebar label. Tabs within a
   place are line `Tabs` in `toolbar` (see `AgentTabs`), with the first label
   on the page's left edge; filters go in `actions`.
@@ -117,9 +137,9 @@ in the line under it ("Budget 300 characters · 0.01% of context").
 - Numbers that are compared sit in one right-aligned column in
   `tabular-nums`. Say the unit once, in the title row or the headline, not on
   every row.
-- One block leads a page. It alone has a card and the `text-display` numbers;
-  the sections under it are bare. Four blocks of equal weight give the eye
-  nowhere to start.
+- One block, the main content, leads a page and comes first. It alone has a card
+  and the `text-display` numbers; the sections under it are bare. Four blocks of
+  equal weight give the eye nowhere to start.
 - A card that leads a page may hold the rows behind its numbers under a
   hairline, and end with a footer for a quiet action. A card whose title would
   repeat its own first line has no title; give it an `aria-label`.
@@ -133,14 +153,33 @@ in the line under it ("Budget 300 characters · 0.01% of context").
   `list-none` or a marker of your own unless the summary is a row with its own
   chevron, and then set `data-own-marker`.
 
+## Lists
+
+A list that grows with the person's skills, projects or sessions stays easy to
+use with 450 skills. It says its order and its count, and has a search that
+ranks like the command palette: the best match first. A worktree counts as its
+repo. Rows that say the same are folded into one ("No skills used · 93
+sessions").
+
 ## Toasts
 
+After every change one message says what happened and offers Undo ("Parked
+commit · Undo").
+
 A toast sits in the sidebar's empty space, between Parked and the Sync row, and
-is never wider than the sidebar. Every place over the page covers controls: at the
-default window size (1200x800) a toast at the bottom right lay on the switch
-that had just been used, so a second click on it did nothing. A toast's buttons
-have their own row, and a long error scrolls inside it. It moves only 8px when it
-comes and goes, so it never crosses the Sync row.
+is never wider than the sidebar. Every place over the page covers controls: at
+the default window size (1200x800) a toast at the bottom right lay on the switch
+that had just been used, so a second click on it did nothing. The buttons of a
+toast or any other notice have their own row and sit side by side, so their
+labels are short. A long error scrolls inside the toast. It moves only 8px when
+it comes and goes, so it never crosses the Sync row.
+
+## Work in progress
+
+Whatever takes longer than a moment says what is running and, where it knows,
+how far ("Updating skills · 3 of 45"). Content that appears, moves or changes
+its count does so under such a sign. When the work ends, the screen says so and
+what came of it ("45 skills updated").
 
 ## Places
 
@@ -160,14 +199,13 @@ Home says whether your skills need you, and which ones. It has three blocks:
   affected prompt line.
 - **Usage review** lives inside the same card. Selected agents determine the
   unused count. The all-agent comparison shared with skill detail and the CLI
-  supplies the reasons. The total opens every unused skill. Review opens only
-  the suggestions and names the subset when some skills need no action. The
-  prompt menu names its full scope. A row opens just its group. When that
-  group empties, offer the remaining suggestions. Distinguish a reason to keep
-  a skill from too little evidence to decide. Keep known uses visible while
-  reading history. Withhold Park when the comparison is incomplete.
-  Search across the whole group, ten rows per page. Opening a review changes
-  nothing. Parking a skill requires confirmation.
+  supplies the reasons. Review opens the suggestions, and one quiet link opens
+  the unused skills that need no action. The prompt menu names its full scope.
+  Distinguish a reason to keep a skill from too little evidence to decide. Keep
+  known uses visible while reading history. Withhold Park when the comparison is
+  incomplete. Search across the whole group, ten rows per page. Opening a review
+  changes nothing. Park acts at once and offers Undo, as it does in the Skills
+  list.
 
 - **This week**: the uses of the last seven days as one number and a bar per
   day, then the six skills used most in those days, each with a bar of its
@@ -253,8 +291,9 @@ about that agent says them in full.
 
 ## Action weight
 
-One row leads with one action. The action that takes skills away (Remove)
-is `ghost`, the one that keeps them current (Update) is `outline`. Anything
-destructive opens a plan or a confirmation before it runs. A row with
+The same action has the same name, the same steps and the same message wherever
+it starts. One row leads with one action. The action that takes skills away
+(Remove) is `ghost`, the one that keeps them current (Update) is `outline`.
+Anything destructive opens a plan or a confirmation before it runs. A row with
 nothing to do shows its actions on hover or keyboard focus; Update shows
 outright, as `outline`, once a check finds the item behind.
