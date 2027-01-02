@@ -10605,8 +10605,9 @@ fn project_marker_is_spent(fs: &dyn ScopeFs, marker: &Path, project: &Path) -> b
         .is_ok_and(|bytes| bytes == project.to_string_lossy().as_bytes())
 }
 
-/// Takes away what park made around a copy that left `slot`: the empty slot
-/// and, after a project's last copy, the note that names the project.
+/// Takes away what park made around a copy that left `slot`: the empty slot,
+/// after a project's last copy the note that names the project, and after the
+/// last parked copy the parked folder itself.
 fn remove_empty_park_slot(
     rt: &Runtime,
     session: &crate::ports::MutationSession,
@@ -10620,13 +10621,14 @@ fn remove_empty_park_slot(
     }
     let notes = slot.join(crate::park_layout::COPY_ORIGIN_DIR);
     remove_park_scaffolding(rt, session, &[], &[slot.to_path_buf(), notes]);
-    let (Some(project), Some(key)) = (project, slot.parent()) else {
-        return;
-    };
-    let marker = key.join(crate::park_layout::PROJECT_ORIGIN_MARKER);
-    if project_marker_is_spent(rt.ports.fs.as_ref(), &marker, project) {
-        remove_park_scaffolding(rt, session, &[marker], &[key.to_path_buf()]);
+    if let (Some(project), Some(key)) = (project, slot.parent()) {
+        let marker = key.join(crate::park_layout::PROJECT_ORIGIN_MARKER);
+        if project_marker_is_spent(rt.ports.fs.as_ref(), &marker, project) {
+            remove_park_scaffolding(rt, session, &[marker], &[key.to_path_buf()]);
+        }
     }
+    let projects = parked_root.join(crate::park_layout::PARKED_PROJECTS_DIR);
+    remove_park_scaffolding(rt, session, &[], &[parked_root, projects]);
 }
 
 /// Undoes what a failed park created: the markers it wrote, then the

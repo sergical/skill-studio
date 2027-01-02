@@ -44,6 +44,12 @@
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
+      "function": "project_marker_is_spent",
+      "mirrors": ["CoreWritesAtOnce"],
+      "sha256": "1f1103749a9278b8f2d8b6ad9a55a16da754ac984fd16ba2874e487ef9f8ea9d"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops.rs",
       "function": "changed_since",
       "mirrors": ["CoreChecks"],
       "sha256": "03d9ff2075d7df0d1691c4ab4ca890f3d761b0acd06effcf4fca55e48573b467"
