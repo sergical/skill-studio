@@ -772,6 +772,7 @@ mod tests {
             }],
             projects: Vec::new(),
             project_folders: Vec::new(),
+            project_repos: Default::default(),
             invocations: Vec::new(),
             agents_with_history: None,
             history_status: Default::default(),

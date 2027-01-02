@@ -442,7 +442,7 @@ impl SkillUsage {
     /// The folders whose sessions belong to the selected projects: each project,
     /// and the worktrees that count as it.
     pub(crate) fn session_folders(&self, home: &Path, selection: &UsageFilter) -> Vec<PathBuf> {
-        let repos = self.index.project_repos(home);
+        let repos = self.index.project_repos(home, &selection.projects);
         let mut folders = Vec::new();
         for project in &selection.projects {
             // Rebuilt from its parts so `/work/` reads the same folder as `/work`.
@@ -501,7 +501,8 @@ impl SkillUsage {
         observations.sort();
         observations.dedup();
         let history = history_start(now);
-        let repos = self.index.project_repos(home);
+        let known = [&inventory.projects[..], &selection.projects].concat();
+        let repos = self.index.project_repos(home, &known);
         let mut by_skill: BTreeMap<&str, Tally> = installed
             .iter()
             .map(|name| (name.as_str(), Tally::default()))
@@ -861,7 +862,11 @@ mod tests {
         .unwrap();
         let transcripts = home.join(".claude/projects/app");
         fs::create_dir_all(&transcripts).unwrap();
-        for (day, folder) in [(1, &repo), (2, &live), (4, &gone)] {
+        // Only worktrees of `lib` used a skill, and all of them are gone.
+        let lib = home.join("src/lib");
+        fs::create_dir_all(lib.join(".git")).unwrap();
+        let of_lib = home.join(".t3/worktrees/lib/t3-old");
+        for (day, folder) in [(1, &repo), (2, &live), (4, &gone), (5, &of_lib)] {
             let line = claude_skill_line("gamma", &days_ago(day));
             let line = line.replace("/work", folder.to_str().unwrap());
             fs::write(
@@ -872,23 +877,33 @@ mod tests {
         }
 
         let mut usage = SkillUsage::load_read_only(None);
-        let of_repo = UsageFilter {
-            projects: vec![repo.clone()],
-            ..UsageFilter::default()
-        };
-        let report = usage.report_filtered(home, &scan(home), 30, now(), &of_repo);
+        for (project, uses) in [(&repo, 3), (&lib, 1)] {
+            let only = UsageFilter {
+                projects: vec![project.clone()],
+                ..UsageFilter::default()
+            };
+            let report = usage.report_filtered(home, &scan(home), 30, now(), &only);
+            let projects = BTreeMap::from([(project.display().to_string(), uses)]);
+            assert_eq!(row(&report, "gamma").projects, projects);
+        }
 
-        let projects = BTreeMap::from([(repo.display().to_string(), 3)]);
-        assert_eq!(row(&report, "gamma").projects, projects);
-        let repos = usage.index.project_repos(home);
-        let known_skills = BTreeSet::from(["gamma".to_owned()]);
+        // Activity counts projects from the hourly uses; `scan` adds one in `/work`.
+        let repos = usage.index.project_repos(home, &[&lib]);
         let filter = SkillUseFilter {
-            known_skills: &known_skills,
+            known_skills: &BTreeSet::from(["gamma".to_owned()]),
             sources: &DiscoverySources::default(),
             repos: &repos,
         };
         let activity = usage.index.stats_at(now(), &filter);
-        assert_eq!(activity[0].by_project_30_days[repo.to_str().unwrap()], 3);
+        let projects: BTreeSet<_> = activity[0]
+            .by_hour
+            .iter()
+            .filter_map(|use_| use_.project_path.as_deref().map(Path::new))
+            .collect();
+        assert_eq!(
+            projects,
+            BTreeSet::from([&*lib, &*repo, Path::new("/work")])
+        );
     }
 
     #[test]

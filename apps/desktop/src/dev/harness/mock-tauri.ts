@@ -64,7 +64,6 @@ import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockUsageCompare } from "./mock-usage-compare";
-import { worktreesOf } from "./large-estate";
 import { mockSessionActions, mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
@@ -497,7 +496,9 @@ export function installMockTauri(
         path,
         source: addedSet.has(path) ? "added" : "discovered",
         missing: false,
-        worktrees: worktreesOf(path),
+        worktrees: Object.values(currentSnapshot.project_repos ?? {}).filter(
+          (repo) => repo === path,
+        ).length,
         matches: null,
       });
     }

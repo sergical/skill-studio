@@ -2061,11 +2061,13 @@ impl SkillInvocationIndex {
         report.files_dropped += before - self.databases.len();
     }
 
-    /// The project each recorded folder counts as.
-    pub fn project_repos(&self, home: &Path) -> ProjectRepos {
+    /// The project each recorded folder counts as. `known` are the projects the
+    /// caller has: a removed worktree can be of one that no use names.
+    pub fn project_repos(&self, home: &Path, known: &[impl AsRef<Path>]) -> ProjectRepos {
         let folders = self
             .all_uses()
-            .filter_map(|use_| use_.project_path.as_deref());
+            .filter_map(|use_| use_.project_path.as_deref())
+            .chain(known.iter().filter_map(|folder| folder.as_ref().to_str()));
         ProjectRepos::read(&crate::RealFs::new(), home, folders)
     }
 

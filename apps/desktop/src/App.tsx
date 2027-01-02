@@ -164,7 +164,8 @@ function App() {
     return (
       <SkillPage
         skill={skill}
-        projects={snapshot?.projects}
+        projectFolders={snapshot?.project_folders}
+        projectRepos={snapshot?.project_repos}
         upstreamAhead={snapshot?.update_check.upstream_ahead}
         history={snapshot}
         skillsRevision={skillsRevision}

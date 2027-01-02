@@ -4,6 +4,7 @@
 // on the Add skill sheet and the Locations card.
 // ============================================================================
 
+import { copyProject } from "@skill-studio/lib";
 import type { Deployment, InstalledSkill, InstallScope } from "@skill-studio/lib";
 
 export interface ScopePresence {
@@ -13,20 +14,30 @@ export interface ScopePresence {
   plugin: boolean;
   /** Project folders holding a live copy, sorted. */
   projectPaths: string[];
+  /** The projects of those folders, sorted: a repository and its worktrees are one. */
+  projects: string[];
 }
 
 /** Live copies only: a parked copy is switched off, so it does not count. */
 export function scopePresence(deployments: readonly Deployment[]): ScopePresence {
   let global = false;
   let plugin = false;
+  const projectPaths = new Set<string>();
   const projects = new Set<string>();
   for (const d of deployments) {
     if (d.scope === "parked") continue;
     if (d.scope === "plugin") plugin = true;
-    else if (d.scope === "project" && d.project_path) projects.add(d.project_path);
-    else global = true;
+    else if (d.scope === "project" && d.project_path) {
+      projectPaths.add(d.project_path);
+      projects.add(copyProject(d) ?? d.project_path);
+    } else global = true;
   }
-  return { global, plugin, projectPaths: [...projects].sort() };
+  return {
+    global,
+    plugin,
+    projectPaths: [...projectPaths].sort(),
+    projects: [...projects].sort(),
+  };
 }
 
 /** Marker text for one scope group, or null when the skill is live in that scope only. */
@@ -36,7 +47,7 @@ export function scopeMarker(
 ): string | null {
   const liveGlobally = presence.global || presence.plugin;
   if (group.isGlobal) {
-    const count = presence.projectPaths.length;
+    const count = presence.projects.length;
     if (!liveGlobally || count === 0) return null;
     return `Also in ${count} ${count === 1 ? "project" : "projects"}`;
   }
@@ -75,8 +86,8 @@ export function otherScopeNote(
     if (!presence.global) return null;
     return `${already} installed globally. Installing here adds a second copy for this project.`;
   }
-  if (presence.projectPaths.length === 0) return null;
-  return `${already} in ${joinNames(presence.projectPaths.map(projectName))}. A global copy will apply to every project.`;
+  if (presence.projects.length === 0) return null;
+  return `${already} in ${joinNames(presence.projects.map(projectName))}. A global copy will apply to every project.`;
 }
 
 /**

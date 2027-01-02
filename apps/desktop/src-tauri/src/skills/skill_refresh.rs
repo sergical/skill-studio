@@ -112,9 +112,13 @@ pub struct SkillSnapshot {
     /// The projects to show: each folder of `project_folders`, a git worktree as
     /// its repository, once.
     pub projects: Vec<String>,
-    /// Every project folder the scan read, each worktree as its own.
-    #[serde(skip)]
+    /// Every project folder the scan read, each worktree as its own: the
+    /// choices for a change that is saved in the chosen folder.
+    #[serde(default)]
     pub project_folders: Vec<String>,
+    /// The repository of each of `project_folders` that is a git worktree.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_repos: BTreeMap<String, String>,
     pub invocations: Vec<SkillInvocationStats>,
     /// Agents with retained usage records, including uses of skills since removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1008,7 +1012,7 @@ fn rebuild_watched_snapshot_at(
                 if let Ok(index) = state.invocation_index.try_lock() {
                     if index.can_preview(home, &sources) {
                         let known_skills = built.skills.iter().map(|s| s.name.clone()).collect();
-                        let repos = index.project_repos(home);
+                        let repos = index.project_repos(home, &built.project_folders);
                         let filter = SkillUseFilter {
                             known_skills: &known_skills,
                             sources: &sources,
@@ -1445,7 +1449,7 @@ pub(crate) fn rebuild_invocations_at(
     before_indexing: impl FnOnce(),
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (revision, known_skills): (u64, BTreeSet<String>) = {
+    let (revision, folders, known_skills): (u64, Vec<String>, BTreeSet<String>) = {
         let guard = state
             .snapshot
             .read()
@@ -1455,6 +1459,7 @@ pub(crate) fn rebuild_invocations_at(
         };
         (
             snapshot.revision,
+            snapshot.project_folders.clone(),
             snapshot
                 .skills
                 .iter()
@@ -1475,7 +1480,7 @@ pub(crate) fn rebuild_invocations_at(
     // below, so a rebuild that straddles an hour boundary doesn't record the
     // new hour against cutoffs computed for the old one.
     let now = Utc::now();
-    let repos = invocation_index.project_repos(home);
+    let repos = invocation_index.project_repos(home, &folders);
     let filter = SkillUseFilter {
         known_skills: &known_skills,
         sources: &sources,
@@ -3298,7 +3303,7 @@ fn build_snapshot_releasing(
         if let Err(error) = index.save(cache_path) {
             eprintln!("skill refresh: failed to save invocation cache: {error}");
         }
-        let repos = index.project_repos(home);
+        let repos = index.project_repos(home, &project_paths);
         let filter = SkillUseFilter {
             known_skills: &known_skills,
             sources: &sources,
@@ -3336,6 +3341,7 @@ fn build_snapshot_releasing(
         skills,
         projects,
         project_folders,
+        project_repos: repos.into_map(),
         invocations,
         agents_with_history: Some(agents_with_history),
         history_status: report.history_status.clone(),
@@ -3958,6 +3964,7 @@ mod tests {
             }],
             projects: Vec::new(),
             project_folders: Vec::new(),
+            project_repos: Default::default(),
             invocations: Vec::new(),
             agents_with_history: None,
             history_status: Default::default(),

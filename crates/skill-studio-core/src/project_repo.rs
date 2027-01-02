@@ -178,6 +178,11 @@ impl ProjectRepos {
         self.0.get(folder).map(String::as_str)
     }
 
+    /// The repository of each worktree, by the worktree's folder.
+    pub fn into_map(self) -> BTreeMap<String, String> {
+        self.0
+    }
+
     /// The worktrees that count as `repo`.
     pub fn worktrees_of<'a>(&'a self, repo: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
         let of_repo = self.0.iter().filter(move |(_, of)| Path::new(of) == repo);

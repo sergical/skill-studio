@@ -9,7 +9,7 @@
 import { useState } from "react";
 import { Button } from "@skill-studio/ui";
 import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
-import { agentDisplayName, joinNames } from "@skill-studio/lib";
+import { agentDisplayName, copyProjectName, joinNames, worktreesLast } from "@skill-studio/lib";
 import type { AgentId, SkillException } from "@skill-studio/lib";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { SelectControl } from "../ui/SelectControl";
@@ -79,7 +79,8 @@ export function SkillLocationExceptions({
 interface HomeProjectSwitchesProps {
   group: ScopeGroup;
   groups: ScopeGroup[];
-  projects: string[];
+  projectFolders: string[];
+  projectRepos: Record<string, string>;
   exceptions: SkillException[];
   onAction: (action: LocationAction) => Promise<boolean>;
 }
@@ -88,12 +89,18 @@ interface HomeProjectSwitchesProps {
 export function HomeProjectSwitches({
   group,
   groups,
-  projects,
+  projectFolders,
+  projectRepos,
   exceptions,
   onAction,
 }: HomeProjectSwitchesProps) {
   const [selected, setSelected] = useState("");
-  const names = distinctProjectNames(projects);
+  // The setting is saved in the chosen folder, so a worktree is a choice of its own.
+  const names = distinctProjectNames(worktreesLast(projectFolders, projectRepos));
+  for (const folder of Object.keys(projectRepos)) {
+    const name = copyProjectName({ project_path: folder, project_repo: projectRepos[folder] });
+    if (name && names.has(folder)) names.set(folder, name);
+  }
   const project = names.has(selected) ? selected : "";
   const local = groups.find((g) => g.projectPath === project);
   const readers = group.rows.filter(
@@ -103,7 +110,7 @@ export function HomeProjectSwitches({
       !r.leftBehindLive &&
       (r.switchOn || r.conditions.some((c) => c.agentSetting)),
   );
-  if (!projects.length || !readers.length) return null;
+  if (!projectFolders.length || !readers.length) return null;
   const unsupported = new Set<string>();
   const reasons = new Set<string>();
   const agents = readers.flatMap((row) => {

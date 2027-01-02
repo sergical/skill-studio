@@ -17,7 +17,7 @@ import {
   isUnresolvedDeployment,
   skillReadByAgent,
 } from "./skill-coverage";
-import { copyProject } from "./skill-path-format";
+import { isCopyInProject } from "./skill-path-format";
 import { isPluginOnly, pluginDeployments } from "./skill-plugin-partition";
 import type { AgentId, Deployment, InstalledSkill, SkillSourceKind } from "./skill-types";
 
@@ -68,7 +68,7 @@ export function skillForCoverageScope(
   let deployments: Deployment[];
   if (isProjectScope(scope)) {
     deployments = [
-      ...skill.deployments.filter((d) => copyProject(d) === scope.project),
+      ...skill.deployments.filter((d) => isCopyInProject(d, scope.project)),
       ...skill.deployments.filter(isGlobalDeployment),
     ];
   } else if (scope === "global") {
@@ -87,7 +87,7 @@ function matchesScope(skill: InstalledSkill, scope: SkillListFilterScope): boole
   if (scope === "global") {
     return skill.deployments.some(isGlobalDeployment);
   }
-  return skill.deployments.some((d) => copyProject(d) === scope.project);
+  return skill.deployments.some((d) => isCopyInProject(d, scope.project));
 }
 
 /** Whether the agent labelled `harness` reads the folder this copy is in. A plugin's copy has only its own agent. */

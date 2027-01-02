@@ -1386,6 +1386,17 @@ export interface SkillSnapshot {
    * its repository, once.
    */
   projects: string[];
+  /**
+   * Every project folder the scan read, each worktree as its own: the
+   * choices for a change that is saved in the chosen folder.
+   */
+  project_folders: string[];
+  /**
+   * The repository of each of `project_folders` that is a git worktree.
+   */
+  project_repos?: {
+    [k: string]: string;
+  };
   invocations: SkillInvocationStats[];
   /**
    * Agents with retained usage records, including uses of skills since removed.

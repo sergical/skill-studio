@@ -13,6 +13,7 @@ function snapshot(revision: number, scannedAt: string): SkillSnapshot {
     skills_revision: revision,
     skills: [],
     projects: [],
+    project_folders: [],
     invocations: [],
     heatmap: { days: {} },
     scanned_at: scannedAt,

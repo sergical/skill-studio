@@ -44,7 +44,9 @@ import { useSkillFrontmatterRepair } from "./useSkillFrontmatterRepair";
 import { useSkillMdEditorState } from "./useSkillMdEditorState";
 
 interface SkillPageProps {
-  projects?: string[];
+  projectFolders?: string[];
+  /** The repository of each of `projectFolders` that is a git worktree. */
+  projectRepos?: Record<string, string>;
   /** `null` when the skill named by the route was removed since the page opened. */
   skill: InstalledSkill | null;
   /** The snapshot's forks whose original repo is ahead. */
@@ -206,7 +208,8 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
  */
 export function SkillPage({
   skill,
-  projects,
+  projectFolders,
+  projectRepos,
   upstreamAhead,
   history,
   skillsRevision,
@@ -369,7 +372,8 @@ export function SkillPage({
               />
             )}
             <SkillLocationsCard
-              projects={projects}
+              projectFolders={projectFolders}
+              projectRepos={projectRepos}
               skill={skill}
               onCompareCopies={() => setIsCompareOpen(true)}
               page={removalPage}

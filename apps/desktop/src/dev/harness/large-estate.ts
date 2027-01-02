@@ -122,7 +122,6 @@ const WORKTREES = Array.from(
 );
 /** A worktree counts as its repository, as the app's backend says. */
 const repoOf = (worktree: string) => `${HARNESS_HOME}/src/${worktree.split("/").slice(-2)[0]}`;
-export const worktreesOf = (repo: string) => WORKTREES.filter((w) => repoOf(w) === repo).length;
 const PROJECTS = [
   ...REPOSITORIES.map((name) => `${HARNESS_HOME}/src/${name}`),
   ...Array.from(
@@ -436,6 +435,8 @@ export function largeEstate(outdated: (skill: InstalledSkill) => InstalledSkill)
       ...Array.from({ length: 12 }, (_, index) => parkedSkill(index, now)),
     ],
     projects: PROJECTS,
+    project_folders: [...PROJECTS, ...WORKTREES],
+    project_repos: Object.fromEntries(WORKTREES.map((folder) => [folder, repoOf(folder)])),
     invocations,
     agents_with_history: ["claude-code", "codex", "opencode", "pi", "grok-build"],
     heatmap: { days: heatmap },

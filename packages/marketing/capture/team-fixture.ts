@@ -109,6 +109,7 @@ export function buildTeamSnapshot(later: boolean): SkillSnapshot {
     ...base,
     skills: [...PERSONAL, ...team],
     projects: [],
+    project_folders: [],
     invocations: [],
     update_check: {
       ...base.update_check,

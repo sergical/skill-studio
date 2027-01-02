@@ -28,7 +28,6 @@ import {
 } from "@skill-studio/ui";
 import {
   agentDisplayName,
-  copyProject,
   homeRelativePath,
   type DiscoverySourceSetting,
   type ProjectFolder,
@@ -109,14 +108,17 @@ function joinWithAnd(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** One skill per project path its deployments touch, counted once even when a skill deploys to
- * the same project through more than one harness - matches `SkillsView.tsx`'s own scope match. */
+/** One skill per project its deployments touch: each folder, and the repository of a worktree.
+ * Counted once even when a skill deploys to the same project through more than one harness -
+ * matches `SkillsView.tsx`'s own scope match. */
 function countSkillsByProject(snapshot: SkillSnapshot | undefined): Map<string, number> {
   const counts = new Map<string, number>();
   for (const skill of snapshot?.skills ?? []) {
-    const projectPaths = new Set(
-      skill.deployments.map(copyProject).filter((path): path is string => Boolean(path)),
-    );
+    const projectPaths = new Set<string>();
+    for (const { project_path, project_repo } of skill.deployments) {
+      if (project_path) projectPaths.add(project_path);
+      if (project_repo) projectPaths.add(project_repo);
+    }
     for (const path of projectPaths) {
       counts.set(path, (counts.get(path) ?? 0) + 1);
     }

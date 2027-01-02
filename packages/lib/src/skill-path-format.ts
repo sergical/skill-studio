@@ -45,19 +45,32 @@ export function basename(path: string): string {
   return path.split("/").pop() ?? path;
 }
 
+type CopyPlace = Pick<Deployment, "project_path" | "project_repo">;
+
 /** The project a copy counts as: its repository when its folder is a git worktree. */
-export function copyProject(copy: Pick<Deployment, "project_path" | "project_repo">) {
+export function copyProject(copy: CopyPlace) {
   return copy.project_repo ?? copy.project_path;
+}
+
+/** Whether a copy is in `project`. A repository has the copies in its worktrees too; a worktree
+ * that the user added by hand has its own. */
+export function isCopyInProject(copy: CopyPlace, project: string): boolean {
+  return copy.project_path === project || copy.project_repo === project;
 }
 
 /** Names a copy's project where its folder matters too: "storefront", or
  * "storefront, worktree t3-1a317df9" for a copy in a worktree. */
-export function copyProjectName(
-  copy: Pick<Deployment, "project_path" | "project_repo">,
-): string | undefined {
+export function copyProjectName(copy: CopyPlace): string | undefined {
   if (!copy.project_path) return undefined;
   const folder = basename(copy.project_path);
   return copy.project_repo ? `${basename(copy.project_repo)}, worktree ${folder}` : folder;
+}
+
+/** `folders` for a change that is saved in the chosen folder: every one, the worktrees last and
+ * those of one repository together. */
+export function worktreesLast(folders: readonly string[], repos: Record<string, string> = {}) {
+  const repoOf = (folder: string) => repos[folder] ?? "";
+  return [...folders].sort((a, b) => repoOf(a).localeCompare(repoOf(b)));
 }
 
 /**
