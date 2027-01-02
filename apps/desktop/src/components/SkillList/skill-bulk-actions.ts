@@ -107,7 +107,7 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
     case "park":
     case "unpark": {
       const verb = skillParkVerb(skill);
-      if (verb === null) return "no Global Universal folder";
+      if (verb === null) return "no global folder to park";
       if (action.kind === "park") return verb === "Park" ? null : "already parked";
       return verb === "Unpark" ? null : "not parked";
     }
