@@ -40,7 +40,8 @@ function selectListDeployment(
  * `reader` is the skill with its plugin copies, which the list leaves out of
  * `skill`: with an agent filter, the row opens a copy that agent reads (the
  * reader rule, `isCopyReadByAgent`), so a disabled own copy gives way to its
- * live plugin copy.
+ * live plugin copy. When the agent reads no copy, the row is there for the
+ * agent's own broken link, so it opens that.
  */
 export function deploymentForScope(
   skill: InstalledSkill,
@@ -50,7 +51,10 @@ export function deploymentForScope(
 ): string | undefined {
   const selected =
     selectListDeployment(skill, scope, harness) ??
-    (harness ? selectListDeployment(reader, scope, harness) : undefined);
+    (harness ? selectListDeployment(reader, scope, harness) : undefined) ??
+    skillForCoverageScope(skill, scope).deployments.find(
+      (d) => d.agent === harness && isUnresolvedDeployment(d),
+    );
   if (!selected || isUnresolvedDeployment(selected)) return selected?.path;
   const backing = selected.backing;
   if (backing.kind === "linked-to") {
