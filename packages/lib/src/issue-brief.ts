@@ -7,10 +7,11 @@
 // path. `more` is the one fact the line leaves out, for the row's tooltip.
 // ============================================================================
 
+import { agentDisplayName } from "./agent-setup";
 import type { HealthIssue, HealthIssueKind } from "./skill-health";
 import { homeRelativePath } from "./skill-path-format";
 import type { Deployment } from "./skill-types";
-import { describeSpecViolationImpact } from "./skill-violation-text";
+import { agentsThatSkip, describeSpecViolationImpact } from "./skill-violation-text";
 
 /** One line of a tooltip: a few words that may wrap, a name kept on one line, or a path kept on
  * one line in monospace. */
@@ -46,6 +47,22 @@ function place(deployment: Deployment): string {
       ? deployment.project_path.split("/").filter(Boolean).pop()
       : undefined;
   return project ? `${project} · ${agent}` : agent;
+}
+
+/** `place` for a sentence that compares two copies: it also says when a copy is the global one. */
+const placeInFull = (deployment: Deployment): string =>
+  deployment.scope === "project" ? place(deployment) : `Global · ${place(deployment)}`;
+
+const UNIVERSAL_FOLDER_LINE: BriefLine = {
+  text: "Several agents read the Universal folder, .agents/skills",
+};
+
+/** Which agent loads a skill differently because of `violation`, for a header that loads. */
+function whoLoadsDifferently(violation: string): string | undefined {
+  const [agent] = agentsThatSkip(violation);
+  if (agent) return `${agentDisplayName(agent)} skips it`;
+  if (violation.includes("does not match its directory name")) return "Has two names";
+  return describeSpecViolationImpact(violation).includes("pi shows") ? "pi warns" : undefined;
 }
 
 const sentence = (text: string): BriefLine[] => (text ? [{ text }] : []);
@@ -94,13 +111,22 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
     case "duplicate": {
       const drifting = issue.problems.flatMap((problem) => copy(problem.copy) ?? []);
       const reference = copy(issue.problems[0]?.other_copy);
-      const more = sentence(reference ? `Compared with the copy in ${place(reference)}` : "");
+      const others = reference ? placeInFull(reference) : "the other copy";
+      const more: BriefLine[] = drifting.map((deployment) => ({
+        text: `${placeInFull(deployment)} differs from ${others}`,
+      }));
+      if ([...drifting, reference].some((deployment) => deployment?.agent === "shared"))
+        more.push(UNIVERSAL_FOLDER_LINE);
       if (drifting.length !== 1) {
         const what = `${drifting.length} copies differ`;
         return { ...brief(what, more), which: what };
       }
-      const which = `${agentFolder(drifting[0])} copy`;
-      return { ...brief("Copy differs", more, place(drifting[0])), which };
+      const [differing] = drifting;
+      // Two copies in the same agent's folder, one global and one in a project: the folder says
+      // nothing, the place does.
+      const scope = differing.scope === "project" ? "Project" : "Global";
+      const which = `${differing.agent === reference?.agent ? scope : agentFolder(differing)} copy`;
+      return { ...brief("Copy differs", more, place(differing)), which };
     }
     case "linked-root": {
       const agent = issue.harnessLabel ?? "An agent";
@@ -117,11 +143,13 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
         "No readable description",
         sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
       );
-    case "spec-warning":
-      return brief(
-        "Loads differently per agent",
-        sentence(describeSpecViolationImpact(issue.problems[0]?.message ?? "")),
-      );
+    case "spec-warning": {
+      const violation = issue.problems[0]?.message ?? "";
+      return {
+        ...brief("Loads differently per agent", sentence(describeSpecViolationImpact(violation))),
+        which: whoLoadsDifferently(violation),
+      };
+    }
     case "hidden-code":
       return brief("Script hides its code", [
         { text: "Malicious skills do this. Do not run it" },
@@ -131,15 +159,26 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
       return brief("Source reported for malware", [
         { text: "Do not use it until you have checked what it does" },
       ]);
-    case "home-path":
-      return brief("Path may not work here", sentence(issue.detail));
-    case "missing-skill":
-      return brief(
-        issue.problems.length === 1
-          ? "Needs a missing skill"
-          : `Needs ${issue.problems.length} missing skills`,
-        issue.problems.map((problem) => ({ text: problem.message })),
-      );
+    case "home-path": {
+      // "SKILL.md:16 uses an absolute path that may not work here."
+      const line = /^SKILL\.md:(\d+) /.exec(issue.detail)?.[1];
+      return {
+        ...brief("Path may not work here", sentence(issue.detail)),
+        which: line && `SKILL.md line ${line}`,
+      };
+    }
+    case "missing-skill": {
+      const count = issue.problems.length;
+      // "SKILL.md:16 runs the skill grilling, which is not installed."
+      const name = / the skill (.+), which is not installed/.exec(issue.problems[0]?.message ?? "");
+      return {
+        ...brief(
+          count === 1 ? "Needs a missing skill" : `Needs ${count} missing skills`,
+          issue.problems.map((problem) => ({ text: problem.message })),
+        ),
+        which: count === 1 ? name?.[1] : `${count} skills`,
+      };
+    }
     case "lock-only":
       return brief(
         "Folder is missing",

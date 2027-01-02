@@ -56,12 +56,11 @@ function groupExtents(items: readonly ListItem[]) {
 function updatesElsewhere(
   updates: readonly InstalledSkill[],
   attention: ReadonlyMap<string, SkillAttention>,
-): string | undefined {
-  const worse = (["broken", "warning"] as const).flatMap((category) => {
+): string[] {
+  return (["broken", "warning"] as const).flatMap((category) => {
     const count = updates.filter(({ name }) => attention.get(name)?.category === category).length;
     return count > 0 ? [`+ ${count} in ${ROW_GROUP_LABEL[category]}`] : [];
   });
-  return worse.length > 0 ? worse.join(" ") : undefined;
 }
 
 interface SkillListTableProps {
@@ -283,9 +282,10 @@ export function SkillListTable({
   }
 
   const progress = updateAll?.progress;
+  const elsewhere = updatesElsewhere(updates, attention);
   const updateNote = progress?.total
     ? `Updating skills · ${progress.done} of ${progress.total}`
-    : updatesElsewhere(updates, attention);
+    : elsewhere.join(" ") || undefined;
   const hasProblems = grouped.broken.length + grouped.warning.length + grouped.update.length > 0;
 
   return (
@@ -319,7 +319,9 @@ export function SkillListTable({
                   }
                   count={grouped[group].length}
                   note={group === "update" ? updateNote : undefined}
-                  isNoteLong={group === "update" && Boolean(progress?.total)}
+                  isNoteLong={
+                    group === "update" && (Boolean(progress?.total) || elsewhere.length > 1)
+                  }
                   metric={sort === "size" ? "Tokens" : "30-day uses"}
                   hasRows={items.some((other) => other.kind === "row" && other.group === group)}
                   extra={

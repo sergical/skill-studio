@@ -169,6 +169,12 @@ function largeSkill(index: number, now: number): InstalledSkill {
   const copy = (input: Partial<Deployment> & Pick<Deployment, "agent" | "scope" | "path">) =>
     deployment({ content_hash: hash, owner_kind: ownerKind, ...input });
   const shared = `${HARNESS_HOME}/.agents/skills/${name}`;
+  // The link to the shared folder reads the same SKILL.md, so the scanner finds the same fault.
+  const violations = !header
+    ? []
+    : index % 2 === 0
+      ? ["missing required frontmatter field: name"]
+      : [`name "${area}" does not match its directory name "${name}"`];
   const deployments = broken
     ? [
         copy({
@@ -193,13 +199,7 @@ function largeSkill(index: number, now: number): InstalledSkill {
             agent: "shared",
             scope: "global",
             path: shared,
-            spec_violations: header
-              ? [
-                  index % 2 === 0
-                    ? "missing required frontmatter field: name"
-                    : `name "${area}" does not match its directory name "${name}"`,
-                ]
-              : [],
+            spec_violations: violations,
           }),
           copy({
             agent: "Claude Code",
@@ -208,6 +208,7 @@ function largeSkill(index: number, now: number): InstalledSkill {
             is_symlink: true,
             symlink_target: shared,
             resolved_path: shared,
+            spec_violations: violations,
           }),
           ...(differs || sameCopies
             ? [

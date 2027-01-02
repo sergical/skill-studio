@@ -68,8 +68,12 @@ export function rowState(
       kind: attention.category,
       label: ATTENTION_ROW_LABEL[attention.category],
       note: what,
-      foldNote: which ?? null,
-      more: [text, ...more.map((line) => line.text)],
+      foldNote: which ?? what,
+      // The lines on two copies name both places, so `text` would say one of them twice.
+      more: [
+        ...(attention.issue.kind === "duplicate" ? [] : [text]),
+        ...more.map((line) => line.text),
+      ],
       action: issueAction(attention.issue),
     };
   }

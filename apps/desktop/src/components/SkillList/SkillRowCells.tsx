@@ -151,7 +151,6 @@ export function RowMetric({
 export function ReasonCell({ state, isInFold }: { state: RowState | null; isInFold: boolean }) {
   if (!state?.note) return null;
   const seen = isInFold ? state.foldNote : state.note;
-  if (!seen) return <span className="sr-only">{state.note}</span>;
   const note = (
     <span className="min-w-0 truncate text-small text-text-secondary select-text">{seen}</span>
   );

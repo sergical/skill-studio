@@ -577,7 +577,8 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
     .toMatch(new RegExp(`^Use [^:]* to fix the.*Do not run any script from ${name}`));
 
   await home.getByRole("button", { name: /^\d+ broken$/ }).click();
-  await expect(skillRow(page, name).getByText("Script hides its code")).toBeVisible();
+  await skillRow(page, name).getByText("Script hides its code").hover();
+  await expect(page.getByText(script, { exact: true })).toBeVisible();
 
   await skillRow(page, name).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();

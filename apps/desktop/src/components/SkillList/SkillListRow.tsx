@@ -113,10 +113,13 @@ export function SkillListRow({
         <SkillLocationCell locations={whereFacts(scopedSkill, DEFAULT_HARNESS_LIST).locations} />
       </div>
       <div role="gridcell" className="flex min-w-0">
-        <HarnessStack
-          skill={skillForCoverageScope(readerSkill ?? skill, scope)}
-          harnessList={DEFAULT_HARNESS_LIST}
-        />
+        {/* No agent reads a parked skill, which its group says already. */}
+        {group !== "parked" && (
+          <HarnessStack
+            skill={skillForCoverageScope(readerSkill ?? skill, scope)}
+            harnessList={DEFAULT_HARNESS_LIST}
+          />
+        )}
       </div>
       <div role="gridcell" className="flex min-w-0">
         <ReasonCell state={state} isInFold={section !== group} />
