@@ -35,7 +35,17 @@ const examples = new Map<string, SkillCompare>(
   }),
 );
 
-export function mockUsageCompare(snapshot: SkillSnapshot, review: boolean): UsageAnswer {
+export function mockUsageCompare(
+  snapshot: SkillSnapshot,
+  review: boolean,
+  compareUnused?: (unused: string[], used: string[]) => Map<string, SkillCompare>,
+): UsageAnswer {
+  const own = snapshot.skills.filter((s) => !s.parked && s.source_kind !== "plugin");
+  const usedNames = new Set(snapshot.invocations.map((s) => s.skill));
+  const unusedAnswers = compareUnused?.(
+    own.flatMap((s) => (usedNames.has(s.name) ? [] : [s.name])),
+    own.flatMap((s) => (usedNames.has(s.name) ? [s.name] : [])),
+  );
   const rows = snapshot.skills.map((skill): UsageAnswer["rows"][number] => {
     const stats = snapshot.invocations.find((s) => s.skill === skill.name);
     const uses = stats?.by_harness_30_days ?? {};
@@ -43,20 +53,22 @@ export function mockUsageCompare(snapshot: SkillSnapshot, review: boolean): Usag
     return {
       skill: skill.name,
       uses: stats?.last_30_days ?? 0,
-      compare: (review && !stats?.last_30_days && examples.get(skill.name)) || {
-        advice: ignored ? "turn_off" : stats?.last_30_days ? "keep" : "not_enough_evidence",
-        advice_agent: ignored ? "codex" : null,
-        why: ignored
-          ? `Codex shows it in full and never used it; other agents used it ${stats?.last_30_days} times.`
-          : stats?.last_30_days
-            ? "Used in 30 days."
-            : "No skill activity recorded for the agents that can use it.",
-        agents: Object.fromEntries(
-          Object.entries(uses).map(([agent, count]) => [agent, { uses: count, chose: count }]),
-        ),
-        days_here: 45,
-        linked_from: [],
-      },
+      compare:
+        unusedAnswers?.get(skill.name) ??
+        ((review && !stats?.last_30_days && examples.get(skill.name)) || {
+          advice: ignored ? "turn_off" : stats?.last_30_days ? "keep" : "not_enough_evidence",
+          advice_agent: ignored ? "codex" : null,
+          why: ignored
+            ? `Codex shows it in full and never used it; other agents used it ${stats?.last_30_days} times.`
+            : stats?.last_30_days
+              ? "Used in 30 days."
+              : "No skill activity recorded for the agents that can use it.",
+          agents: Object.fromEntries(
+            Object.entries(uses).map(([agent, count]) => [agent, { uses: count, chose: count }]),
+          ),
+          days_here: 45,
+          linked_from: [],
+        }),
     };
   });
   return {

@@ -58,6 +58,7 @@ import {
   harnessSkillContent,
   skill,
 } from "./skill-fixture";
+import type { Persona } from "./personas";
 import { withScannedHealth } from "./scanned-health";
 import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
@@ -265,9 +266,19 @@ function closedGate(): Gate {
  * capture page) drives it with. */
 export function installMockTauri(
   initial: SkillSnapshot,
-  setup: {
-    agents?: string[];
-    claudeFraction?: number;
+  setup: Partial<
+    Pick<
+      Persona,
+      | "agents"
+      | "claudeFraction"
+      | "usageNotice"
+      | "backgroundStatus"
+      | "history"
+      | "sessions"
+      | "sessionActions"
+      | "compareUnused"
+    >
+  > & {
     githubSkills?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   } = {},
 ): HarnessControl {
@@ -278,7 +289,7 @@ export function installMockTauri(
   // can undo keeps its own inverse, as the core's journal does: the copies it wrote, the copies
   // it took away, and each SKILL.md it wrote with the text that was there before. Restoring it
   // reverses those and leaves later changes to the skill alone.
-  const events: SkillEvent[] = [];
+  const events: SkillEvent[] = setup.history?.(currentSnapshot) ?? [];
   interface EventInverse {
     /** The skill as it was, put back whole when the event removed it. */
     skill: InstalledSkill;
@@ -349,7 +360,8 @@ export function installMockTauri(
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
   // `?usage-notice` starts as someone who turned telemetry on before it included usage counts.
-  let usageNoticeDue = new URLSearchParams(location.search).has("usage-notice");
+  let usageNoticeDue =
+    setup.usageNotice ?? new URLSearchParams(location.search).has("usage-notice");
   let telemetryEnabled = usageNoticeDue;
   let feedbackFailOnceUsed = false;
   const feedbackSends: string[] = [];
@@ -498,7 +510,10 @@ export function installMockTauri(
     return rows;
   }
 
-  let currentBackgroundStatus: BackgroundStatus = { revision: 0, tasks: [] };
+  let currentBackgroundStatus: BackgroundStatus = setup.backgroundStatus ?? {
+    revision: 0,
+    tasks: [],
+  };
 
   async function publishBackgroundStatus(next: BackgroundStatus): Promise<void> {
     currentBackgroundStatus = next;
@@ -1767,6 +1782,7 @@ export function installMockTauri(
           return mockUsageCompare(
             currentSnapshot,
             new URLSearchParams(location.search).get("persona") === "unused-pile",
+            setup.compareUnused,
           );
         case "skill_eval_scores":
           return payload.name === "commit"
@@ -1791,10 +1807,18 @@ export function installMockTauri(
             : [];
         case "session_actions": {
           const { sessions } = z.object({ sessions: z.number() }).parse(payload.request);
-          return mockSessionActions(z.string().parse(payload.harness), sessions);
+          return (setup.sessionActions ?? mockSessionActions)(
+            z.string().parse(payload.harness),
+            sessions,
+          );
         }
         case "skill_sessions":
-          return mockSkillSessionsReport(currentSnapshot);
+          return setup.sessions
+            ? setup.sessions(
+                currentSnapshot,
+                z.object({ sessions: z.number().nullish() }).parse(payload.request).sessions ?? 100,
+              )
+            : mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {
           const { remote } = z.object({ remote: z.boolean() }).parse(payload.request);
           const report = mockPackReport(currentSnapshot, remote);
