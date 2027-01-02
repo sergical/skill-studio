@@ -62,8 +62,12 @@ describe("homeCounts", () => {
             .map((issue) => issue.skill),
         ),
       ].sort();
-    expect([...counts.broken].sort()).toEqual(namesAt("error"));
-    expect([...counts.warnings].sort()).toEqual(namesAt("warning"));
+    // Home counts a skill once, under the worst: one with both is under Broken only.
+    const broken = namesAt("error");
+    expect([...counts.broken].sort()).toEqual(broken);
+    expect([...counts.warnings].sort()).toEqual(
+      namesAt("warning").filter((name) => !broken.includes(name)),
+    );
   });
 
   it("names the same skills under Broken and Warnings as an agent's skills read of the same home", () => {
@@ -81,7 +85,10 @@ describe("homeCounts", () => {
     );
     const counts = homeCounts({ ...buildHarnessSnapshot(), skills, invocations: [] }, undefined);
     expect([...counts.broken].sort()).toEqual(healthParity.broken);
-    expect([...counts.warnings].sort()).toEqual(healthParity.warnings);
+    // Home counts a skill once, under the worst: one with both is under Broken only.
+    expect([...counts.warnings].sort()).toEqual(
+      healthParity.warnings.filter((name) => !healthParity.broken.includes(name)),
+    );
   });
 
   it("offers no parked skill for parking, so the count names only skills an agent still reads", () => {
@@ -156,13 +163,9 @@ describe("homeCounts", () => {
     const claude: HomeAgent = {
       id: "claude-code",
       label: "Claude Code",
-      sees: 1,
-      seesUnit: "in skill list",
-      noEstimate: false,
       shortened: ["p:flagged"],
       nameOnly: [],
       notListed: [],
-      uses: null,
     };
     const { chips, tasks } = homeAsks(counts, [claude]);
     expect(chips).toMatchObject([{ id: "warnings", count: 1 }]);
@@ -233,7 +236,8 @@ describe("homeNeeds", () => {
     const counts = homeCounts(snapshot, undefined);
     const needs = homeNeeds(counts);
     const group = { broken: counts.broken, warning: counts.warnings, update: counts.updates };
-    expect(counts.updates).toContain(inTwoCounts);
+    expect(counts.updates).not.toContain(inTwoCounts);
+    expect(needs).toHaveLength(Object.values(group).flat().length);
     for (const need of needs) expect(group[need.category]).toContain(need.name);
     const listed = applySkillListFilter(skillsPageRows(snapshot.skills), {
       ...defaultSkillListFilter(),

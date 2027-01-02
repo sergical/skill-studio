@@ -1,7 +1,7 @@
 // ============================================================================
-// useUpdateCheck - the source update check in the footer of Home's lead card: the
-// newest summary (the snapshot's or a "Check for updates" result), its one-line
-// caption, and the action that runs a new check.
+// useUpdateCheck - the source update check on Home's lead card: when it last
+// ran, what stopped it from checking every skill, and the action that runs a
+// new check.
 // ============================================================================
 
 import { startTransition, useActionState } from "react";
@@ -18,9 +18,12 @@ type CheckResult =
 
 export interface UpdateCheck {
   caption: string;
-  /** Details stay available if the last background or manual check failed. */
-  checkError: string | null;
+  /** Why the last check, in the background or asked for here, missed some skills. It stays while
+   * a new check runs, so the line that says it does not come and go. */
+  missed: string | null;
   pending: boolean;
+  /** The person ran the last check here and it has ended. */
+  ranHere: boolean;
   check: () => void;
 }
 
@@ -63,16 +66,15 @@ export function useUpdateCheck(
     accountError && workerError && !workerError.includes(accountError)
       ? [accountError, workerError].join("\n")
       : (workerError ?? accountError);
-  // Only the current process knows about per-source failures on previous checks.
-  const confirmed = task?.last_finished_at || result.kind === "checked";
   return {
     caption: checking
       ? ""
       : latest.checked_at
-        ? `${confirmed ? "Checked" : "Last attempt"} ${formatRelativeTime(latest.checked_at)}`
+        ? `Last checked ${formatRelativeTime(latest.checked_at)}`
         : "Not checked yet",
-    checkError: checking ? null : failure,
+    missed: failure,
     pending: checking,
+    ranHere: result.kind !== "initial" && !checking,
     check: () => startTransition(run),
   };
 }

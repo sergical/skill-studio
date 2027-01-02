@@ -2,11 +2,17 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { continueToHome, openApp, openFirstRun } from "./app-harness";
 
-/** Home's agent tiles; each opens that agent's What it sees. */
-const homeAgents = (page: Page) =>
-  page
+/** Opens the Agents page from Home's row, then picks the agent. */
+async function openAgentFromHome(page: Page, agent: string) {
+  await page
     .getByRole("region", { name: "Your skills at a glance" })
-    .getByRole("list", { name: "Agents" });
+    .getByRole("button", { name: /^Agents/ })
+    .click();
+  const picker = page.getByRole("combobox", { name: "Agent", exact: true });
+  await picker.click();
+  await page.getByRole("option", { name: agent, exact: true }).click();
+  await expect(picker).toContainText(agent);
+}
 
 test("a larger budget marks the skills that gain a description and gives the setting to paste", async ({
   page,
@@ -45,10 +51,7 @@ test("the Codex listing gives its tier and the budget that is left, with and wit
   const tier = page.getByRole("region", { name: "Skill list tier" });
   const openCodexTier = async (path: string) => {
     await openApp(page, path);
-    await homeAgents(page)
-      .getByRole("button", { name: /^Codex/ })
-      .click();
-    await expect(page.getByRole("combobox", { name: "Agent" })).toContainText("Codex");
+    await openAgentFromHome(page, "Codex");
     await page.getByText("How the estimate was calculated", { exact: true }).click();
   };
   await openCodexTier("/");
@@ -74,9 +77,8 @@ test("a Grok Build-only setup can follow a scanned skill from Home and back", as
     await expect(others).toHaveCount(count - 1);
   }
   await continueToHome(page);
-  const agents = homeAgents(page);
-  await expect(agents.getByRole("button")).toHaveCount(1);
-  await agents.getByRole("button", { name: /^Grok Build/ }).click();
+  const home = page.getByRole("region", { name: "Your skills at a glance" });
+  await home.getByRole("button", { name: /^Agents Grok Build/ }).click();
   const agent = page.getByRole("combobox", { name: "Agent", exact: true });
   await expect(agent).toContainText("Grok Build");
   await page.getByText("How Grok Build lists skills", { exact: true }).click();
@@ -106,9 +108,7 @@ test("a Grok Build-only setup can follow a scanned skill from Home and back", as
 
 test("an agent comparison shows the source of the skills behind a difference", async ({ page }) => {
   await openApp(page);
-  await homeAgents(page)
-    .getByRole("button", { name: /^Grok Build/ })
-    .click();
+  await openAgentFromHome(page, "Grok Build");
   await page.getByText("Compare with another agent", { exact: true }).click();
   await page.getByRole("combobox", { name: "Compare with" }).click();
   await page.getByRole("option", { name: "Codex", exact: true }).click();
@@ -120,9 +120,7 @@ test("an agent comparison shows the source of the skills behind a difference", a
 
 test("save and remove a personal Codex budget from the agent's settings", async ({ page }) => {
   await openApp(page);
-  await homeAgents(page)
-    .getByRole("button", { name: /^Codex/ })
-    .click();
+  await openAgentFromHome(page, "Codex");
   const settings = page.getByRole("region", { name: "Codex settings", exact: true });
   await settings.getByRole("button", { name: "Edit Skill list budget" }).click();
   await settings.getByRole("textbox", { name: "Tokens" }).fill("6300");

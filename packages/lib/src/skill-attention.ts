@@ -23,7 +23,7 @@ export const ATTENTION_ORDER = [
 /** The Skills filter's choice: one category, or `"any"` for all three in `ATTENTION_ORDER`. */
 export type AttentionFilter = AttentionCategory | "any";
 
-/** The categories one skill is in. Each value is the skill's place inside that category: the
+/** What one skill needs, by category; it shows under the most serious (`attentionCategoryOf`). Each value is the skill's place inside that category: the
  * `HEALTH_ISSUE_KIND_ORDER` rank of its first issue there (0 for an update). Home lists issues in
  * that order, so sorting by it puts a category's skills in Home's order. */
 export type SkillAttention = Partial<Record<AttentionCategory, number>>;
@@ -55,15 +55,15 @@ export function attentionBySkill(
   return bySkill;
 }
 
-/** The category a skill shows under: the one the filter picked, or with no single pick its most
- * serious one. `null` when the skill needs nothing the filter covers. */
+/** The one category a skill is in: its most serious one. `null` when the skill needs nothing, or
+ * when the filter picked another category. So no skill counts twice, and the three counts add up. */
 export function attentionCategoryOf(
   attention: SkillAttention | undefined,
   filter?: AttentionFilter,
 ): AttentionCategory | null {
   if (!attention) return null;
-  if (filter && filter !== "any") return attention[filter] === undefined ? null : filter;
-  return ATTENTION_ORDER.find((category) => attention[category] !== undefined) ?? null;
+  const worst = ATTENTION_ORDER.find((category) => attention[category] !== undefined) ?? null;
+  return filter && filter !== "any" && filter !== worst ? null : worst;
 }
 
 /** How many skills each attention pick lists. */
@@ -71,22 +71,21 @@ export interface AttentionCounts {
   broken: number;
   warning: number;
   update: number;
-  /** Skills in at least one category. */
+  /** The three together. */
   any: number;
 }
 
-/** How many skills each category holds. A skill counts in every category it is in, as on Home. */
+/** How many skills each category holds, as on Home. */
 export function attentionCounts(
   bySkill: ReadonlyMap<string, SkillAttention>,
   skills: readonly InstalledSkill[],
 ): AttentionCounts {
   const counts: AttentionCounts = { broken: 0, warning: 0, update: 0, any: 0 };
   for (const skill of skills) {
-    const attention = bySkill.get(skill.name);
-    if (!attention || attentionCategoryOf(attention) === null) continue;
+    const category = attentionCategoryOf(bySkill.get(skill.name));
+    if (category === null) continue;
     counts.any += 1;
-    for (const category of ATTENTION_ORDER)
-      if (attention[category] !== undefined) counts[category] += 1;
+    counts[category] += 1;
   }
   return counts;
 }
