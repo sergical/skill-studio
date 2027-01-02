@@ -107,6 +107,31 @@ describe("WebView telemetry", () => {
     expect(sampled).toBe("1");
   });
 
+  // Flow: the user clicks on a screen that finished loading, and the click
+  // starts two commands. Expectation: both carry one trace, and the next
+  // click gets another. Failure caught: the click's work arriving in Sentry
+  // as separate traces with nothing from the window, as it did up to 0.5.6.
+  it("joins the commands of one click in one trace", async () => {
+    recordIpc(true);
+    await syncWebviewTelemetry();
+    Sentry.getActiveSpan()?.end();
+    const sentTraceId = async () => {
+      const headers = await withIpcSpan("park_skill", (sent) => Promise.resolve(sent));
+      return headers?.["sentry-trace"]?.split("-")[0];
+    };
+
+    document.body.click();
+    const first = await sentTraceId();
+    const second = await sentTraceId();
+    document.body.click();
+    const nextClick = await sentTraceId();
+
+    expect(first).toBeDefined();
+    expect(second).toBe(first);
+    expect(nextClick).toBeDefined();
+    expect(nextClick).not.toBe(first);
+  });
+
   // Flow: the switch was on, then the user turned it off. Expectation: a
   // later error is not sent to Rust, and commands get no trace header.
   // Failure caught: the already-started SDK still sending after opt-out.
