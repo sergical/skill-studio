@@ -84,7 +84,6 @@ pub(crate) fn owner_tool_process(
         cwd,
         env,
         timeout_ms: 120_000,
-        umask: None,
     };
     prefer_cached_dotagents(rt, ctx, &mut spec);
     spec
@@ -192,7 +191,6 @@ fn installed_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Opt
                     cwd: spec.cwd.clone(),
                     env: spec.env.clone(),
                     timeout_ms: 3_000,
-                    umask: None,
                 },
                 ctx.cancel.as_ref(),
             )

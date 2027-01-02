@@ -1262,10 +1262,6 @@ fn copy_tree(
     writer
         .fsops_create_dir(to)
         .map_err(|e| CoreError::io(to, e))?;
-    // Before the files, so a private folder is never open to others.
-    if let Some(mode) = crate::fsops::dir_mode(fs, from) {
-        (writer.fsops_set_dir_mode(to, mode)).map_err(|e| CoreError::io(to, e))?;
-    }
     let mut entries = fs.read_dir(from).map_err(|e| CoreError::io(from, e))?;
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     for entry in entries {

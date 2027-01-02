@@ -59,23 +59,6 @@ fn retry_when_busy<T>(mut attempt: impl FnMut() -> std::io::Result<T>) -> std::i
     }
 }
 
-/// Gives the child its own file-creation mask, without a change to this
-/// process, whose other threads create files too.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn set_umask(command: &mut Command, umask: u32) {
-    use std::os::unix::process::CommandExt;
-    let mask = rustix::fs::Mode::from_bits_truncate(umask as rustix::fs::RawMode);
-    // SAFETY: the closure makes one `umask` system call, which is safe between fork and exec; it
-    // allocates nothing and takes no lock.
-    unsafe {
-        command.pre_exec(move || {
-            rustix::process::umask(mask);
-            Ok(())
-        });
-    }
-}
-
 /// Time allowed for EOF after process cleanup before stopping the readers.
 const KILLED_READER_GRACE: Duration = Duration::from_millis(250);
 
@@ -744,9 +727,6 @@ impl ProcessSpawner for RealProcessSpawner {
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
-            if let Some(umask) = spec.umask {
-                set_umask(&mut command, umask);
-            }
         }
         #[cfg(feature = "telemetry")]
         let mut timing = crate::telemetry::ProcessTiming::with_parent(

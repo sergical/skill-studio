@@ -35,7 +35,6 @@ fn spec(program: &str, args: &[&str], cwd: &Path, timeout_ms: u64) -> ProcessSpe
         cwd: Some(cwd.to_path_buf()),
         env: Vec::new(),
         timeout_ms,
-        umask: None,
     }
 }
 

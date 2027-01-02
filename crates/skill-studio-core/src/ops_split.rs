@@ -204,14 +204,10 @@ fn split_body(
     let files = session
         .store
         .read_backup_files(&manifest.backup_dir, &backup_entry.relative)?;
-    let modes = crate::ops::backup_modes(
-        &*session.store,
-        &manifest.backup_dir,
-        &backup_entry.relative,
-    )?;
     // Recorded before the write as the Universal folder's own fingerprint,
-    // then replaced by each copy's real one once it is written. Undo compares
-    // against it to see whether a copy was edited after the split.
+    // then replaced by each copy's real one once it is written (a copy has
+    // no empty folders, so the two can differ). Undo compares against it to
+    // see whether a copy was edited after the split.
     let copy_fingerprints: Vec<(PathBuf, crate::identity::Fingerprint)> = copies
         .iter()
         .map(|copy| (copy.path.clone(), pre_fingerprint.clone()))
@@ -254,7 +250,6 @@ fn split_body(
             scoped_links: &scoped_links,
             copies: &copies,
             files: &files,
-            modes: &modes,
             universal: &deployment.path,
             quarantine_dir: &quarantine_dir,
             quarantine_target: &quarantine_target,
@@ -402,7 +397,6 @@ struct SplitWrites<'a> {
     scoped_links: &'a [crate::ports::ScopedPath],
     copies: &'a [SplitCopy],
     files: &'a [crate::fsops::StageFile],
-    modes: &'a [crate::events::BackupDate],
     universal: &'a Path,
     quarantine_dir: &'a Path,
     quarantine_target: &'a Path,
@@ -422,13 +416,7 @@ fn write_split(
     for copy in writes.copies {
         let root = copy.path.parent().unwrap_or(&copy.path);
         crate::ops::ensure_dir_all(rt, session, fs, root)?;
-        crate::ops::restore_write_dir_dated(
-            rt,
-            &session.guard,
-            &copy.path,
-            writes.files,
-            writes.modes,
-        )?;
+        crate::ops::restore_write_dir(rt, &session.guard, &copy.path, writes.files)?;
     }
     crate::ops::ensure_dir_all(rt, session, fs, writes.quarantine_dir)?;
     let scoped_from = crate::ports::confine(&rt.scope, fs, writes.universal)?;

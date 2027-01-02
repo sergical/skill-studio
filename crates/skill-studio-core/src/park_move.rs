@@ -260,7 +260,11 @@ fn copy_tree(
         Some(mode) => root.writer().fsops_set_dir_mode(dir, mode),
         None => Ok(()),
     };
-    set_mode(to, crate::fsops::dir_mode(fs, from)).map_err(|e| CoreError::io(to, e))?;
+    let from_mode = fs
+        .symlink_metadata(from)
+        .map_err(|e| CoreError::io(from, e))?
+        .mode;
+    set_mode(to, from_mode).map_err(|e| CoreError::io(to, e))?;
     for entry in tree {
         let source = from.join(&entry.relative);
         let dest = root

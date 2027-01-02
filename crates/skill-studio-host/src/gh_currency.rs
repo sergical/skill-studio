@@ -211,7 +211,6 @@ impl<'a> GhUpdateLookup<'a> {
                 cwd: Some(self.rt.scope.home.lexical.clone()),
                 env: vec![("GH_PROMPT_DISABLED".into(), "1".into())],
                 timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                umask: None,
             },
             self.ctx.cancel.as_ref(),
         )?;

@@ -633,7 +633,6 @@ fn fork_selected(
         ));
     }
     let live_files = store.read_backup_files(&backups.backup_dir, &saved.relative)?;
-    let live_modes = ops::backup_modes(&*store, &backups.backup_dir, &saved.relative)?;
     let mut document = ops_install::read_registry_document(fs, home)?;
     let forks = document
         .entry("forks")
@@ -676,7 +675,10 @@ fn fork_selected(
     )?;
     let files = stage_files(tree.files);
     let result = (|| {
-        ensure_fork_folder(rt, guard, &base)?;
+        let parent = base
+            .parent()
+            .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
+        ops::ensure_dir_all_locked(rt, guard, fs, parent)?;
         ops::restore_write_dir(rt, guard, &base, &files)?;
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
             return Err(CoreError::new(
@@ -690,7 +692,7 @@ fn fork_selected(
         let detached = record.set_owner(rt, ctx, name, false, &links);
         // An owner can delete the folder and then fail. Always put its local files back.
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
-            ops::restore_write_dir_dated(rt, guard, live, &live_files, &live_modes)?;
+            ops::restore_write_dir(rt, guard, live, &live_files)?;
         }
         restore_links(rt, guard, &links)?;
         if let Err(error) = detached {
@@ -1051,14 +1053,10 @@ impl ForkRecord {
             .spawner
             .as_ref()
             .ok_or_else(|| unsupported("Fork needs the install tool on this host"))?;
-        let mut process =
-            crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone()));
-        let live = home.join(".agents/skills").join(name);
-        // What it creates is open no wider than the folder it replaces.
-        process.umask = crate::fsops::dir_mode(fs, &live)
-            .filter(|mode| managed && mode & 0o055 != 0o055)
-            .map(|mode| !mode & 0o077);
-        let output = spawner.run(&process, ctx.cancel.as_ref())?;
+        let output = spawner.run(
+            &crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone())),
+            ctx.cancel.as_ref(),
+        )?;
         if output.status != Some(0) || output.timed_out {
             return Err(crate::ops_update::cli_failure("The install tool", &output));
         }
@@ -1191,7 +1189,6 @@ impl ForkOwnerUndo {
                     cwd: Some(rt.scope.home.lexical.clone()),
                     env,
                     timeout_ms: 30_000,
-                    umask: None,
                 },
                 ctx.cancel.as_ref(),
             )?;
@@ -1497,7 +1494,11 @@ fn save_base(
         ForkRevision::Commit(&target.record.base_commit),
         ctx.cancel.as_ref(),
     )?;
-    ensure_fork_folder(rt, &session.guard, &target.base)?;
+    let parent = target
+        .base
+        .parent()
+        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
+    ops::ensure_dir_all_locked(rt, &session.guard, fs, parent)?;
     ops::restore_write_dir(rt, &session.guard, &target.base, &stage_files(tree.files))?;
     let mut row = target
         .original
@@ -1846,23 +1847,6 @@ fn read_draft(
     })
 }
 
-/// Makes the folder that holds a fork's saved upstream and its drafts, which
-/// only the owner can open: the skill's own folder can be private.
-fn ensure_fork_folder(
-    rt: &Runtime,
-    guard: &ExclusiveGuard,
-    content: &Path,
-) -> Result<(), CoreError> {
-    let fs = rt.ports.fs.as_ref();
-    let folder = content
-        .parent()
-        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
-    ops::ensure_dir_all_locked(rt, guard, fs, folder)?;
-    let root = crate::fsops::Root::open(fs, folder.to_path_buf())
-        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(folder))?;
-    (root.writer().fsops_set_dir_mode(folder, 0o700)).map_err(|e| CoreError::io(folder, e))
-}
-
 /// Saves the merged skill and the new upstream for someone to resolve.
 fn write_draft(
     rt: &Runtime,
@@ -1886,7 +1870,6 @@ fn write_draft(
             ..file.clone()
         }));
     }
-    ensure_fork_folder(rt, guard, dir)?;
     ops::restore_write_dir(rt, guard, dir, &files)
 }
 
@@ -2129,7 +2112,6 @@ pub fn pull_upstream_with_approval(
         )?;
         let mut swapped = 0;
         let change = (|| {
-            ensure_fork_folder(rt, &session.guard, &target.base)?;
             for ((path, expected), files) in paths.iter().zip(&before).zip([&merged, &upstream]) {
                 if crate::events::fingerprint_path(fs, path)? != *expected {
                     return Err(CoreError::new(
@@ -2333,7 +2315,6 @@ fn reinstall_fork(
     let live_files = session
         .store
         .read_backup_files(&manifest.backup_dir, &saved.relative)?;
-    let live_modes = ops::backup_modes(&*session.store, &manifest.backup_dir, &saved.relative)?;
     let mut published = None;
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
@@ -2380,7 +2361,6 @@ fn reinstall_fork(
             .iter()
             .any(|e| e.original == target.base && e.fingerprint.is_some())
         {
-            ensure_fork_folder(rt, &session.guard, &target.base)?;
             let from = crate::ports::confine(&rt.scope, fs, &target.base)?;
             let to = crate::ports::confine(&rt.scope, fs, &retired)?;
             fs.rename(&session.guard, &from, &to)
@@ -2452,12 +2432,11 @@ fn reinstall_fork(
                 if let Some(expected) = published {
                     match crate::events::fingerprint_path(fs, &target.live) {
                         Ok(Some(now)) if now == expected => {
-                            if let Err(e) = ops::restore_write_dir_dated(
+                            if let Err(e) = ops::restore_write_dir(
                                 rt,
                                 &session.guard,
                                 &target.live,
                                 &live_files,
-                                &live_modes,
                             ) {
                                 recovery.push(e.text());
                             }
@@ -2471,13 +2450,9 @@ fn reinstall_fork(
                 if let Err(e) = target.record.set_owner(rt, ctx, name, false, &links) {
                     recovery.push(e.text());
                 }
-                if let Err(e) = ops::restore_write_dir_dated(
-                    rt,
-                    &session.guard,
-                    &target.live,
-                    &live_files,
-                    &live_modes,
-                ) {
+                if let Err(e) =
+                    ops::restore_write_dir(rt, &session.guard, &target.live, &live_files)
+                {
                     recovery.push(e.text());
                 }
                 if let Err(e) = restore_links(rt, &session.guard, &links) {

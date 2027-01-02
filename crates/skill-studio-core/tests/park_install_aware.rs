@@ -378,7 +378,6 @@ fn dotagents_install(stub: &FakeDotagents) {
         cwd: None,
         env: Vec::new(),
         timeout_ms: 1_000,
-        umask: None,
     };
     stub.run(&spec, &NeverCancel).unwrap();
 }

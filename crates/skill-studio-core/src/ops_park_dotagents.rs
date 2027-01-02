@@ -823,7 +823,6 @@ pub(crate) fn run_remove(
         cwd: Some(cwd),
         env,
         timeout_ms: 120_000,
-        umask: None,
     };
     crate::skills_cli_agents::prefer_cached_dotagents(rt, ctx, &mut spec);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;

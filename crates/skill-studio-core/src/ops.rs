@@ -6630,19 +6630,6 @@ enum RestorePlan {
     Restore(BackupContent),
 }
 
-/// [`crate::ports::HistoryStore::backup_dates`] with the folder permissions only.
-pub(crate) fn backup_modes(
-    store: &dyn crate::ports::HistoryStore,
-    backup_dir: &str,
-    relative: &str,
-) -> Result<Vec<crate::events::BackupDate>, CoreError> {
-    let mut saved = store.backup_dates(backup_dir, relative)?;
-    for entry in &mut saved {
-        entry.modified = None;
-    }
-    Ok(saved)
-}
-
 fn read_backup_content(
     store: &dyn crate::ports::HistoryStore,
     target: &crate::events::EventRecord,
@@ -6656,11 +6643,12 @@ fn read_backup_content(
         // pass as not edited.
         let installs_again =
             (target.inverse.as_ref()).is_some_and(|inverse| inverse.get("fork_owner").is_some());
-        let dates = if installs_again {
-            backup_modes(store, backup_dir, &entry.relative)?
-        } else {
-            store.backup_dates(backup_dir, &entry.relative)?
-        };
+        let mut dates = store.backup_dates(backup_dir, &entry.relative)?;
+        if installs_again {
+            for entry in &mut dates {
+                entry.modified = None;
+            }
+        }
         Ok(BackupContent::Dir(files, dates))
     } else {
         store
@@ -6735,9 +6723,8 @@ pub(crate) fn restore_write_dir(
 }
 
 /// [`restore_write_dir`] that gives the files and folders their old `dates`,
-/// and the folders their old permissions. Without `dates`, the new folder takes
-/// the permissions of the one it replaces.
-pub(crate) fn restore_write_dir_dated(
+/// and the folders their old permissions.
+fn restore_write_dir_dated(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     path: &Path,
@@ -6769,16 +6756,10 @@ pub(crate) fn restore_write_dir_dated(
     )
     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
 
-    let top_mode = match dates
-        .iter()
-        .find(|entry| entry.relative.as_os_str().is_empty())
-    {
-        Some(top) => top.dir_mode,
-        None => fsops::dir_mode(fs, path),
-    };
-    let stage = match top_mode {
-        Some(_) => fsops::stage_private_files,
-        None => fsops::stage_files,
+    let stage = if dates.iter().any(|entry| entry.dir_mode.is_some()) {
+        fsops::stage_private_files
+    } else {
+        fsops::stage_files
     };
     let staged = stage(&root, &plan, files)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
@@ -6790,17 +6771,12 @@ pub(crate) fn restore_write_dir_dated(
             (root.writer().fsops_create_dir(&path)).map_err(|error| CoreError::io(&path, error))?;
         }
     }
-    let set_mode = |path: &Path, mode| {
-        (root.writer().fsops_set_dir_mode(path, mode)).map_err(|error| CoreError::io(path, error))
-    };
-    if let (true, Some(mode)) = (dates.is_empty(), top_mode) {
-        set_mode(staged.path(), mode)?;
-    }
     // What a folder holds comes before the folder, so the top one opens last.
     for entry in dates {
         let path = staged.path().join(&entry.relative);
         if let Some(mode) = entry.dir_mode {
-            set_mode(&path, mode)?;
+            (root.writer().fsops_set_dir_mode(&path, mode))
+                .map_err(|error| CoreError::io(&path, error))?;
         }
         // Best effort, as in the backup: the contents matter more.
         if let Some(modified) = entry.modified {
@@ -10872,7 +10848,6 @@ fn command_line_tools_installed(spawner: &dyn ProcessSpawner, ctx: &OpContext) -
         cwd: None,
         env: Vec::new(),
         timeout_ms: 5_000,
-        umask: None,
     };
     let installed = spawner
         .run(&probe, ctx.cancel.as_ref())
@@ -10902,7 +10877,6 @@ fn run_git(
             ("LC_ALL".to_string(), "C".to_string()),
         ],
         timeout_ms: 10_000,
-        umask: None,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref()).ok()?;
     (!output.timed_out).then_some(output)

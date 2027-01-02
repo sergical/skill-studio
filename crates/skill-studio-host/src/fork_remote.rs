@@ -1,6 +1,5 @@
 //! Read a local fork's merge base and new upstream from the same Git transport as Packs.
 use std::collections::BTreeSet;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -78,11 +77,7 @@ impl GitPackRemote {
         }
         let temporary =
             std::env::temp_dir().join(format!("skill-studio-fork-{}", ulid::Ulid::generate()));
-        // The repository can be private, and `/tmp` is open to everyone.
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&temporary)
-            .map_err(|e| CoreError::io(&temporary, e))?;
+        std::fs::create_dir(&temporary).map_err(|e| CoreError::io(&temporary, e))?;
         let checkout = Checkout(temporary);
         let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
         git(&["init", "--quiet"])?;

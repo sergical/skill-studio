@@ -68,7 +68,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- A skill folder that only you can open stays that way. Undo of a Remove, a split, a fork or an update made it readable for other accounts on the same computer. So did an update, a fork, an un-fork, a split, and Park to another disk.
+- Undo gives a skill's folders the permissions they had. After Undo of a Remove, a split, a fork or an update, and after Park to another disk, a folder that only you could open was readable for other accounts on the same computer.
 - Undo of Park puts the agent’s link back, and Remove works, when `~/.claude` is a link into a dotfiles folder. Undo brought the skill back without its link before, and Remove was refused.
 - After Undo of an update, the app offers the update again at once. It waited for the next check, up to 6 hours later.
 - Undo of a Remove or a Park puts the lock file back exactly as it was, and also works when you added other skills before or after that one. Before, Undo of a dotagents skill could refuse, or move its entry, which showed up in `git diff`.

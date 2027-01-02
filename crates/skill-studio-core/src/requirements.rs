@@ -139,7 +139,6 @@ impl Probe<'_> {
             cwd: None,
             env: Vec::new(),
             timeout_ms: PROBE_TIMEOUT_MS,
-            umask: None,
         };
         let output = self
             .spawner

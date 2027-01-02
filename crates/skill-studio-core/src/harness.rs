@@ -1162,7 +1162,6 @@ fn probe_version(
         cwd: None,
         env: Vec::new(),
         timeout_ms: 2_000,
-        umask: None,
     };
     let output = match spawner.run(&spec, cancel) {
         Ok(output) => output,

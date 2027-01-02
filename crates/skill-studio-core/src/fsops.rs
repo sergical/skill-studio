@@ -385,12 +385,6 @@ pub fn stage_files(
     RecordedStage::add(root, plan)?.files(contents)
 }
 
-/// The permission bits of the folder at `path`, which new content for it keeps.
-pub(crate) fn dir_mode(fs: &dyn ScopeFs, path: &Path) -> Option<u32> {
-    let facts = fs.symlink_metadata(path).ok()?;
-    facts.mode.filter(|_| facts.kind == FileKind::Dir)
-}
-
 /// [`stage_files`] in a folder that only the owner can open, so nobody else
 /// can read a private file while it is put back. The caller gives the folder
 /// its own permissions before the swap.
@@ -410,7 +404,7 @@ pub(crate) struct RecordedStage<'r> {
     root: &'r Root<'r>,
     path: PathBuf,
     /// Only the owner can open the folder while it is filled.
-    pub(crate) private: bool,
+    private: bool,
 }
 
 impl<'r> RecordedStage<'r> {
@@ -464,10 +458,8 @@ impl<'r> RecordedStage<'r> {
     }
 
     /// Only the cleanup record needs to survive a crash. The disposable
-    /// input cannot be passed to swap. The output is synced separately. Only
-    /// the owner can open it: it can hold a copy of a private folder.
-    pub(crate) fn installer_input(mut self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
-        self.private = true;
+    /// input cannot be passed to swap. The output is synced separately.
+    pub(crate) fn installer_input(self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
         self.write(files, false).map(|stage| stage.path)
     }
 
