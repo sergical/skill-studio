@@ -44,7 +44,8 @@ The answer names what is left and why. `skill {"name": "..."}` shows its
 problems and copies.
 
 **Undo.** `undo {"handle": "..."}` with the `undo` value of the write. For an
-older change, take the handle from `history`. If you passed `project_path` to
+older change, take the handle from `history`. Without a handle it takes back all
+that the last command on this computer changed, whoever ran it. If you passed `project_path` to
 the write, pass it again.
 
 **Install a pack.** Call `install {"pack": "owner/repo", "agents":

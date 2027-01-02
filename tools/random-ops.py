@@ -260,7 +260,8 @@ class Sequence:
         shown = " ".join(args[:2])
         self.check_user_made(shown)
         events = sorted(event_ids(answer), reverse=True)
-        wrote = self.snapshot() != before
+        changed = self.snapshot()
+        wrote = changed != before
         if answer.get("status") != "ok" or not events or self.random.random() < 0.5:
             if answer.get("status") == "ok":
                 self.changed += wrote
@@ -280,8 +281,7 @@ class Sequence:
             if gives_up:
                 del self.user_made[gives_up]
             self.undo(shown)
-            if self.snapshot() == before:
-                raise RuleBroken(f"Redo of `{shown}` changed nothing")
+            self.check_same(changed, f"Undo and redo of `{shown}`")
             self.undo(shown)
             if gives_up:
                 self.user_made[gives_up] = mine

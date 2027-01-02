@@ -596,16 +596,13 @@ done
 /// them all back.
 fn install_pack(f: &Fixture) {
     let installed = install_two_of_a_pack(f);
-    let undo = |answer: &Value| match f.surface {
-        Surface::Cli => f.write(&["undo"], "undo", "undo", &json!({})),
-        Surface::Mcp => f.undo(answer),
-    };
-    let there = || ["review", "triage"].map(|name| f.path(name).exists());
+    let undo = || f.write(&["undo"], "undo", "undo", &json!({}));
+    let there = || ["review", "triage"].map(|name| f.path(name).parent().unwrap().exists());
     let code = installed["undo"].as_str().unwrap();
     assert!(!code.contains(','), "one change has one code: {installed}");
-    let undone = undo(&installed);
+    let undone = undo();
     assert_eq!(there(), [false, false], "{undone}");
-    let redone = undo(&undone);
+    let redone = undo();
     assert_eq!(there(), [true, true], "{redone}");
 }
 

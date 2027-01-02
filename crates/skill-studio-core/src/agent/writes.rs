@@ -91,8 +91,10 @@ pub struct UndoRequest {
     /// Repeat the absolute repo path for a project change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_path: Option<std::path::PathBuf>,
-    /// The `undo` of a write's answer, or of a change in `history`.
-    pub handle: String,
+    /// The `undo` of a write's answer, or of a change in `history`. Without it:
+    /// everything the last command on this computer changed, whoever ran it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
     /// Undo even when the files changed since; the current files are kept
     /// in the history first.
     #[serde(default)]
@@ -390,7 +392,6 @@ impl WriteAnswer {
         if rt.ports.fs.is_dry_run() {
             Ok(answer)
         } else {
-            // One code for all this call changed, also when that is several rows.
             let whole = ids.last().and_then(|id| ops::undo_whole(rt, id).ok());
             let ids = whole.map_or_else(|| ids.to_vec(), |whole| vec![whole.code]);
             Ok(answer.with_undo(&ids).fit(detail))
@@ -1095,7 +1096,17 @@ fn reverse_one(
 /// is checked before any is reversed. Its own answer carries the handle
 /// that redoes them.
 pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAnswer, CoreError> {
-    let ids = parse_undo_handle(&req.handle)?;
+    let ids = if let Some(handle) = &req.handle {
+        parse_undo_handle(handle)?
+    } else {
+        let id = ops::latest_undo(rt, ctx)?;
+        let group = ops::undo_group(rt, &id)?;
+        if group.is_empty() {
+            vec![id]
+        } else {
+            group
+        }
+    };
     let rows = {
         let store = rt
             .ports

@@ -269,7 +269,9 @@ that has a problem.
 
 `undo` without an ID reverses everything the last command changed, whichever
 command that was, and the next `undo` does it all again. To reverse one skill
-of a command that changed several, pass the ID that `events` prints for it.
+of a command that changed several, pass the ID that `events` prints for it to
+`restore --event-id`. `undo <id>` does the same, except for a park, unpark or
+remove of several skills, which it reverses whole.
 
 `add --json` refuses a dotagents source you have not used before and names it;
 ask the person, then add `--trust`. `pack export` has no `undo`: it only

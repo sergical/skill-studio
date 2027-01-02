@@ -6903,6 +6903,55 @@ pub fn undo_whole(rt: &Runtime, event_id: &EventId) -> Result<UndoWhole, CoreErr
     Ok(whole)
 }
 
+/// What Undo without a code takes back: all that the last command changed.
+/// An automatic row or an undone one does not hide the change before it, and
+/// neither does a failed run that changed nothing.
+pub fn latest_undo(rt: &Runtime, ctx: &OpContext) -> Result<EventId, CoreError> {
+    use crate::dto::RestoreCapability;
+    use crate::events::EventKind;
+    let page = |after| {
+        let request = ListEventsRequest {
+            skill: None,
+            limit: DEFAULT_EVENT_LIMIT,
+            after,
+            check_drift: false,
+        };
+        list_events(rt, ctx, &request)
+    };
+    let mut events = page(None)?;
+    if events.iter().any(|event| event.status == "pending") {
+        // The last command was stopped halfway: settle what it did first.
+        drop(crate::ports::MutationSession::begin_without_scan(rt, ctx)?);
+        events = page(None)?;
+    }
+    loop {
+        let to_undo = events.iter().find(|event| {
+            let kind = EventKind::parse(&event.kind);
+            let stopped = matches!(event.status.as_str(), "failed" | "interrupted");
+            !kind.is_some_and(EventKind::is_automatic)
+                && match &event.restore {
+                    RestoreCapability::Reverted { .. }
+                    | RestoreCapability::BackupExpired {
+                        reverted_by: Some(_),
+                    } => false,
+                    RestoreCapability::NoInverse => !stopped && kind != Some(EventKind::Park),
+                    _ => true,
+                }
+        });
+        if let Some(event) = to_undo {
+            return Ok(undo_whole(rt, &event.id)?.code);
+        }
+        let last = events.last().map(|event| event.id.clone());
+        if (events.len() as u32) < DEFAULT_EVENT_LIMIT {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "This scope has no Activity change to undo.",
+            ));
+        }
+        events = page(last)?;
+    }
+}
+
 /// The rows Undo reverses when `id` names a command, newest first; `None`
 /// when it names a row or nothing.
 fn rows_of_command_id(
@@ -6950,7 +6999,7 @@ pub(crate) fn changes_of_command(
     use crate::events::{EventKind, EventStatus, RowGroup};
     let rows = store.group(RowGroup::Command, command)?;
     let mut changes = Vec::new();
-    for row in rows {
+    for row in rows.into_iter().filter(|row| !row.changed_nothing()) {
         if row.kind() == Some(EventKind::Remove) && undone_with_batch(rt, store, &row) {
             changes.push((row, false));
             continue;

@@ -3137,7 +3137,7 @@ fn run_restore(
     time: bool,
 ) -> ExitCode {
     if write.format.is_compact() {
-        return run_compact_undo(scope, force, write, time, |_, _| Ok(event_id));
+        return run_compact_undo(scope, force, write, time, |_| Ok(Some(event_id)));
     }
     let json = write.envelope(None);
     let rt = match build_runtime_write::<skill_studio_core::dto::RestoreOutcome>(
@@ -3170,14 +3170,14 @@ fn run_undo(
     time: bool,
 ) -> ExitCode {
     if write.format.is_compact() {
-        return run_compact_undo(scope, force, write, time, |rt, ctx| {
+        return run_compact_undo(scope, force, write, time, |rt| {
             let id = match event_id {
-                Some(handle) if handle.contains(',') => return Ok(handle),
+                Some(handle) if handle.contains(',') => return Ok(Some(handle)),
                 Some(id) => EventId(id),
-                None => latest_undo_request(rt, ctx, force)?.event_id,
+                None => return Ok(None),
             };
             let group = ops::undo_group(rt, &id)?;
-            Ok(undo_handle(&group).unwrap_or(id.0))
+            Ok(Some(undo_handle(&group).unwrap_or(id.0)))
         });
     }
     let several = event_id.as_ref().is_some_and(|id| id.contains(','));
@@ -3196,23 +3196,27 @@ fn run_undo(
             event_id: EventId(id),
             force,
         }),
-        None => latest_undo_request(&rt, &ctx, force),
+        None => Ok(RestoreRequest {
+            event_id: ops::latest_undo(&rt, &ctx)?,
+            force,
+        }),
     });
     let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
     finish_restore(&rt, &ctx, &envelope, json, time)
 }
 
-/// The MCP `undo` answer for the handle that `handle` finds.
+/// The MCP `undo` answer for the handle that `handle` finds, or without one
+/// for the last command.
 fn run_compact_undo(
     scope: &ScopeArgs,
     force: bool,
     write: WriteArgs,
     time: bool,
-    handle: impl FnOnce(&Runtime, &OpContext) -> Result<String, skill_studio_core::CoreError>,
+    handle: impl FnOnce(&Runtime) -> Result<Option<String>, skill_studio_core::CoreError>,
 ) -> ExitCode {
     let request = UndoRequest {
         project_path: None,
-        handle: String::new(),
+        handle: None,
         force,
         detail: write.format.detail.unwrap_or_default(),
         dry_run: write.dry_run,
@@ -3220,7 +3224,7 @@ fn run_compact_undo(
     CompactCall::write(scope, Operation::RestoreEvent, write, time).apply(
         &request,
         |rt, ctx, request| {
-            let handle = handle(rt, ctx)?;
+            let handle = handle(rt)?;
             let request = UndoRequest {
                 handle,
                 ..request.clone()
@@ -3228,59 +3232,6 @@ fn run_compact_undo(
             writes::undo(rt, ctx, &request)
         },
     )
-}
-
-fn latest_undo_request(
-    rt: &Runtime,
-    ctx: &OpContext,
-    force: bool,
-) -> Result<RestoreRequest, skill_studio_core::CoreError> {
-    let mut after = None;
-    loop {
-        let list_req = ListEventsRequest {
-            skill: None,
-            limit: ops::DEFAULT_EVENT_LIMIT,
-            after,
-            check_drift: false,
-        };
-        let events = ops::list_events(rt, ctx, &list_req)?;
-        let page_len = events.len();
-        let last_id = events.last().map(|event| event.id.clone());
-        // When an unfinished run left nothing to undo, the last change is an older one.
-        let changed_nothing = |event: &skill_studio_core::dto::EventDto| {
-            matches!(event.status.as_str(), "failed" | "interrupted")
-                && event.restore == skill_studio_core::dto::RestoreCapability::NoInverse
-        };
-        let mut changes = events.into_iter().filter(|event| !changed_nothing(event));
-        if let Some(found) = changes.find(|event| {
-            use skill_studio_core::dto::RestoreCapability;
-            use skill_studio_core::events::EventKind;
-            let kind = EventKind::parse(&event.kind);
-            !kind.is_some_and(EventKind::is_automatic)
-                && !matches!(
-                    (kind, &event.restore),
-                    (
-                        _,
-                        RestoreCapability::Reverted { .. }
-                            | RestoreCapability::BackupExpired {
-                                reverted_by: Some(_)
-                            }
-                    ) | (Some(EventKind::Park), RestoreCapability::NoInverse)
-                )
-        }) {
-            return Ok(RestoreRequest {
-                event_id: ops::undo_whole(rt, &found.id)?.code,
-                force,
-            });
-        }
-        if (page_len as u32) < ops::DEFAULT_EVENT_LIMIT {
-            return Err(skill_studio_core::CoreError::new(
-                skill_studio_core::ErrorCode::NotFound,
-                "This scope has no Activity change to undo.",
-            ));
-        }
-        after = last_id;
-    }
 }
 
 /// Which command a skill name is being matched for: each one accepts a
@@ -4414,7 +4365,6 @@ fn receipt_with_undo(rt: &Runtime, ctx: &OpContext, receipt: &receipts_text::Rec
         }
         undoable = Some(id);
     }
-    // One undo takes back all of the command, so the receipt offers that one.
     let undo = undoable.map(|id| {
         let whole = ops::undo_whole(rt, id).unwrap_or_else(|_| ops::UndoWhole::one(id));
         let effects = ops::undo_effects(rt, &whole.changes).unwrap_or_default();
