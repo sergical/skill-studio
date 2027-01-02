@@ -416,6 +416,48 @@ fn remove_takes_the_live_copy_and_leaves_the_parked_one_and_undo_brings_it_back(
     assert!(home.join(CLAUDE_ROOT_RELATIVE).join(skill).exists() && lock_has_skill(&home, skill));
 }
 
+/// The Parked page offered only Update for a parked skill with a newer
+/// version, and Update refuses a parked skill.
+#[test]
+fn a_parked_skill_offers_its_update_only_after_it_is_turned_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let skill = "alpha";
+    parkable_skill(&home, skill);
+    mark_skills_sh(&home, skill);
+    let rt = runtime_with_fake_spawner(&home, &data_root_for(&home));
+    let (cache, updates) = (home.join("uses.json"), home.join("updates.json"));
+    let check = serde_json::json!({
+        "version": skill_studio_host::UPDATE_CHECK_VERSION, "gh_status": {"kind": "ok"},
+        "owners": {format!("owner:v1/global/{skill}"): {
+            "installed_commit": "old", "latest_commit": "new",
+            "checked_at": "2026-01-01T00:00:00Z",
+        }},
+    });
+    std::fs::write(&updates, check.to_string()).unwrap();
+    let listed = || {
+        let (snapshot, _) = build_snapshot(
+            &home,
+            &mut SkillInvocationIndex::default(),
+            BuildPaths::new(&cache, &updates),
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        let found = snapshot.skills.into_iter().find(|s| s.name == skill);
+        found.map(|s| (s.parked, s.has_update)).unwrap()
+    };
+    assert_eq!(listed(), (false, true));
+
+    let deployment_id = resolve_universal_deployment_id(&rt, skill);
+    let park = skill_studio_core::dto::ParkRequest { deployment_id };
+    let event = ops::park(&rt, &ctx(), &park).unwrap().event_id.unwrap();
+    assert_eq!(listed(), (true, false));
+
+    let store = desktop_store(&home, &data_root_for(&home));
+    restore_event_with_runtime(&store, &home, &data_root_for(&home), &event.0, false).unwrap();
+    assert_eq!(listed(), (false, true));
+}
+
 // ---------------------------------------------------------------------
 // (b) Table test: park, unpark, and install each
 // appear in Activity; park then Undo restores the skill.

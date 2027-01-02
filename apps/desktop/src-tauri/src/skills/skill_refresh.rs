@@ -2652,13 +2652,23 @@ pub(crate) fn apply_skill_snapshot_overlays(
             else {
                 continue;
             };
-            let adapter = super::skill_lifecycle::owner_adapter_deployment(
+            let owned = || {
                 skill
                     .deployments
                     .iter()
-                    .filter(|candidate| candidate.owner_id.as_deref() == Some(owner_id)),
-            )
-            .unwrap_or(deployment);
+                    .filter(|candidate| candidate.owner_id.as_deref() == Some(owner_id))
+            };
+            // Update leaves a parked skill alone, so its row offers Unpark.
+            let shared_copy_parked = owned().any(|copy| {
+                copy.parked_origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.kind == "universal")
+            });
+            if shared_copy_parked || owned().all(|copy| copy.scope == "parked") {
+                continue;
+            }
+            let adapter =
+                super::skill_lifecycle::owner_adapter_deployment(owned()).unwrap_or(deployment);
             if super::skill_lifecycle::update_refusal(adapter, &skill.name, &ledgers).is_some() {
                 continue;
             }
