@@ -1,0 +1,183 @@
+# Publishes a trial of the rewritten Skill Studio as a pre-release. Its code is
+# in sergical/skill-studio-blood, and BLOOD_COMMIT names the commit to build.
+# To publish one: put the commit here, merge, and push the tag from main.
+#
+# No app and no npm user is offered a trial. The updater of this repo's app and
+# the download links read the newest full release, which a pre-release never is.
+# It does not go to npm, and has none of the files that the updater reads.
+name: Release trial
+
+on:
+  push:
+    tags: ["v0.6.0-rc.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-trial
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+  BLOOD_COMMIT: "cfd1bcf96f66af50f0b9f33cb652536caa98a4f2"
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: here
+          persist-credentials: false
+      - name: The tag is on the main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: here/scripts/release/check-tag-ancestry.sh "$GITHUB_SHA" "$MAIN"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sergical/skill-studio-blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          path: app
+          persist-credentials: false
+      - name: Get Blood
+        run: app/ship/get-blood.sh
+
+      # Each secret is in the environment of the one step that needs it.
+      - name: Put the certificate in a keychain
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          export -n APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+          [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_CERTIFICATE_PASSWORD" ] || { echo "::error::The Apple certificate is not set."; exit 1; }
+          keychain="$RUNNER_TEMP/release.keychain-db" password=$(openssl rand -hex 16)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Build and sign
+        env:
+          SIGN_AS: Developer ID Application
+        run: app/ship/build.sh build
+      - name: The program names the version of the tag
+        run: |
+          [ "$(app/out/ship/skill-studio --version)" = "skill-studio ${TAG#v}" ] || { echo "::error::The commit in BLOOD_COMMIT is not ${TAG#v}."; exit 1; }
+
+      # The app and the disk image carry Apple's answer with them. A program
+      # that is one file cannot: a Mac asks for its answer online.
+      - name: Pack the program and the app for Apple
+        run: |
+          ditto -c -k app/out/ship/skill-studio "$RUNNER_TEMP/program.zip"
+          ditto -c -k --keepParent "app/out/ship/Skill Studio.app" "$RUNNER_TEMP/app.zip"
+      - name: Apple's check of the program and the app
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: app/ship/ask-apple.sh "$RUNNER_TEMP/program.zip" "$RUNNER_TEMP/app.zip"
+      - name: Make the disk image and the archive
+        env:
+          SIGN_AS: Developer ID Application
+        run: |
+          xcrun stapler staple "app/out/ship/Skill Studio.app"
+          app/ship/build.sh pack
+      - name: Take the key away
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
+      - name: Apple's check of the disk image
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: app/ship/ask-apple.sh app/out/ship/Skill-Studio.dmg
+      - run: xcrun stapler staple app/out/ship/Skill-Studio.dmg
+      # Crash reports hold addresses in the code. Sentry turns them into names
+      # with these files, which are not published.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Give Sentry the names in the code
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: npx --yes sentry@4.9.0 debug-files upload sergtech/skill-studio-mac app/out/ship/symbols --no-sources --wait
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial
+          path: |
+            app/out/ship/*.tgz
+            app/out/ship/*.tar.gz*
+            app/out/ship/*.dmg
+          if-no-files-found: error
+
+  # Installs and opens the very files that are published, on both kinds of Mac.
+  verify:
+    needs: build
+    strategy:
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sergical/skill-studio-blood
+          ref: ${{ env.BLOOD_COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trial
+          path: files
+      - run: python3 checks/install.py files
+      - run: python3 checks/app.py --trial files --open
+      - name: Apple's answer is there, and macOS would open the app
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          tar -xzf files/skill-studio-macos.tar.gz -C "$RUNNER_TEMP"
+          tar -xzf files/Skill-Studio.app.tar.gz -C "$RUNNER_TEMP"
+          ours="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\""
+          codesign --verify --strict --check-notarization -R="notarized and $ours" "$RUNNER_TEMP/skill-studio"
+          codesign --verify --deep --strict -R="$ours and identifier \"com.skillstudio.app\"" "$RUNNER_TEMP/Skill Studio.app"
+          xcrun stapler validate "$RUNNER_TEMP/Skill Studio.app"
+          xcrun stapler validate files/Skill-Studio.dmg
+          spctl --assess --type execute "$RUNNER_TEMP/Skill Studio.app"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trial
+          path: files
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<NOTES
+          A trial of the rewritten Skill Studio, for macOS 15 or later on Apple and Intel Macs. Nobody is offered it as an update.
+
+          - **App:** open \`Skill-Studio.dmg\` and drag the app into Applications. It takes the place of the app that is there.
+          - **Command alone:** \`skill-studio-macos.tar.gz\`.
+          - **To go back:** install [v0.5.6](https://github.com/$GH_REPO/releases/tag/v0.5.6) again. The trial deletes none of its files. If you connected an agent in the trial, press Reconnect for it in the Settings of v0.5.6.
+
+          Built from [skill-studio-blood at ${BLOOD_COMMIT:0:7}](https://github.com/sergical/skill-studio-blood/tree/$BLOOD_COMMIT). The source files below are those of the earlier app.
+          NOTES
+          rm files/*.tgz
+          gh release create "$TAG" files/* --prerelease --latest=false --verify-tag --title "Skill Studio $TAG, a trial" --notes-file notes.md
