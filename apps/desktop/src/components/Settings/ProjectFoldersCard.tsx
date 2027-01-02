@@ -28,6 +28,7 @@ import {
 } from "@skill-studio/ui";
 import {
   agentDisplayName,
+  copyProject,
   homeRelativePath,
   type DiscoverySourceSetting,
   type ProjectFolder,
@@ -114,7 +115,7 @@ function countSkillsByProject(snapshot: SkillSnapshot | undefined): Map<string, 
   const counts = new Map<string, number>();
   for (const skill of snapshot?.skills ?? []) {
     const projectPaths = new Set(
-      skill.deployments.map((d) => d.project_path).filter((path): path is string => Boolean(path)),
+      skill.deployments.map(copyProject).filter((path): path is string => Boolean(path)),
     );
     for (const path of projectPaths) {
       counts.set(path, (counts.get(path) ?? 0) + 1);
@@ -164,6 +165,8 @@ function FolderSecondaryText({
       {" · "}
       <span className="tabular-nums">
         {skillCount} {skillCount === 1 ? "skill" : "skills"}
+        {folder.worktrees > 0 &&
+          ` · ${folder.worktrees} ${folder.worktrees === 1 ? "worktree" : "worktrees"}`}
       </span>
     </>
   );

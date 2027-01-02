@@ -27,6 +27,7 @@ use crate::listing_visibility::{
 };
 use crate::ops::Operation;
 use crate::ports::{FileKind, OpContext, Runtime};
+use crate::project_repo::{live_worktrees, ProjectRepos};
 use crate::skill_uses::{
     contains_marker, history_start, parse_codex_uses, SkillInvocation, SkillTrigger,
     TranscriptContext,
@@ -304,11 +305,10 @@ fn skills_doc(harness: &str) -> Option<&'static str> {
 /// not cut short by newer sessions it would drop anyway.
 #[derive(Debug, Clone, Default)]
 pub struct SessionFilter {
-    /// Only sessions recorded in this folder, when the request names no
-    /// project: a project the history recorded can be outside the runtime
-    /// scope, so it has no skill list of its own to predict. A request's
-    /// `project_path` wins.
-    pub recorded_project: Option<PathBuf>,
+    /// Only sessions recorded in one of these folders, when not empty. They add
+    /// to the request's project: one the history recorded can be outside the
+    /// runtime scope, so it has no skill list of its own to predict.
+    pub recorded_folders: Vec<PathBuf>,
     /// Only this agent's sessions; the other agents are not read.
     pub agent: Option<AgentId>,
 }
@@ -351,10 +351,8 @@ pub fn skill_sessions_filtered(
         let report = listing_rows(rt, ctx, &inputs, std::slice::from_ref(&scope), &listing_req)?;
         steps.push(step(clock, "listing_prediction", listing_started));
         let since = history_start(clock.now());
-        let session_project = match &scope {
-            RootScope::Project(project) => Some(project.0.as_path()),
-            RootScope::Global => filter.recorded_project.as_deref(),
-        };
+        let mut folders = session_folders(rt, &scope);
+        folders.extend_from_slice(&filter.recorded_folders);
         let mut agents = Vec::new();
         let mut skills = Vec::new();
         let mut all_sessions = Vec::new();
@@ -371,38 +369,37 @@ pub fn skill_sessions_filtered(
             let corpus = corpus(rt, &inputs.inventory, facts, &scope, row)?;
             let transcripts_started = clock.monotonic();
             use crate::harness::{registered_harness, SessionListingReader};
-            let (records, sessions) =
-                match registered_harness(facts.id.as_str()).map(|row| row.session_reader) {
-                    Some(SessionListingReader::Claude) => {
-                        let sessions =
-                            read_claude_sessions(rt, ctx, session_project, since, limit, false)?;
-                        steps.push(step(clock, "claude_transcripts", transcripts_started));
-                        (SessionRecords::ListingAndUses, sessions)
-                    }
-                    Some(SessionListingReader::Codex) => {
-                        let sessions =
-                            read_codex_sessions(rt, ctx, session_project, since, limit, false)?;
-                        steps.push(step(clock, "codex_transcripts", transcripts_started));
-                        (SessionRecords::ListingAndUses, sessions)
-                    }
-                    Some(SessionListingReader::Pi) => (
-                        SessionRecords::SavedGuidance,
-                        pi_sessions::read_pi_sessions(rt, ctx, session_project, since, limit)?,
-                    ),
-                    Some(SessionListingReader::OpenCode) => {
-                        let sessions = rt.ports.fs.opencode_guidance(
-                            &rt.scope.home.lexical,
-                            rt.scope.raw.opencode_databases.as_deref(),
-                            session_project,
-                            since,
-                            limit,
-                        );
-                        (SessionRecords::SavedGuidance, sessions)
-                    }
-                    Some(SessionListingReader::UsesOnly) | None => {
-                        (SessionRecords::UsesOnly, Vec::new())
-                    }
-                };
+            let (records, sessions) = match registered_harness(facts.id.as_str())
+                .map(|row| row.session_reader)
+            {
+                Some(SessionListingReader::Claude) => {
+                    let sessions = read_claude_sessions(rt, ctx, &folders, since, limit, false)?;
+                    steps.push(step(clock, "claude_transcripts", transcripts_started));
+                    (SessionRecords::ListingAndUses, sessions)
+                }
+                Some(SessionListingReader::Codex) => {
+                    let sessions = read_codex_sessions(rt, ctx, &folders, since, limit, false)?;
+                    steps.push(step(clock, "codex_transcripts", transcripts_started));
+                    (SessionRecords::ListingAndUses, sessions)
+                }
+                Some(SessionListingReader::Pi) => (
+                    SessionRecords::SavedGuidance,
+                    pi_sessions::read_pi_sessions(rt, ctx, &folders, since, limit)?,
+                ),
+                Some(SessionListingReader::OpenCode) => {
+                    let sessions = rt.ports.fs.opencode_guidance(
+                        &rt.scope.home.lexical,
+                        rt.scope.raw.opencode_databases.as_deref(),
+                        &folders,
+                        since,
+                        limit,
+                    );
+                    (SessionRecords::SavedGuidance, sessions)
+                }
+                Some(SessionListingReader::UsesOnly) | None => {
+                    (SessionRecords::UsesOnly, Vec::new())
+                }
+            };
             let built = build_agent(
                 &facts.id,
                 &facts.display_name,
@@ -414,6 +411,18 @@ pub fn skill_sessions_filtered(
             agents.push(built.agent);
             skills.extend(built.skills);
             all_sessions.extend(built.sessions);
+        }
+        if !filter.recorded_folders.is_empty() {
+            // Claude Code's folder names can stand for more than one path.
+            all_sessions.retain(|s| in_folders(&folders, s.project_path.as_deref()));
+        }
+        let recorded = all_sessions
+            .iter()
+            .filter_map(|s| s.project_path.as_deref());
+        let repos = ProjectRepos::read(rt.ports.fs.as_ref(), &rt.scope.home.lexical, recorded);
+        for session in &mut all_sessions {
+            let folder = session.project_path.take();
+            session.project_path = folder.map(|folder| repos.project_of(&folder).to_owned());
         }
         // Findings first, so the first page of a paged answer holds them.
         skills.sort_by_key(|s| s.flags.first().copied().map_or(1, |_| 0));
@@ -863,26 +872,38 @@ fn read_lines(rt: &Runtime, path: &Path, mut each: impl FnMut(&[u8])) -> bool {
     true
 }
 
-/// Top-level Claude Code transcripts, of `project` only when given;
+/// The folders whose sessions count as `scope`: a project and its worktrees.
+/// Empty for every folder.
+fn session_folders(rt: &Runtime, scope: &RootScope) -> Vec<PathBuf> {
+    let RootScope::Project(project) = scope else {
+        return Vec::new();
+    };
+    let mut folders = live_worktrees(rt.ports.fs.as_ref(), &project.0);
+    folders.push(project.0.clone());
+    folders
+}
+
+/// Top-level Claude Code transcripts, of `folders` only when given;
 /// subagent transcripts get no listing.
 fn read_claude_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    project: Option<&Path>,
+    folders: &[PathBuf],
     since: DateTime<Utc>,
     limit: usize,
     actions: bool,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let projects = rt.scope.global_root_path(Path::new(".claude/projects"));
-    let dirs = match project {
-        Some(project) => vec![projects.join(claude_project_slug(project))],
-        None => subdirs(rt, &projects)
-            .into_iter()
-            .filter(|dir| {
-                !dir.file_name()
-                    .is_some_and(|n| temporary_claude_project(rt, &n.to_string_lossy()))
-            })
-            .collect(),
+    let dirs: BTreeSet<PathBuf> = if folders.is_empty() {
+        let dirs = subdirs(rt, &projects).into_iter();
+        dirs.filter(|dir| {
+            !dir.file_name()
+                .is_some_and(|n| temporary_claude_project(rt, &n.to_string_lossy()))
+        })
+        .collect()
+    } else {
+        let slugs = folders.iter().map(|folder| claude_project_slug(folder));
+        slugs.map(|slug| projects.join(slug)).collect()
     };
     let mut files = Vec::new();
     for dir in dirs {
@@ -903,6 +924,11 @@ fn read_claude_sessions(
     );
     ctx.checkpoint()?;
     Ok(sessions.into_iter().flatten().flatten().collect())
+}
+
+/// Whether a session recorded in `cwd` is one of `folders`, or any when empty.
+pub fn in_folders(folders: &[PathBuf], cwd: Option<&str>) -> bool {
+    folders.is_empty() || cwd.is_some_and(|cwd| folders.iter().any(|f| f == Path::new(cwd)))
 }
 
 /// Folders the system clears: one-off runs such as evals, not the owner's
@@ -950,18 +976,17 @@ pub(crate) fn codex_rollouts(rt: &Runtime) -> Vec<(DateTime<Utc>, PathBuf)> {
     files
 }
 
-/// Codex rollouts, newest first, of `project` only when given, without
+/// Codex rollouts, newest first, of `folders` only when given, without
 /// sessions in temporary folders.
 fn read_codex_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    project: Option<&Path>,
+    folders: &[PathBuf],
     since: DateTime<Utc>,
     limit: usize,
     actions: bool,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let files = codex_rollouts(rt);
-    let project = project.map(|p| p.to_string_lossy().into_owned());
     // A project filter is known only after parsing, so read past `limit`
     // files until `limit` sessions match.
     let mut out = Vec::new();
@@ -976,7 +1001,7 @@ fn read_codex_sessions(
             continue;
         }
         let mut session = parser.finish();
-        if (project.is_some() && session.project_path != project)
+        if !in_folders(folders, session.project_path.as_deref())
             || session
                 .project_path
                 .as_deref()

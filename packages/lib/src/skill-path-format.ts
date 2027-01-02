@@ -6,6 +6,8 @@
 // can share the same logic.
 // ============================================================================
 
+import type { Deployment } from "./skill-types";
+
 /** `/Users/x/...` or `/home/x/...` -> `/Users/x` or `/home/x`, `null` for anything else. */
 function guessHomeDir(path: string): string | null {
   const match = /^(\/(?:Users|home)\/[^/]+)/.exec(path);
@@ -41,6 +43,21 @@ export function shortProjectPath(path: string): string {
 /** A path's last segment, e.g. for showing a project without its full path. */
 export function basename(path: string): string {
   return path.split("/").pop() ?? path;
+}
+
+/** The project a copy counts as: its repository when its folder is a git worktree. */
+export function copyProject(copy: Pick<Deployment, "project_path" | "project_repo">) {
+  return copy.project_repo ?? copy.project_path;
+}
+
+/** Names a copy's project where its folder matters too: "storefront", or
+ * "storefront, worktree t3-1a317df9" for a copy in a worktree. */
+export function copyProjectName(
+  copy: Pick<Deployment, "project_path" | "project_repo">,
+): string | undefined {
+  if (!copy.project_path) return undefined;
+  const folder = basename(copy.project_path);
+  return copy.project_repo ? `${basename(copy.project_repo)}, worktree ${folder}` : folder;
 }
 
 /**

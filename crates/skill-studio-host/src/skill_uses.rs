@@ -31,6 +31,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::identity::AgentId;
+use skill_studio_core::project_repo::ProjectRepos;
 use skill_studio_core::skill_health::HistoryStatus;
 pub use skill_studio_core::skill_uses::UsageObservation;
 use skill_studio_core::skill_uses::{
@@ -2060,6 +2061,14 @@ impl SkillInvocationIndex {
         report.files_dropped += before - self.databases.len();
     }
 
+    /// The project each recorded folder counts as.
+    pub fn project_repos(&self, home: &Path) -> ProjectRepos {
+        let folders = self
+            .all_uses()
+            .filter_map(|use_| use_.project_path.as_deref());
+        ProjectRepos::read(&crate::RealFs::new(), home, folders)
+    }
+
     /// Per-skill use totals over the last 30 days of cached history, with the
     /// rolling windows computed relative to `now`, over uses `filter` counts.
     pub fn stats_at(
@@ -2308,10 +2317,12 @@ mod tests {
     fn filter<'a>(
         known_skills: &'a StdBTreeSet<String>,
         sources: &'a DiscoverySources,
+        repos: &'a ProjectRepos,
     ) -> SkillUseFilter<'a> {
         SkillUseFilter {
             known_skills,
             sources,
+            repos,
         }
     }
 
@@ -2327,7 +2338,10 @@ mod tests {
             .map(|use_| use_.at)
             .max()
             .map_or_else(Utc::now, |at| at + chrono::Duration::minutes(1));
-        index.stats_at(now, &filter(known_skills, sources))
+        index.stats_at(
+            now,
+            &filter(known_skills, sources, &ProjectRepos::default()),
+        )
     }
 
     mod codex_rollouts {

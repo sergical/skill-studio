@@ -5,7 +5,7 @@ use crate::opencode_db::{
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use skill_studio_core::skill_sessions::{
-    temporary_session_directory, ParsedSession, RecordedEntry,
+    in_folders, temporary_session_directory, ParsedSession, RecordedEntry,
 };
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ struct SkillGuidance {
 pub(crate) fn read_opencode_guidance(
     home: &Path,
     databases: Option<&[PathBuf]>,
-    project: Option<&Path>,
+    folders: &[PathBuf],
     since: DateTime<Utc>,
     limit: usize,
 ) -> Vec<ParsedSession> {
@@ -48,48 +48,46 @@ pub(crate) fn read_opencode_guidance(
         };
         let sql = format!(
             "SELECT s.id, s.directory, s.time_updated, {source}
-             WHERE s.time_updated >= ?1 AND (?2 IS NULL OR s.directory = ?2)
+             WHERE s.time_updated >= ?1
              ORDER BY s.time_updated DESC, s.id"
         );
         let Ok(mut query) = db.prepare(&sql) else {
             continue;
         };
-        let Ok(rows) = query.query_map(
-            rusqlite::params![since.timestamp_millis(), project.and_then(Path::to_str)],
-            |row| {
-                let blob: Option<String> = row.get(4)?;
-                let listing = blob
-                    .as_deref()
-                    .and_then(|json| serde_json::from_str::<Vec<SkillGuidance>>(json).ok())
-                    .map(|entries| {
-                        entries
-                            .into_iter()
-                            .map(|e| {
-                                (
-                                    e.name,
-                                    RecordedEntry::Saved {
-                                        text: e.description,
-                                        locator: e.id,
-                                    },
-                                )
-                            })
-                            .collect()
-                    });
-                Ok(ParsedSession {
-                    id: row.get(0)?,
-                    transcript: path.clone(),
-                    project_path: row.get(1)?,
-                    agent_name: row.get(3)?,
-                    at: DateTime::from_timestamp_millis(row.get(2)?).map(|at| at.to_rfc3339()),
-                    listing,
-                    ..ParsedSession::default()
-                })
-            },
-        ) else {
+        let Ok(rows) = query.query_map(rusqlite::params![since.timestamp_millis()], |row| {
+            let blob: Option<String> = row.get(4)?;
+            let listing = blob
+                .as_deref()
+                .and_then(|json| serde_json::from_str::<Vec<SkillGuidance>>(json).ok())
+                .map(|entries| {
+                    entries
+                        .into_iter()
+                        .map(|e| {
+                            (
+                                e.name,
+                                RecordedEntry::Saved {
+                                    text: e.description,
+                                    locator: e.id,
+                                },
+                            )
+                        })
+                        .collect()
+                });
+            Ok(ParsedSession {
+                id: row.get(0)?,
+                transcript: path.clone(),
+                project_path: row.get(1)?,
+                agent_name: row.get(3)?,
+                at: DateTime::from_timestamp_millis(row.get(2)?).map(|at| at.to_rfc3339()),
+                listing,
+                ..ParsedSession::default()
+            })
+        }) else {
             continue;
         };
         sessions.extend(
             rows.flatten()
+                .filter(|s| in_folders(folders, s.project_path.as_deref()))
                 .filter(|s| {
                     s.project_path
                         .as_deref()

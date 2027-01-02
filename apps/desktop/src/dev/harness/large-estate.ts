@@ -120,6 +120,9 @@ const WORKTREES = Array.from(
   (_, index) =>
     `${HARNESS_HOME}/.t3/worktrees/${REPOSITORIES[index % 10 < 7 ? 0 : index % 10 < 9 ? 1 : 2]}/t3-${hex(index, 8)}-${hex(index + 91, 4)}-4${hex(index + 7, 3)}-${hex(index + 31, 4)}-${hex(index + 53, 12)}`,
 );
+/** A worktree counts as its repository, as the app's backend says. */
+const repoOf = (worktree: string) => `${HARNESS_HOME}/src/${worktree.split("/").slice(-2)[0]}`;
+export const worktreesOf = (repo: string) => WORKTREES.filter((w) => repoOf(w) === repo).length;
 const PROJECTS = [
   ...REPOSITORIES.map((name) => `${HARNESS_HOME}/src/${name}`),
   ...Array.from(
@@ -165,6 +168,8 @@ function largeSkill(index: number, now: number): InstalledSkill {
   const fork = index % 37 === 5;
   const ownerKind = handWritten || fork ? "manual" : index % 3 === 0 ? "skills-sh" : "dotagents";
   const project = PROJECTS[(index * 7) % PROJECTS.length];
+  // A copy of a repository's skill sits in a worktree of it.
+  const worktree = WORKTREES.find((folder) => repoOf(folder) === project);
   const hash = `h${index}`;
   const copy = (input: Partial<Deployment> & Pick<Deployment, "agent" | "scope" | "path">) =>
     deployment({ content_hash: hash, owner_kind: ownerKind, ...input });
@@ -214,11 +219,12 @@ function largeSkill(index: number, now: number): InstalledSkill {
                 copy({
                   agent: index % 4 === 0 ? "Codex" : "shared",
                   scope: index % 4 === 0 ? "global" : "project",
-                  project_path: index % 4 === 0 ? undefined : project,
+                  project_path: index % 4 === 0 ? undefined : (worktree ?? project),
+                  project_repo: index % 4 === 0 || !worktree ? undefined : project,
                   path:
                     index % 4 === 0
                       ? `${HARNESS_HOME}/.codex/skills/${name}`
-                      : `${project}/.agents/skills/${name}`,
+                      : `${worktree ?? project}/.agents/skills/${name}`,
                   owner_kind: index % 4 === 0 ? "manual" : ownerKind,
                   content_hash: differs ? `${hash}-other` : hash,
                 }),
@@ -341,7 +347,7 @@ const AGENT_SHARE = [
 ];
 
 /** 30 days of uses of the used skills: a few do most of the work, and most uses happen in a
- * worktree, so they carry the worktree's folder as the recorded project. */
+ * worktree, so they count for its repository. */
 function largeInvocations(skills: InstalledSkill[], now: number): SkillSnapshot["invocations"] {
   const nowHour = Math.floor(now / HOUR_MS);
   return skills.map((item, rank) => {
@@ -353,7 +359,9 @@ function largeInvocations(skills: InstalledSkill[], now: number): SkillSnapshot[
       // `use / 30` moves one agent on after each round of days, so every agent has recent uses.
       const harness = AGENT_SHARE[(use * 7 + Math.floor(use / 30) + rank * 3) % AGENT_SHARE.length];
       const project_path =
-        mixed % 5 === 0 ? PROJECTS[mixed % PROJECTS.length] : WORKTREES[mixed % WORKTREES.length];
+        mixed % 5 === 0
+          ? PROJECTS[mixed % PROJECTS.length]
+          : repoOf(WORKTREES[mixed % WORKTREES.length]);
       const trigger = mixed % 4 === 0 ? ("user" as const) : ("agent" as const);
       const key = `${hour}|${harness}|${project_path}|${trigger}`;
       const row = hours.get(key);

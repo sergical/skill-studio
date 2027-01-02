@@ -451,6 +451,17 @@ does not rescan when they change (`harness::is_plugin_cache_bookkeeping`).
 | Projects list (Grok Build, terminal) | `~/.grok/sessions/<encoded-cwd>/<session-id>/`                                                     | Folder name is the cwd percent-encoded (only `A-Z a-z 0-9 - _ . ~` kept, so `/` is `%2F`) while that fits in 255 bytes. A longer cwd gets `<slug>-<blake3 hex16>` and a `.cwd` file with the path; a slug never decodes to an absolute path. Source: `encode_cwd_dirname` / `decode_cwd_from_dirname` in xai-org/grok-build `crates/codegen/xai-grok-config/src/paths.rs`. `$GROK_HOME` moves the store; Skill Studio uses the resolved root                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | skills.sh search                     | `https://skills.sh/api/v1/skills/search`                                                           | `{data: [{id, name, installs, source}]}` (`source`, not `topSource`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
+### Worktrees
+
+A git worktree counts as its repository in every list and count of projects
+(`project_repo.rs` in the core): uses, sessions, project menus and the folder
+list in Settings. Agents leave worktrees behind in the history after they are
+removed. Those are placed by where they were: `app/.claude/worktrees/fix`
+belongs to `app`, and a folder in `~/.t3/worktrees/app` to the repository of the
+worktrees beside it, else to the known repository with that name. A copy of a
+skill in a worktree keeps its own folder, and a write goes there. Stop tracking a
+repository, and its worktrees are left out too, unless the user added one by hand.
+
 ### Skill uses
 
 Skill Studio counts only the last 30 days of history (`HISTORY_DAYS` in

@@ -206,6 +206,10 @@ pub struct Deployment {
     /// deployments. `None` for global and plugin deployments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_path: Option<String>,
+    /// The repository `project_path` is a git worktree of. Lists and counts
+    /// name it; a write goes to `project_path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_repo: Option<String>,
     /// Canonical path of this deployment's directory when it differs from
     /// `path` - set when any ancestor is a symlink (e.g. a `.claude/skills`
     /// root linked to `.agents/skills`), so the frontend can tell "same
@@ -299,6 +303,7 @@ impl Default for Deployment {
             symlink_is_broken: false,
             symlink_error: None,
             project_path: None,
+            project_repo: None,
             content_hash: String::new(),
             disabled: false,
             disabled_by: None,

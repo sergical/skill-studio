@@ -8,7 +8,7 @@
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import { Button } from "@skill-studio/ui";
 import {
-  basename,
+  copyProjectName,
   describeFrontmatterErrorLine,
   describeSpecViolations,
   describeFrontmatterRepair,
@@ -77,15 +77,13 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
 function reportedCopyPlace(skill: InstalledSkill, copy: Deployment | undefined): string {
   const project = (d: Deployment) => (d.scope === "project" && d.project_path) || "";
   if (!copy || skill.deployments.every((d) => project(d) === project(copy))) return "";
-  return project(copy)
-    ? ` It is the copy in ${basename(project(copy))}.`
-    : " It is the global copy.";
+  return project(copy) ? ` It is the copy in ${copyProjectName(copy)}.` : " It is the global copy.";
 }
 
 /** "Claude Code does not load it in agent-studio: its link is broken." A Universal folder link
  * stops every agent that reads that folder. */
 function brokenLinkLine(deployment: Deployment): string {
-  const where = deployment.project_path ? ` in ${basename(deployment.project_path)}` : "";
+  const where = deployment.project_path ? ` in ${copyProjectName(deployment)}` : "";
   const who =
     deployment.agent === "shared"
       ? "Agents that read the Universal folder do"

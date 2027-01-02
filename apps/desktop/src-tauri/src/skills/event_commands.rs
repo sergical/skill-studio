@@ -1413,6 +1413,7 @@ mod tests {
                 health: Default::default(),
             }],
             projects: Vec::new(),
+            project_folders: Vec::new(),
             invocations: Vec::new(),
             agents_with_history: None,
             history_status: Default::default(),

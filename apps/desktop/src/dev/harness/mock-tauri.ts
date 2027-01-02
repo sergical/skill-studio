@@ -64,6 +64,7 @@ import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockUsageCompare } from "./mock-usage-compare";
+import { worktreesOf } from "./large-estate";
 import { mockSessionActions, mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
@@ -496,6 +497,7 @@ export function installMockTauri(
         path,
         source: addedSet.has(path) ? "added" : "discovered",
         missing: false,
+        worktrees: worktreesOf(path),
         matches: null,
       });
     }
@@ -503,13 +505,13 @@ export function installMockTauri(
       const matches = currentSnapshot.projects.filter(
         (path) => path.slice(0, path.lastIndexOf("/")) === parent,
       ).length;
-      rows.push({ path: pattern, source: "added", missing: false, matches });
+      rows.push({ path: pattern, source: "added", missing: false, worktrees: 0, matches });
     }
 
     const listedPaths = new Set(rows.map((row) => row.path));
     for (const path of plainAddedSet) {
       if (!listedPaths.has(path))
-        rows.push({ path, source: "added", missing: true, matches: null });
+        rows.push({ path, source: "added", missing: true, worktrees: 0, matches: null });
     }
     return rows;
   }
