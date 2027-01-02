@@ -112,11 +112,11 @@ describe("WebView telemetry", () => {
   // click gets another. Failure caught: the click's work arriving in Sentry
   // as separate traces with nothing from the window, as it did up to 0.5.6.
   it("joins the commands of one click in one trace", async () => {
-    recordIpc(true);
+    const sent = recordIpc(true);
     await syncWebviewTelemetry();
     Sentry.getActiveSpan()?.end();
     const sentTraceId = async () => {
-      const headers = await withIpcSpan("park_skill", (sent) => Promise.resolve(sent));
+      const headers = await withIpcSpan("park_skill", (given) => Promise.resolve(given));
       return headers?.["sentry-trace"]?.split("-")[0];
     };
 
@@ -126,7 +126,14 @@ describe("WebView telemetry", () => {
     document.body.click();
     const nextClick = await sentTraceId();
 
+    await Sentry.flush(100);
+    const sentTimings = sent
+      .map((payload) => (payload instanceof Uint8Array ? new TextDecoder().decode(payload) : ""))
+      .filter((items) => items.includes("park_skill"))
+      .join();
+
     expect(first).toBeDefined();
+    expect(sentTimings).toContain(first);
     expect(second).toBe(first);
     expect(nextClick).toBeDefined();
     expect(nextClick).not.toBe(first);
