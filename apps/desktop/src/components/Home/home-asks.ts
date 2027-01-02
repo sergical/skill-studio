@@ -68,7 +68,7 @@ export function homeCounts(
   const skillNames = (category: AttentionCategory) =>
     [...attention].flatMap(([name, need]) => (need.category === category ? [name] : []));
   const withIssue = (kind: HealthIssue["kind"]) => [
-    ...new Set(liveIssues.filter((i) => i.kind === kind).map((i) => i.skill.name)),
+    ...new Set(liveIssues.flatMap((issue) => (issue.kind === kind ? [issue.skill.name] : []))),
   ];
   const why: Record<string, IssueBrief> = {};
   for (const [name, { issue }] of attention) why[name] = issue ? issueBrief(issue) : updateBrief();
