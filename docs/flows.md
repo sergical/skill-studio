@@ -158,7 +158,7 @@ and tool names checked against these tables. Developer tools require
 | Inspect agent capabilities and installation preferences | `capabilities`, `install-preferences`                 | `capabilities`, `install_preferences` (developer tools)                         |                                                             |
 | Remove expired copies from quarantine                   | `sweep-quarantine`                                    | `sweep_quarantine` (developer tool)                                             | [CLI sweep](../apps/cli/tests/flow_parity.rs)               |
 | View past changes and check files before Undo           | `events`                                              | `history` or `list_events` (developer tool)                                     |                                                             |
-| Undo the latest change                                  | `undo`                                                | `undo` with a handle from `history`                                             | [Undo and restore](../apps/cli/tests/undo_fidelity.rs)      |
+| Undo everything the latest command changed              | `undo`                                                | `undo` with a handle from `history`                                             | [Undo and restore](../apps/cli/tests/undo_fidelity.rs)      |
 | Follow inventory changes                                | `watch`                                               | Use `overview` and `skills`                                                     |                                                             |
 | Read runtime health                                     | `health`                                              | CLI only                                                                        |                                                             |
 | Read local comparison scores                            | `eval --result`                                       | CLI only                                                                        | [Private results](../apps/cli/tests/eval.rs)                |
@@ -437,8 +437,9 @@ Every read-only tool leaves the home byte for byte unchanged
 `skill_studio_core::agent::writes` runs the core's batch park and unpark
 and answers in schema 2: `changed` rows from one `where` to another,
 `unchanged` rows with a reason, the `failed` item and the items
-`not_tried`, and one `undo` handle that lists the call's history ids.
-`undo` checks every change in the handle before it reverses any, then
+`not_tried`, and one `undo` code for the whole call (see
+[What one Undo reverses](spec-event-store.md#what-one-undo-reverses)).
+`undo` checks every change the code stands for before it reverses any, then
 reverses them newest first: a park or unpark row through the opposite
 operation, any other row through `restore_event`. A change already undone
 is `unchanged`. A call that changed nothing and failed answers as an error.
