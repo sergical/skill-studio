@@ -30,19 +30,17 @@ function callCommandUses(source: string): CallCommandUses {
   return { commands, nonLiteral };
 }
 
-/** `skills::mod::command_name,` -> `command_name` for every line inside `generate_handler![...]`
+/** `skills::mod::command_name,` -> `command_name` for every line inside `app_commands![...]`
  * in `src-tauri/src/lib.rs`, read straight off disk - the ops surface the frontend may call. One
  * Rust path per line; takes the segment after the last `::`. */
 function registeredCommandNames(libRs: string): Set<string> {
-  const start = libRs.indexOf("generate_handler![");
+  const start = libRs.indexOf("\napp_commands![");
   if (start < 0) {
-    throw new Error("registeredCommandNames: could not find generate_handler![...] in lib.rs");
+    throw new Error("registeredCommandNames: could not find app_commands![...] in lib.rs");
   }
-  // A `]\s*\)` close, not a literal indentation string - rustfmt reformatting the
-  // block's indentation must not break this parse.
-  const closeMatch = /\]\s*\)/.exec(libRs.slice(start));
+  const closeMatch = /\];/.exec(libRs.slice(start));
   if (!closeMatch) {
-    throw new Error("registeredCommandNames: could not find generate_handler![...] in lib.rs");
+    throw new Error("registeredCommandNames: could not find app_commands![...] in lib.rs");
   }
   const end = start + closeMatch.index;
   const body = libRs.slice(start, end);
@@ -153,6 +151,6 @@ describe("skill-api wrapper set", () => {
     expect(commands.length).toBeGreaterThan(0);
     const registered = registeredCommandNames(libRsSource);
     const missing = commands.filter((command) => !registered.has(command));
-    expect(missing, `missing from generate_handler!: ${missing.join(", ")}`).toEqual([]);
+    expect(missing, `missing from app_commands!: ${missing.join(", ")}`).toEqual([]);
   });
 });
