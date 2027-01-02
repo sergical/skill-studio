@@ -661,18 +661,20 @@ export function largeEstateActions(
   const skills = usedWithin(snapshot, harness, 7 * 24)
     .sort((a, b) => b.uses - a.uses)
     .slice(0, 3);
+  // Each session pushes, then opens a PR, so both come after the same skills. Every fourth session
+  // used a skill, and never more sessions than Home counts uses of it.
+  const skillsIn = (session: number) =>
+    session % 4 === 0
+      ? skills
+          .slice(0, 1 + (session % 3))
+          .flatMap((row) => (session / 4 < row.uses ? [row.skill] : []))
+      : [];
   const attempts = Array.from({ length: 86 }, (_, index) => ({
     harness,
     session: Math.floor(index / 2) + 1,
     action: index % 2 === 0 ? ("push" as const) : ("pr_create" as const),
     status: index % 9 === 4 ? ("unknown" as const) : ("confirmed" as const),
-    // Never more sessions with a skill than Home counts uses of it.
-    skills_before:
-      index % 8 === 0
-        ? skills
-            .slice(0, 1 + (index % 3))
-            .flatMap((row) => (index / 8 < row.uses ? [row.skill] : []))
-        : [],
+    skills_before: skillsIn(Math.floor(index / 2)),
   }));
   const tally = (action: "push" | "pr_create") => {
     const counts: Record<string, number> = {};
