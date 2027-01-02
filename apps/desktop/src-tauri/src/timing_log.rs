@@ -22,6 +22,7 @@ use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::{AppHandle, Manager};
 
 use crate::skills::agents::AgentTarget;
+use crate::skills::skill_dto::BulkTargetResult;
 use crate::skills::skill_refresh::SkillSnapshot;
 
 /// File size, in bytes, past which [`record_command`] rotates
@@ -248,6 +249,31 @@ pub async fn time_command_blocking<T: Send + 'static>(
     time_core_command_blocking(app, trace, command, move || f().map_err(CommandError::from)).await
 }
 
+/// [`time_command_blocking`] for a command that answers per target. The
+/// first failed target is the failure of the command in the log and in Sentry;
+/// the caller still gets every answer.
+pub(crate) async fn time_batch_command_blocking(
+    app: &AppHandle,
+    trace: IpcTrace,
+    command: &'static str,
+    f: impl FnOnce() -> Result<Vec<BulkTargetResult>, String> + Send + 'static,
+) -> Result<Vec<BulkTargetResult>, String> {
+    let failed_target = |results: &Vec<BulkTargetResult>| {
+        results
+            .iter()
+            .find_map(|result| Some((result.error.clone()?, result.failure?)))
+    };
+    time_blocking_after_recovery(
+        app,
+        trace,
+        command,
+        RecoveryGate::Succeeded,
+        failed_target,
+        |_| (f().map_err(CommandError::from), Vec::new()),
+    )
+    .await
+}
+
 /// Human-readable local text, the code returned to the caller, and the telemetry classification.
 #[derive(Debug, Clone)]
 pub(crate) struct CommandError {
@@ -334,9 +360,14 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, String> {
-    time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, |_| {
-        (f(), Vec::new())
-    })
+    time_blocking_after_recovery(
+        app,
+        trace,
+        command,
+        RecoveryGate::Succeeded,
+        |_| None,
+        |_| (f(), Vec::new()),
+    )
     .await
 }
 
@@ -349,7 +380,7 @@ pub(crate) async fn time_core_command_with_steps<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce(Vec<StepTiming>) -> (Result<T, CommandError>, Vec<StepTiming>) + Send + 'static,
 ) -> Result<T, String> {
-    time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, f).await
+    time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, |_| None, f).await
 }
 
 /// [`time_core_command_blocking`] for work that must also run when startup
@@ -361,9 +392,14 @@ pub(crate) async fn time_command_after_recovery_attempt<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, String> {
-    time_blocking_after_recovery(app, trace, command, RecoveryGate::Finished, |_| {
-        (f(), Vec::new())
-    })
+    time_blocking_after_recovery(
+        app,
+        trace,
+        command,
+        RecoveryGate::Finished,
+        |_| None,
+        |_| (f(), Vec::new()),
+    )
     .await
 }
 
@@ -381,6 +417,7 @@ async fn time_blocking_after_recovery<T: Send + 'static>(
     trace: IpcTrace,
     command: &'static str,
     gate: RecoveryGate,
+    failed_part: impl FnOnce(&T) -> Option<(String, CommandFailure)>,
     f: impl FnOnce(Vec<StepTiming>) -> (Result<T, CommandError>, Vec<StepTiming>) + Send + 'static,
 ) -> Result<T, String> {
     let span = trace.start_span();
@@ -414,8 +451,12 @@ async fn time_blocking_after_recovery<T: Send + 'static>(
             result
         }),
     );
-    let failure = result.as_ref().err().map(|error| error.failure);
-    let (outcome, error) = result.outcome();
+    let failed = match &result {
+        Ok(answer) => failed_part(answer),
+        Err(error) => Some((error.message.clone(), error.failure)),
+    };
+    let (error, failure) = failed.unzip();
+    let outcome = if error.is_some() { "error" } else { "ok" };
     record_command(
         app,
         command,
@@ -424,7 +465,7 @@ async fn time_blocking_after_recovery<T: Send + 'static>(
         &steps,
         "worker",
         outcome,
-        error,
+        error.as_deref().map(first_line_capped),
         failure,
     );
     result.map_err(CommandError::into_ipc_rejection)

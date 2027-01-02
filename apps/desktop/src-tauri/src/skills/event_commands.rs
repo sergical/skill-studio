@@ -633,16 +633,16 @@ pub fn restore_events_with_runtime(
         let warnings = ctx.take_warnings();
         moves
             .into_iter()
-            .map(|result| BulkTargetResult {
-                error: super::core_runtime::finish_core_command(
+            .map(|result| {
+                let finished = super::core_runtime::finish_core_command(
                     skill_studio_core::ops::Operation::RestoreEvent,
                     &rt,
                     &ctx,
                     result,
                 )
-                .err()
-                .map(|error| super::core_runtime::with_batch_warnings(error, &warnings).into()),
-                event_id: None,
+                .map(|_| ())
+                .map_err(|error| super::core_runtime::with_batch_warnings(error, &warnings));
+                BulkTargetResult::new(finished, None)
             })
             .collect()
     } else {
@@ -651,7 +651,6 @@ pub fn restore_events_with_runtime(
                 skill_studio_core::ops::restore_event_and_batch(rt, ctx, || Ok(request))
             })
             .map(|_| None)
-            .map_err(String::from)
         })
     };
     let store = rt
@@ -691,7 +690,7 @@ pub async fn restore_skill_events(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(
+    crate::timing_log::time_batch_command_blocking(
         &timing_app,
         trace,
         "restore_skill_events",

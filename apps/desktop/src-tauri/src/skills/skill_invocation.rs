@@ -201,7 +201,7 @@ pub async fn set_skills_invocation(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(
+    crate::timing_log::time_batch_command_blocking(
         &timing_app,
         trace,
         "set_skills_invocation",
