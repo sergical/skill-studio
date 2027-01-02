@@ -1058,8 +1058,9 @@ pub(crate) fn refuse_undo_of_a_stopped_add(
         .collect();
     let rest = rest.concat();
     Err(CoreError::restore_conflict(format!(
-        "this add did not finish, so Skill Studio cannot tell whether the add or you made it; pass force to remove it{rest}"
+        "this add did not finish, so Skill Studio cannot tell whether the add or you made it. Undo removes it{rest}"
     ))
+    .with_command_hint(&"; pass force to do so")
     .at(&first))
 }
 
@@ -2279,12 +2280,12 @@ pub(crate) fn registry_drift(
             .and_then(|map| map.get(id))
             .unwrap_or(&serde_json::Value::Null);
         if live != expected {
-            return Ok(Some(CoreError::restore_conflict(
-                format!(
-                    "the {key} registry row {id} changed since this event; pass force to restore anyway"
-                ),
-            )
-            .at(registry_path(Path::new(root)))));
+            return Ok(Some(
+                CoreError::changed_since(format!(
+                    "the {key} registry row {id} changed since this event"
+                ))
+                .at(registry_path(Path::new(root))),
+            ));
         }
     }
     Ok(None)
@@ -2329,8 +2330,8 @@ pub(crate) fn restore_registry(
                     .and_then(|rows| rows.get(id))
                     .unwrap_or(&serde_json::Value::Null);
                 if live != expected {
-                    return Err(CoreError::restore_conflict(
-                        "the registry row changed during restore; pass force to retry",
+                    return Err(CoreError::changed_since(
+                        "the registry row changed during restore",
                     )
                     .at(registry_path(&root)));
                 }

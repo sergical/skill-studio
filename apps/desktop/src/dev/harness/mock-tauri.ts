@@ -2607,7 +2607,7 @@ export function installMockTauri(
               throw JSON.stringify({
                 code: "drift_conflict",
                 force_restorable: true,
-                message: `${path}: the file changed since this event; pass force to restore anyway`,
+                message: `${path}: the file changed since this event`,
               });
             }
           }

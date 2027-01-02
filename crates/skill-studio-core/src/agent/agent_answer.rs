@@ -229,9 +229,9 @@ pub fn agent_error_payload(error: &CoreError, detail: AnswerDetail, correlation_
         }
     }
     let message = if other_detail.is_empty() {
-        error.message.clone()
+        error.command_message()
     } else {
-        format!("{}: {}", error.message, other_detail.join("\n"))
+        format!("{}: {}", error.command_message(), other_detail.join("\n"))
     };
     let mut answer = AgentErrorAnswer {
         error: AgentErrorBody {
