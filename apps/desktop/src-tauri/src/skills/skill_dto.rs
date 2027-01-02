@@ -12,6 +12,9 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::dto::{AgentSetting, SkillException};
+use skill_studio_host::telemetry::CommandFailure;
+
+use crate::timing_log::CommandError;
 
 use super::frontmatter::InvocationPolicy;
 use super::github_skill_listing::GithubSkillEntry;
@@ -605,27 +608,33 @@ pub struct BulkTargetResult {
     /// The Activity event the change wrote, which an Undo reverses. A removal
     /// that failed after it deleted something has one too.
     pub event_id: Option<String>,
+    /// The telemetry code of `error`. It stays in the app.
+    #[serde(skip)]
+    pub failure: Option<CommandFailure>,
 }
 
 impl BulkTargetResult {
+    pub(crate) fn new(result: Result<(), CommandError>, event_id: Option<String>) -> Self {
+        let error = result.err();
+        Self {
+            failure: error.as_ref().map(|error| error.failure),
+            error: error.map(String::from),
+            event_id,
+        }
+    }
+
     /// Runs `apply` on every target in order. A failure is recorded on its own
     /// target and never stops the rest. `apply` answers with the event it
     /// wrote, if it reports one.
-    pub fn collect<T>(
+    pub(crate) fn collect<T>(
         targets: &[T],
-        mut apply: impl FnMut(&T) -> Result<Option<String>, String>,
+        mut apply: impl FnMut(&T) -> Result<Option<String>, CommandError>,
     ) -> Vec<Self> {
         targets
             .iter()
             .map(|target| match apply(target) {
-                Ok(event_id) => Self {
-                    error: None,
-                    event_id,
-                },
-                Err(error) => Self {
-                    error: Some(error),
-                    event_id: None,
-                },
+                Ok(event_id) => Self::new(Ok(()), event_id),
+                Err(error) => Self::new(Err(error), None),
             })
             .collect()
     }

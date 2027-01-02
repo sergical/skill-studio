@@ -247,7 +247,7 @@ pub async fn park_skills(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let state_app = app.clone();
-    crate::timing_log::time_command_blocking(&app, trace, "park_skills", move || {
+    crate::timing_log::time_batch_command_blocking(&app, trace, "park_skills", move || {
         let rt = super::core_runtime::build_runtime_write()?;
         let results = park_many(&rt, &targets);
         emit_snapshot_for_names(&state_app, "park_skills", written_names(&targets, &results));
@@ -263,7 +263,7 @@ pub async fn unpark_skills(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let state_app = app.clone();
-    crate::timing_log::time_command_blocking(&app, trace, "unpark_skills", move || {
+    crate::timing_log::time_batch_command_blocking(&app, trace, "unpark_skills", move || {
         let rt = super::core_runtime::build_runtime_write()?;
         let results = unpark_many(&rt, &targets);
         emit_snapshot_for_names(
@@ -301,9 +301,9 @@ fn run_batch<T: Outcome>(
 ) -> Vec<BulkTargetResult> {
     let start = std::time::Instant::now();
     let new_ctx = || OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let ids: Vec<Result<DeploymentId, String>> = targets
+    let ids: Vec<Result<DeploymentId, CommandError>> = targets
         .iter()
-        .map(|target| deployment_id_from_target(target, action).map_err(String::from))
+        .map(|target| deployment_id_from_target(target, action))
         .collect();
     let copies: Vec<DeploymentId> = ids.iter().filter_map(|id| id.clone().ok()).collect();
     let ctx = new_ctx();
@@ -319,7 +319,6 @@ fn run_batch<T: Outcome>(
         super::core_runtime::finish_core_command(operation, rt, &new_ctx(), result)
             .map(&event)
             .map_err(|error| super::core_runtime::with_batch_warnings(error, &batch_warnings))
-            .map_err(String::from)
     });
     eprintln!(
         "skill refresh: batch {} {} targets in {} ms",

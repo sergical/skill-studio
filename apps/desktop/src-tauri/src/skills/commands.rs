@@ -26,6 +26,8 @@ use skill_studio_core::ops::{self, Operation};
 use skill_studio_core::ports::OpContext;
 use tauri::{Emitter, Manager};
 
+use crate::timing_log::CommandError;
+
 /// Search for skills on skills.sh
 #[tauri::command]
 pub async fn search_skills(
@@ -1032,9 +1034,9 @@ pub fn remove_batch_with_runtime(
     } else {
         None
     };
-    let resolved: Vec<Result<DeploymentId, String>> = targets
+    let resolved: Vec<Result<DeploymentId, CommandError>> = targets
         .iter()
-        .map(|target| removal_deployment_id(target, snapshot.as_ref()).map_err(String::from))
+        .map(|target| removal_deployment_id(target, snapshot.as_ref()))
         .collect();
     let ids: Vec<DeploymentId> = resolved.iter().flatten().cloned().collect();
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
@@ -1050,10 +1052,7 @@ pub fn remove_batch_with_runtime(
                 None => return Err("The batch returned no result for a skill.".to_string()),
             },
             Err(error) => {
-                results.push(BulkTargetResult {
-                    error: Some(error),
-                    event_id: None,
-                });
+                results.push(BulkTargetResult::new(Err(error), None));
                 continue;
             }
         };
@@ -1067,10 +1066,7 @@ pub fn remove_batch_with_runtime(
         }
         let finished =
             super::core_runtime::finish_core_command(Operation::Remove, rt, &ctx, result);
-        results.push(BulkTargetResult {
-            error: finished.err().map(String::from),
-            event_id,
-        });
+        results.push(BulkTargetResult::new(finished.map(|_| ()), event_id));
     }
     Ok((results, names))
 }
@@ -1086,7 +1082,7 @@ pub async fn remove_skills(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let state_app = app.clone();
-    crate::timing_log::time_command_blocking(&app, trace, "remove_skills", move || {
+    crate::timing_log::time_batch_command_blocking(&app, trace, "remove_skills", move || {
         let rt = super::core_runtime::build_runtime_write()?;
         let (results, names) = remove_batch_with_runtime(&rt, &targets, || {
             let refresh_state = state_app.state::<SkillRefreshState>();

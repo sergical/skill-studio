@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::error::ErrorCode;
 use tauri::Manager;
+
+use crate::timing_log::CommandError;
 
 use super::commands::canonicalize_skill_md;
 use super::frontmatter::InvocationPolicy;
@@ -97,11 +100,16 @@ fn write_invocation_target(
     name: &str,
     path: &str,
     policy: InvocationPolicy,
-) -> Result<(), String> {
+) -> Result<(), CommandError> {
+    let stale = |message| CommandError::with_code(ErrorCode::StaleProposal, message);
     let path_buf = PathBuf::from(path);
-    let deployment = exact_snapshot_invocation_deployment(snapshot, name, &path_buf)?;
+    let deployment =
+        exact_snapshot_invocation_deployment(snapshot, name, &path_buf).map_err(stale)?;
     if deployment.plugin.is_some() {
-        return Err("Skill is managed by a plugin and cannot be edited here".to_string());
+        return Err(CommandError::with_code(
+            ErrorCode::Unsupported,
+            "Skill is managed by a plugin and cannot be edited here",
+        ));
     }
     canonicalize_skill_md(&path_buf, path)?;
     let rt = super::core_runtime::build_runtime_write()?;
@@ -115,15 +123,14 @@ fn write_invocation_target(
             timings: false,
             ..Default::default()
         },
-    )
-    .map_err(|e| e.message)?;
+    )?;
     let id = inventory
         .skills
         .iter()
         .flat_map(|s| &s.deployments)
         .find(|d| d.path == Path::new(&deployment.path))
         .map(|d| d.id.clone())
-        .ok_or("Invocation target is stale")?;
+        .ok_or_else(|| stale("Invocation target is stale".to_string()))?;
     let ctx = skill_studio_core::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId("desktop-invocation".into()),
     );
@@ -137,17 +144,9 @@ fn write_invocation_target(
         },
     )
     .map(|_| ())
-    .map_err(|e| with_folder_warnings(&e.message, &ctx.take_warnings()))
-}
-
-/// Keeps folder warnings on a failed desktop mode change so the toast names
-/// the unreadable split folder as well as the write error.
-fn with_folder_warnings(message: &str, warnings: &[String]) -> String {
-    if warnings.is_empty() {
-        message.to_owned()
-    } else {
-        format!("{message}; {}", warnings.join("; "))
-    }
+    .map_err(|error| {
+        super::core_runtime::with_batch_warnings(CommandError::from(error), &ctx.take_warnings())
+    })
 }
 
 fn read_snapshot(state: &SkillRefreshState, path: &str) -> Result<SkillSnapshot, String> {
@@ -201,7 +200,7 @@ pub async fn set_skills_invocation(
     app: tauri::AppHandle,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let timing_app = app.clone();
-    crate::timing_log::time_command_blocking(
+    crate::timing_log::time_batch_command_blocking(
         &timing_app,
         trace,
         "set_skills_invocation",

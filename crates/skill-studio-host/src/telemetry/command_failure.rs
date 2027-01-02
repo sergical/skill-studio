@@ -6,7 +6,7 @@ use skill_studio_core::error::ErrorCode;
 use skill_studio_core::ports::{OpIoCause, OpOutcome};
 
 /// A fixed code for a failed command or operation.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandFailure {
     /// The shared error vocabulary used by core operations.
     Core(ErrorCode),
