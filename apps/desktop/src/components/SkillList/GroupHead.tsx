@@ -17,7 +17,7 @@ const CHEVRON_CLASS =
 const skillCount = (label: string, count: number) =>
   `${label}, ${count} skill${count === 1 ? "" : "s"}`;
 
-/** The name of the column with each row's few words. Updates have none: their note stands there. */
+/** The name of the column with each row's few words. Updates have none. */
 const REASON_NAME = {
   broken: "Why",
   warning: "Why",
@@ -30,23 +30,20 @@ const REASON_NAME = {
 function ColumnNames({
   group,
   metric,
-  note,
+  hasProjects,
   isNoteLong,
-  hasRows,
-}: Pick<GroupHeadProps, "group" | "metric" | "note" | "isNoteLong" | "hasRows">) {
+}: Pick<GroupHeadProps, "group" | "metric" | "hasProjects" | "isNoteLong">) {
   const reason = REASON_NAME[group];
   const narrowOnly = (isShown: boolean) => !isShown && "max-[1180px]:hidden";
   return (
     <>
-      <span className={cn(narrowOnly(!isNoteLong))}>{hasRows && "Project"}</span>
+      <span className={cn(isNoteLong && "hidden")}>{hasProjects && "Project"}</span>
       <span className={cn(narrowOnly(reason === null && !isNoteLong))}>
-        {hasRows && group !== "parked" && "Agents"}
+        {group !== "parked" && "Agents"}
       </span>
-      <span className={cn("whitespace-nowrap", narrowOnly(reason !== null))}>
-        {reason ? hasRows && reason : note}
-      </span>
+      <span className={cn("whitespace-nowrap", narrowOnly(reason !== null))}>{reason}</span>
       <span className={cn("text-right whitespace-nowrap", narrowOnly(group === "healthy"))}>
-        {hasRows && metric}
+        {metric}
       </span>
     </>
   );
@@ -56,12 +53,16 @@ interface GroupHeadProps {
   group: RowGroup;
   label: string;
   count: number;
-  /** A few words after the count: what the count leaves out, or how far Update all is. */
+  /** A few words after the count: what it leaves out. */
   note?: string;
-  /** In a narrow window the note needs the room of the next two columns. */
+  /** How far Update all is, in place of the count and the note: both fall while it runs. */
+  progress?: string;
+  /** The words need the room of the next column, and in a narrow window of the next two. */
   isNoteLong?: boolean;
-  /** What the rows' number is: "30-day uses". */
-  metric: string;
+  /** What the rows' number is, "30-day uses", if a row has one. */
+  metric?: string;
+  /** Whether a row of the group is in a project. */
+  hasProjects: boolean;
   /** Whether a row of the group is in view: with every row folded away, no column needs a name. */
   hasRows: boolean;
   extra?: ReactNode;
@@ -75,8 +76,10 @@ export function GroupHead({
   label,
   count,
   note,
+  progress,
   isNoteLong,
   metric,
+  hasProjects,
   hasRows,
   extra,
 }: GroupHeadProps) {
@@ -88,7 +91,7 @@ export function GroupHead({
         data-group-header={group}
         className={cn(
           "group/head col-[1/3] flex h-full min-w-0 items-center gap-3 text-left text-small font-medium text-text-secondary",
-          isNoteLong && "max-[1180px]:col-[1/5]",
+          isNoteLong && "col-[1/4] max-[1180px]:col-[1/5]",
         )}
         aria-label={skillCount(label, count)}
       >
@@ -98,22 +101,21 @@ export function GroupHead({
         />
         <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
           {label}
-          <span className="font-normal text-text-tertiary tabular-nums">{count}</span>
-          {note && (
-            <span className="font-normal text-text-tertiary tabular-nums min-[1180px]:hidden">
-              {note}
-            </span>
+          <span className="font-normal text-text-tertiary tabular-nums">{progress ?? count}</span>
+          {note && !progress && (
+            <span className="font-normal text-text-tertiary tabular-nums">{note}</span>
           )}
         </span>
       </CollapsibleTrigger>
-      <ColumnNames
-        group={group}
-        metric={metric}
-        note={note}
-        isNoteLong={isNoteLong}
-        hasRows={hasRows}
-      />
-      <span className="justify-self-end">{extra}</span>
+      {hasRows && (
+        <ColumnNames
+          group={group}
+          metric={metric}
+          hasProjects={hasProjects}
+          isNoteLong={isNoteLong}
+        />
+      )}
+      <span className="col-[-2/-1] justify-self-end">{extra}</span>
     </div>
   );
 }

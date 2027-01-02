@@ -281,11 +281,9 @@ export function SkillListTable({
     );
   }
 
-  const progress = updateAll?.progress;
+  const batch = updateAll?.progress;
+  const progress = batch?.total ? `Updating skills · ${batch.done} of ${batch.total}` : undefined;
   const elsewhere = updatesElsewhere(updates, attention);
-  const updateNote = progress?.total
-    ? `Updating skills · ${progress.done} of ${progress.total}`
-    : elsewhere.join(" ") || undefined;
   const hasProblems = grouped.broken.length + grouped.warning.length + grouped.update.length > 0;
 
   return (
@@ -318,11 +316,19 @@ export function SkillListTable({
                     group === "healthy" && !hasProblems ? "All skills" : ROW_GROUP_LABEL[group]
                   }
                   count={grouped[group].length}
-                  note={group === "update" ? updateNote : undefined}
-                  isNoteLong={
-                    group === "update" && (Boolean(progress?.total) || elsewhere.length > 1)
+                  note={group === "update" ? elsewhere.join(" ") : undefined}
+                  progress={group === "update" ? progress : undefined}
+                  isNoteLong={group === "update" && (Boolean(progress) || elsewhere.length > 1)}
+                  metric={
+                    sort === "size"
+                      ? "Tokens"
+                      : grouped[group].some(({ name }) => usesBySkill.get(name))
+                        ? "30-day uses"
+                        : undefined
                   }
-                  metric={sort === "size" ? "Tokens" : "30-day uses"}
+                  hasProjects={grouped[group].some((skill) =>
+                    skill.deployments.some((copy) => copy.scope === "project"),
+                  )}
                   hasRows={items.some((other) => other.kind === "row" && other.group === group)}
                   extra={
                     group === "update" && (

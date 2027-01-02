@@ -30,18 +30,18 @@ interface RowFixButtonProps {
 
 export function RowFixButton({ skill, label, onAct, busy, children }: RowFixButtonProps) {
   const act = useAppStore((state) => state.rowActs.get(skill.name));
-  if (act) {
+  // Update all names the row it is on. Another row with no fix left is one it has done already.
+  const done = act ?? (act === null && label === null && busy === false ? "Updated" : null);
+  if (done) {
     return (
       <span className="inline-flex h-7 items-center gap-1 justify-self-end px-2.5 text-small text-text-tertiary">
         <Check size={14} aria-hidden />
-        {act}
+        {done}
       </span>
     );
   }
   if (act === null) {
     const spinning = busy ?? true;
-    // A row with no fix of its own shows nothing while it waits its turn in a batch.
-    if (label === null && !spinning) return null;
     return (
       <Button variant="ghost" className={FIX_CLASS} busy={spinning} disabled>
         {label ?? "Working"}

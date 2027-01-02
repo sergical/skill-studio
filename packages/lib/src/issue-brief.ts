@@ -61,7 +61,8 @@ const UNIVERSAL_FOLDER_LINE: BriefLine = {
 function whoLoadsDifferently(violation: string): string | undefined {
   const [agent] = agentsThatSkip(violation);
   if (agent) return `${agentDisplayName(agent)} skips it`;
-  if (violation.includes("does not match its directory name")) return "Has two names";
+  const otherName = /^name "(.*)" does not match its directory name /s.exec(violation)?.[1];
+  if (otherName) return `Named ${otherName}`;
   return describeSpecViolationImpact(violation).includes("pi shows") ? "pi warns" : undefined;
 }
 
@@ -83,8 +84,8 @@ export const ISSUE_KIND_TITLE = {
   "broken-symlink": "Links point nowhere",
   "spec-violation": "No readable description",
   "spec-warning": "Loads differently per agent",
-  "missing-skill": "Need a missing skill",
-  "home-path": "Path may not work here",
+  "missing-skill": "A skill they need is missing",
+  "home-path": "Path may fail on this Mac",
   "lock-only": "Folder is missing",
 } as const satisfies Record<HealthIssueKind, string>;
 
@@ -163,7 +164,7 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
       // "SKILL.md:16 uses an absolute path that may not work here."
       const line = /^SKILL\.md:(\d+) /.exec(issue.detail)?.[1];
       return {
-        ...brief("Path may not work here", sentence(issue.detail)),
+        ...brief("Path may fail on this Mac", sentence(issue.detail)),
         which: line && `SKILL.md line ${line}`,
       };
     }
@@ -173,7 +174,7 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
       const name = / the skill (.+), which is not installed/.exec(issue.problems[0]?.message ?? "");
       return {
         ...brief(
-          count === 1 ? "Needs a missing skill" : `Needs ${count} missing skills`,
+          count === 1 ? "A skill it needs is missing" : `Needs ${count} missing skills`,
           issue.problems.map((problem) => ({ text: problem.message })),
         ),
         which: count === 1 ? name?.[1] : `${count} skills`,

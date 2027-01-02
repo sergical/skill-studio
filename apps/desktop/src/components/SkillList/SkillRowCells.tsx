@@ -88,22 +88,18 @@ interface SlotCellProps {
   skill: InstalledSkill;
   state: RowState | null;
   checked: boolean;
-  /** Whether any row on the page is checked: a row with no state then shows its checkbox. */
+  /** Whether any row on the page is checked: every row then shows its checkbox. */
   hasSelection: boolean;
   onCheckedChange: CheckboxChange;
 }
 
-/** The row's first cell: the state icon at rest, the selection checkbox in the same place on
- * hover, focus, or once checked. */
+/** The row's first cell: the selection checkbox, on hover, focus, or once a row is checked. The
+ * group's header shows the state; a screen reader hears it on each row. */
 export function SlotCell({ skill, state, checked, hasSelection, onCheckedChange }: SlotCellProps) {
-  const checkboxShown = checked || (hasSelection && state === null);
+  const checkboxShown = checked || hasSelection;
   return (
     <span className="relative inline-flex size-3.5 items-center justify-center">
-      {state && !checkboxShown && (
-        <span className="pointer-events-none absolute inset-0 inline-flex items-center justify-center group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-          <RowGlyph state={state} />
-        </span>
-      )}
+      {state && <span className="sr-only">{state.label}</span>}
       <span
         className={`inline-flex items-center justify-center ${
           checkboxShown

@@ -19,35 +19,37 @@ export function UpdateAllButton({ updates }: UpdateAllButtonProps) {
   const { activeBatch, isCheckingEdits, start, stop, editsPrompt } = useUpdateAll(updates);
   const progress = activeBatch?.progress ?? null;
   const isStopping = activeBatch?.isStopping ?? false;
+  const hasWork = Boolean(activeBatch) || updates.length > 0;
 
   return (
     <>
-      <Button
-        variant="outline"
-        size="xs"
-        busy={isCheckingEdits || isStopping ? true : undefined}
-        disabled={!activeBatch && updates.length === 0}
-        onClick={(e) => {
-          e.stopPropagation();
-          void (activeBatch ? stop() : start());
-        }}
-      >
-        {/* Both labels share one cell, so the header keeps one width whichever shows. */}
-        <span className="grid">
-          <span
-            className={cn("col-start-1 row-start-1", activeBatch && "invisible")}
-            aria-hidden={activeBatch ? true : undefined}
-          >
-            Update all {updates.length}
+      {hasWork && (
+        <Button
+          variant="outline"
+          size="xs"
+          busy={isCheckingEdits || isStopping ? true : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            void (activeBatch ? stop() : start());
+          }}
+        >
+          {/* Both labels share one cell, so the header keeps one width whichever shows. */}
+          <span className="grid">
+            <span
+              className={cn("col-start-1 row-start-1", activeBatch && "invisible")}
+              aria-hidden={activeBatch ? true : undefined}
+            >
+              Update all {updates.length}
+            </span>
+            <span
+              className={cn("col-start-1 row-start-1", !activeBatch && "invisible")}
+              aria-hidden={activeBatch ? undefined : true}
+            >
+              Stop
+            </span>
           </span>
-          <span
-            className={cn("col-start-1 row-start-1", !activeBatch && "invisible")}
-            aria-hidden={activeBatch ? undefined : true}
-          >
-            Stop
-          </span>
-        </span>
-      </Button>
+        </Button>
+      )}
       <span role="status" className="sr-only">
         {progress && progress.total > 0 ? `Updating ${progress.done} of ${progress.total}` : ""}
       </span>
