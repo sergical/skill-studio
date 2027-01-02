@@ -306,6 +306,9 @@ The first 512 characters of the server instructions stand alone, because some cl
 cut the rest: what Skill Studio is, to start with `overview`, that writes return an
 undo handle, and the untrusted-text rule. The rest explains the fields every answer
 shares, names the CLI's extra commands and carries the telemetry notice.
+Codex 0.180 keeps only the first 250 characters, which end before the untrusted-text
+rule. [What each client uses](../apps/mcp/README.md#what-each-client-uses) has the
+measurements.
 
 The server implements the Skills extension (SEP-2640: `skills/list`,
 `skills/get`, and the skill's file as a resource) and serves one
