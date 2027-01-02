@@ -12,10 +12,12 @@ import type {
   InvocationPolicy,
   LifecycleTarget,
   PullResult,
+  SkillListFilterScope,
   Toast,
   UpdateAllItem,
   UpdateAllOutcome,
 } from "@skill-studio/lib";
+import { isProjectScope } from "@skill-studio/lib";
 import {
   conflictedSkillsNote,
   ForkPullError,
@@ -24,8 +26,9 @@ import {
   pullsExistingFork,
   pullSkillFork,
   skillLifecycleScopes,
-  skillMutableLifecycleScopes,
   skillParkVerb,
+  skillRemovableScopes,
+  skillRemovalBlockedReason,
   skillRemovalChoices,
   skillUpdateAvailability,
   isPluginOwnerId,
@@ -40,7 +43,11 @@ import { forkConflictHandOver } from "../../lib/fork-conflict-prompt";
 import { behindDotfiles } from "../../lib/pulled-dotfiles";
 import type { BehindDotfiles } from "../../lib/pulled-dotfiles";
 import { updateFailureText } from "../../lib/skill-command-error";
-import type { PluginInstallUpdater } from "../../lib/skill-lifecycle-target";
+import type {
+  PluginInstallUpdater,
+  SkillLifecycleScopeSelection,
+  SkillRemovalChoice,
+} from "../../lib/skill-lifecycle-target";
 import {
   INVOCATION_POLICY_OPTIONS,
   invocationFilesForSkill,
@@ -51,7 +58,8 @@ export type BulkAction =
   | { kind: "unpark" }
   | { kind: "invocation"; policy: InvocationPolicy }
   | { kind: "update" }
-  | { kind: "remove" };
+  /** `scope` is what the list shows, all when left out; copies outside it stay. */
+  | { kind: "remove"; scope?: SkillListFilterScope };
 
 interface BulkSkipped {
   skill: InstalledSkill;
@@ -80,6 +88,19 @@ export interface BulkRunResult {
   dotfiles?: BehindDotfiles[];
 }
 
+const isListed = (at: SkillLifecycleScopeSelection, scope: SkillListFilterScope = "all") =>
+  scope === "global"
+    ? at.scope === "global"
+    : !isProjectScope(scope) || at.projectPath === scope.project;
+
+/** What bulk Remove takes of `skill` in a list that shows `scope`. */
+export function listedRemovals(
+  skill: InstalledSkill,
+  scope?: SkillListFilterScope,
+): SkillRemovalChoice[] {
+  return skillRemovalChoices(skill).filter(({ selection }) => isListed(selection, scope));
+}
+
 /** Why `skill` cannot take `action`, or `null` when it can. */
 function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
   switch (action.kind) {
@@ -104,10 +125,15 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
       return "no update available";
     }
     case "remove": {
-      const scopes = skillMutableLifecycleScopes(skill);
-      if (scopes.length === 0) return "no removable copy";
+      const scopes = skillRemovableScopes(skill).filter((at) => isListed(at, action.scope));
+      if (scopes.length === 0) {
+        const reason = skillRemovalBlockedReason(skill) ?? "no removable copy";
+        return reason[0].toLowerCase() + reason.slice(1);
+      }
       // Every location must be removable, or "removed" would leave a copy behind.
-      return skillRemovalChoices(skill).length === scopes.length ? null : "needs a specific copy";
+      return listedRemovals(skill, action.scope).length === scopes.length
+        ? null
+        : "needs a specific copy";
     }
   }
 }

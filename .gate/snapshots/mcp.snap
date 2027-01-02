@@ -647,7 +647,7 @@
         },
         "dry_run": {
           "default": false,
-          "description": "Preview the files the installer would remove or edit.",
+          "description": "Preview the files this would remove, move or edit.",
           "type": "boolean"
         },
         "skills": {

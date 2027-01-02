@@ -69,6 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - Undo gives a skill's folders the permissions they had. After Undo of a Remove, a split, a fork or an update, and after Park to another disk, a folder that only you could open was readable for other accounts on the same computer.
+- Remove in the app's selection bar takes only the copies that the list shows, and names their folders first. With the list on one project, it also took the copy for every project and the copies in other projects.
 - Undo of Park puts the agent’s link back, and Remove works, when `~/.claude` is a link into a dotfiles folder. Undo brought the skill back without its link before, and Remove was refused.
 - After Undo of an update, the app offers the update again at once. It waited for the next check, up to 6 hours later.
 - Undo of a Remove or a Park puts the lock file back exactly as it was, and also works when you added other skills before or after that one. Before, Undo of a dotagents skill could refuse, or move its entry, which showed up in `git diff`.
@@ -94,6 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Update works for a skill you added for Claude Code alone, in every project or in one, from the app, the CLI and MCP. Before, it skipped the skill with "no shared copy in .agents/skills", and the app never showed that it had an update. The preview names the agent, and Undo puts the old version back.
 - After an update of a skill that is split into one copy per agent, the app says that it changed. It said "already up to date" before.
 - Two repositories with the same name on different Git hosts, such as GitHub and GitLab, stay apart. Before, checks, updates and removals of one could use or change the other, and a fork could pull the wrong files. Packs from your own Git server, or pinned to a tag such as `kit@1.2.0`, show their source.
+- Remove works for a skill you wrote yourself, copied in or cloned, in an agent's own folder or the shared one, for every project or in one, from the app, the CLI and MCP. Before, Skill Studio refused and told you to delete the folder in Finder. Undo puts it back as it was.
 - Remove works for a skill you added for Claude Code alone, in every project or in one, from the app, the CLI and MCP. Before, it answered that the skill "has no copy that can be removed". Undo puts the folder and its entry in the lock file back.
 - Pulling a fork's updates says "Already up to date" when only other skills in its repo changed. Before, it said it had pulled, with 0 changed, and added an entry to Activity.
 - A fork of a skill that is pinned to one commit sees updates and can pull them. Before, it always said the fork was up to date.

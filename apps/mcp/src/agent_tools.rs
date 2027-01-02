@@ -738,7 +738,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Remove skills",
-        description = "Remove shared copies, or one installed for a single agent. If it refuses an extra copy, use the fix in the error. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
+        description = "Remove skills, also ones the user wrote or copied in by hand. If it refuses an extra copy, use the fix in the error. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemoveSkillsRequest>(),
         output_schema = batch_schema(&["where", "warnings"])

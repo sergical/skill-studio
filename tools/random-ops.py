@@ -244,11 +244,18 @@ class Sequence:
         self.user_made[folder] = self.folder_state(folder)
         self.note(f"the user makes {folder.relative_to(self.home.parent)}")
 
-    def change(self, *args):
+    def change(self, *args, gives_up=None):
         """Runs one command that may change files, then half the time undoes
-        it and checks that every file is as before."""
+        it and checks that every file is as before. `gives_up` is a folder of
+        the user's that the command is asked to remove."""
         before = self.snapshot()
+        mine = self.user_made.pop(gives_up, None)
         answer = self.run(*args)
+        if gives_up and (answer.get("status") == "ok") == gives_up.exists():
+            raise RuleBroken(f"`{' '.join(args)}` answered {answer.get('status')}, and {gives_up} "
+                             f"{'stays' if gives_up.exists() else 'is gone'}")
+        if gives_up and gives_up.exists():
+            self.user_made[gives_up] = mine
         shown = " ".join(args[:2])
         self.check_user_made(shown)
         events = sorted(event_ids(answer), reverse=True)
@@ -262,6 +269,8 @@ class Sequence:
             undone = self.run("undo", event)
             if undone.get("status") != "ok":
                 raise RuleBroken(f"Undo of `{shown}` failed: {json.dumps(undone.get('errors'))}")
+            if gives_up:
+                self.user_made[gives_up] = mine
             self.check_user_made(f"undo of {shown}")
         self.undone += wrote
         after = self.snapshot()
@@ -281,6 +290,8 @@ class Sequence:
         kinds = {"folder": 2, "add": 4}
         if self.tracked():
             kinds.update(update=3, remove=3, park=2)
+        if self.user_made:
+            kinds["remove-mine"] = 2
         project_skills = [name for scope, agent, name in self.installed()
                           if (scope, agent) == ("project", "universal")]
         if project_skills:
@@ -295,6 +306,13 @@ class Sequence:
             if self.random.random() < 0.3:
                 args += ["--project-path", str(self.project)]
             self.change(*args)
+        elif kind == "remove-mine":
+            folder = self.random.choice(list(self.user_made))
+            (scope, agent) = next(key for key, root in self.skill_roots().items()
+                                  if root == folder.parent)
+            place = scope if scope == "global" else f"project:{self.project.name}"
+            where = place if agent == "universal" else f"{place}/{agent}"
+            self.change("remove", folder.name, "--where", where, gives_up=folder)
         elif kind == "switch":
             name = self.random.choice(project_skills)
             config = self.project / ".pi/settings.json"

@@ -18,7 +18,7 @@ import { SkillListActiveFilters, SkillListFilterBar } from "./SkillListFilterBar
 import { useProjectFolderActions } from "../../hooks/useProjectFolderActions";
 import { useClientIds } from "../../hooks/useClientRows";
 import { attentionBySkill, attentionCounts, attentionIssues } from "@skill-studio/lib";
-import { applySkillListFilter, isProjectScope, skillForCoverageScope } from "@skill-studio/lib";
+import { applySkillListFilter, skillForCoverageScope } from "@skill-studio/lib";
 import { skillsPageRows, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
@@ -196,7 +196,6 @@ export function SkillsView({
           initialCursorSkillName={lastClosedSkillName}
           active={active}
           deploymentPathForSkill={deploymentPathForSkill}
-          packProjectPath={isProjectScope(filter.scope) ? filter.scope.project : null}
           hasAnySkills={listedSkills.length > 0}
           onClearFilters={resetSkillListFilter}
           onAddSkill={() => openAddSkillSheet()}

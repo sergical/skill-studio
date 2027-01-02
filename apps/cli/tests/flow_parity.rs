@@ -2683,6 +2683,20 @@ esac
                     Fixture::md("gamma", "Original")
                 );
                 request["dry_run"] = json!(false);
+                // One the user wrote, in an agent's own folder.
+                let mine = f.home.path().join(".claude/skills/mine");
+                std::fs::create_dir_all(&mine).unwrap();
+                std::fs::write(mine.join("SKILL.md"), Fixture::md("mine", "My own")).unwrap();
+                let removed = f.write(
+                    &["remove", "mine"],
+                    "remove",
+                    "remove",
+                    &json!({"skills":["mine"]}),
+                );
+                assert!(!mine.exists());
+                f.undo(&removed);
+                let text = std::fs::read_to_string(mine.join("SKILL.md")).unwrap();
+                assert_eq!(text, Fixture::md("mine", "My own"));
             }
             let removed = f.write(&args, "remove", "remove", &request);
             assert!(!f.path("gamma").exists());
