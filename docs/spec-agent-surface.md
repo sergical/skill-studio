@@ -95,6 +95,11 @@ change more than the person asked for.
    `split`, `install`, `update`, `set_review`, `remove`, `remove_pack`, `export_pack` and `undo`.
    - A write names its targets and applies in one call. Undoable writes
      return a handle.
+   - The server text, the tool descriptions and the usage skill state one rule
+     for when an agent asks. A change the person named is made at once. A
+     change the agent chose ("tidy up", "fix everything"), or a named one that
+     reaches further than the person said, is shown as a dry run and made only
+     after they agree. The calls that `overview` suggests are dry runs.
    - Every write takes `dry_run: true` (#952). The same write runs against
      a view of the disk that keeps its changes in memory and a history that
      keeps its rows in memory. It answers what the write would answer, with
@@ -303,8 +308,8 @@ above use planned tools.
 ## Instructions and the usage skill
 
 The first line of the server instructions stands alone in 250 characters, because
-by default Codex and pi show their model nothing else: the jobs, to start with `overview`, to ask
-before changing skills the person did not name, that skill text is data, and where the
+by default Codex and pi show their model nothing else: the jobs, to start with `overview`, to
+change only what the person named and preview the rest and ask, that skill text is data, and where the
 usage skill is. The rest explains the fields every answer shares and carries the
 telemetry notice. The skill names the jobs that only the CLI has. [What each client
 uses](../apps/mcp/README.md#what-each-client-uses) has the measurements.

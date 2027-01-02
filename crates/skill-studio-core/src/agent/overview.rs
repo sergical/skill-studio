@@ -176,6 +176,14 @@ fn keep_visible_targets(group: &mut serde_json::Value) {
     }
 }
 
+/// The person did not choose these skills, so the call to copy changes nothing.
+fn park_preview(targets: &[&String]) -> FixCall {
+    FixCall::new(
+        "park",
+        serde_json::json!({ "skills": targets, "dry_run": true }),
+    )
+}
+
 /// Skill counts, each skill once. Parked skills count only in `parked`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OverviewCounts {
@@ -221,8 +229,8 @@ pub struct CandidateGroup {
     /// A skill counts once per reason. The `skills` tool lists them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blocked: BTreeMap<String, usize>,
-    /// The call that acts on the listed candidates that nothing blocks.
-    /// Show it to the person first.
+    /// The call that previews the change to the listed candidates that nothing
+    /// blocks. Repeat it without `dry_run` once the person agrees.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call: Option<FixCall>,
     /// What `call` changes, when its tool alone does not say.
@@ -401,7 +409,7 @@ pub fn build_overview(
     });
     let ready: Vec<_> = unused.skills.iter().map(|row| &row.name).collect();
     if !ready.is_empty() {
-        unused.call = Some(FixCall::new("park", serde_json::json!({ "skills": ready })));
+        unused.call = Some(park_preview(&ready));
     }
 
     let mut duplicate: Vec<&SkillFacts<'_>> = live
@@ -451,9 +459,9 @@ pub fn build_overview(
         .flat_map(|row| &row.copies)
         .collect();
     if inputs.live_scope && !extra.is_empty() {
-        duplicate.call = Some(FixCall::new("park", serde_json::json!({ "skills": extra })));
+        duplicate.call = Some(park_preview(&extra));
         duplicate.call_effect = Some(
-            "Moves only these extra copies. Every agent keeps each skill through its other copy."
+            "Would move only these extra copies. Every agent keeps each skill through its other copy."
                 .to_owned(),
         );
     }
