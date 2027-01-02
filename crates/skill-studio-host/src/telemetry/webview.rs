@@ -1392,6 +1392,59 @@ mod tests {
         assert_eq!(items[1]["data"]["transaction"], "view.home");
     }
 
+    /// guards: a path or a skill name reaching Sentry in the shape the SDK
+    /// sends its timings in, and a fixed name that arrives as unknown.
+    #[test]
+    fn a_webview_timing_keeps_its_fixed_name_and_loses_private_text() {
+        let consent = Consent::new(true);
+        let (telemetry, recording) = webview(&consent);
+        let span = |name: &str, op: &str| {
+            serde_json::json!({
+                "trace_id": "0af7651916cd43dd8448eb211c80319c",
+                "span_id": "b7ad6b7169203331",
+                "start_timestamp": 1_700_000_000.0, "end_timestamp": 1_700_000_001.0,
+                "name": name,
+                "attributes": {
+                    "sentry.op": { "type": "string", "value": op },
+                    "url.full": { "type": "string", "value": "tauri://localhost/Users/alice" }
+                }
+            })
+        };
+
+        telemetry.send(vec![item(
+            "span",
+            serde_json::json!({ "version": 2, "items": [
+                span("scan_skills", "ipc"),
+                span("secret-skill", "ipc"),
+                span("view.packs", "navigation"),
+                span("/Users/alice/secret-skill", "browser.paint"),
+                span("/Users/alice/secret-skill", "secret-skill"),
+            ]}),
+        )]);
+
+        let bodies = sent(&recording);
+        let body = bodies.first().expect("one envelope was sent");
+        for sentinel in SENTINELS {
+            assert!(!body.contains(sentinel), "{sentinel:?} was sent: {body}");
+        }
+        let names: Vec<Value> = items_of(body)[0]["items"]
+            .as_array()
+            .expect("timings are kept")
+            .iter()
+            .map(|span| span["name"].clone())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "scan_skills",
+                "ipc.unknown",
+                "view.packs",
+                "browser.paint",
+                "view.unknown"
+            ]
+        );
+    }
+
     /// guards: a replay, attachment, session, or client report from the JS
     /// SDK passing through the webview path. Only events, transactions, and
     /// spans are allowed.
