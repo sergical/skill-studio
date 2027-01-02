@@ -1120,10 +1120,12 @@ mod tests {
         }
     }
 
-    // Run in a child because the Sentry client and the desktop consent are process-wide.
+    // Run in children because the Sentry client and the desktop consent are process-wide.
     #[test]
-    fn desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off() {
+    fn desktop_feedback_names_its_trace_only_while_telemetry_is_on() {
         use crate::telemetry;
+
+        const TRACE: &str = "0123456789abcdef0123456789abcdef";
 
         if let Ok(port) = std::env::var("SKILL_STUDIO_TEST_FEEDBACK_PORT") {
             assert!(telemetry::compiled_dsn().is_none());
@@ -1131,34 +1133,48 @@ mod tests {
                 std::env::var("SKILL_STUDIO_SENTRY_DSN").unwrap(),
                 format!("http://public@127.0.0.1:{}/1", port.parse::<u16>().unwrap())
             );
-            let consent = telemetry::Consent::new(false);
+            let on = std::env::var("SKILL_STUDIO_TEST_FEEDBACK_ON").unwrap() == "true";
+            let consent = telemetry::Consent::new(on);
             let _guard = telemetry::init(Surface::Desktop, "0.0.0", consent.clone()).unwrap();
             assert!(feedback_offered());
-            send_feedback(&Feedback::desktop("Scan missed ada@example.com").unwrap()).unwrap();
-            assert!(!consent.enabled());
+            let action = telemetry::TraceParent {
+                trace_id: TRACE.parse().unwrap(),
+                span_id: sentry::protocol::SpanId::default(),
+                sampled: Some(true),
+            };
+            CommandSpan::start(telemetry::Trigger::User, Some(action))
+                .enter(|| send_feedback(&Feedback::desktop("Scan missed ada@example.com").unwrap()))
+                .unwrap();
+            assert_eq!(consent.enabled(), on);
             return;
         }
 
-        let (port, rx) = loopback_receiver("200 OK");
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off")
-            .env_remove("SKILL_STUDIO_TELEMETRY")
-            .env("SKILL_STUDIO_TEST_FEEDBACK_PORT", port.to_string())
-            .env(
-                "SKILL_STUDIO_SENTRY_DSN",
-                format!("http://public@127.0.0.1:{port}/1"),
-            )
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        let body = String::from_utf8(rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
-        let event: serde_json::Value = serde_json::from_str(body.lines().nth(2).unwrap()).unwrap();
-        assert_eq!(
-            event["contexts"]["feedback"]["message"],
-            "Scan missed [filtered]"
-        );
-        assert_eq!(event["contexts"]["feedback"]["source"], "desktop");
-        assert_eq!(event["tags"], serde_json::json!({"surface": "desktop"}));
+        for on in [false, true] {
+            let (port, rx) = loopback_receiver("200 OK");
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("desktop_feedback_names_its_trace_only_while_telemetry_is_on")
+                .env_remove("SKILL_STUDIO_TELEMETRY")
+                .env("SKILL_STUDIO_TEST_FEEDBACK_PORT", port.to_string())
+                .env("SKILL_STUDIO_TEST_FEEDBACK_ON", on.to_string())
+                .env(
+                    "SKILL_STUDIO_SENTRY_DSN",
+                    format!("http://public@127.0.0.1:{port}/1"),
+                )
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let body = String::from_utf8(rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+            let event: serde_json::Value =
+                serde_json::from_str(body.lines().nth(2).unwrap()).unwrap();
+            assert_eq!(
+                event["contexts"]["feedback"]["message"],
+                "Scan missed [filtered]"
+            );
+            assert_eq!(event["contexts"]["feedback"]["source"], "desktop");
+            assert_eq!(event["tags"], serde_json::json!({"surface": "desktop"}));
+            let trace = event["contexts"]["trace"]["trace_id"].as_str();
+            assert_eq!(trace, on.then_some(TRACE));
+        }
     }
 
     /// Flow: paste GitHub tokens and Authorization bearer variants into
@@ -1205,8 +1221,7 @@ mod tests {
 
         let (ok_port, ok_rx) = loopback_receiver("200 OK");
         let ok_client = client_for_port(ok_port);
-        let trace = CommandSpan::start(crate::telemetry::Trigger::User, None);
-        let id = deliver(&feedback, &ok_client, Some(trace)).unwrap();
+        let id = deliver(&feedback, &ok_client, None).unwrap();
         let body = ok_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let text = String::from_utf8(body).unwrap();
         assert!(text.contains("\"type\":\"feedback\""), "{text}");
@@ -1218,8 +1233,6 @@ mod tests {
         assert!(text.contains("\"surface\":\"mcp\""), "{text}");
         assert!(text.contains("\"ip_address\":null"), "{text}");
         assert!(text.contains("\"geo\":{}"), "{text}");
-        let trace_id = format!("\"trace_id\":\"{}\"", trace.trace_id);
-        assert!(text.contains(&trace_id), "{text}");
         assert!(text.contains("skill-studio@test"), "{text}");
         assert!(text.contains(marker), "{text}");
         assert!(text.contains("E404"), "{text}");
