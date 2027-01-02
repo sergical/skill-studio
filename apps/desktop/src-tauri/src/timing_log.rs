@@ -154,6 +154,13 @@ pub fn spawn_blocking_in_span<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(CommandSpan::bind_current(f))
 }
 
+/// As [`spawn_blocking_in_span`], for work the command does not wait for.
+pub fn spawn_blocking_after_answer<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> tauri::async_runtime::JoinHandle<T> {
+    tauri::async_runtime::spawn_blocking(CommandSpan::bind_current_answered(f))
+}
+
 /// Times a synchronous `#[tauri::command]` body and appends one record for
 /// it, whether `f` returns `Ok` or `Err` - a slow error path is exactly the
 /// kind of thing this log exists to surface.

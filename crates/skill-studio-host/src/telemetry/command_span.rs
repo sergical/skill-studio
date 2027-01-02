@@ -81,6 +81,8 @@ pub struct CommandSpan {
     pub parent_span_id: Option<SpanId>,
     /// `false` drops the root and every op under it.
     pub sampled: bool,
+    /// The command has answered already, so it cannot report a failure of this work.
+    pub answered: bool,
 }
 
 thread_local! {
@@ -101,6 +103,7 @@ impl CommandSpan {
             span_id: SpanId::default(),
             parent_span_id: parent.map(|parent| parent.span_id),
             sampled,
+            answered: false,
         }
     }
 
@@ -114,6 +117,20 @@ impl CommandSpan {
         let parent = Self::current();
         move || match parent {
             Some(span) => span.enter(work),
+            None => work(),
+        }
+    }
+
+    /// As [`Self::bind_current`], for work the command starts and does not wait for. Its core
+    /// operations report their own failures.
+    pub fn bind_current_answered<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let parent = Self::current();
+        move || match parent {
+            Some(span) => Self {
+                answered: true,
+                ..span
+            }
+            .enter(work),
             None => work(),
         }
     }

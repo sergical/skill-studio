@@ -752,7 +752,7 @@ fn finish_operation(
 }
 
 fn spawn_operation(app: AppHandle, state: AddSkillOperationState, operation_id: String) {
-    crate::timing_log::spawn_blocking_in_span(move || {
+    crate::timing_log::spawn_blocking_after_answer(move || {
         let run = || match skill_install::resolve_fetch_and_lookup(&app) {
             Ok((fetch, lookup)) => run_operation_body(
                 Some(&app),
