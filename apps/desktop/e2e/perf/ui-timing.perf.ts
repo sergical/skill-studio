@@ -280,7 +280,9 @@ const FLOWS = {
       page.getByRole("button", { name: `Park ${PARK_COUNT}`, exact: true }).click(),
     );
     for (const name of names) {
-      await expect(skillRow(page, name).getByText("Parked", { exact: true })).toBeVisible();
+      // The state icon says it too, for a screen reader.
+      const note = skillRow(page, name).getByText("Parked", { exact: true }).last();
+      await expect(note).toBeVisible();
     }
     return { "selection-park": park };
   },
