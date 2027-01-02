@@ -339,9 +339,6 @@ interface AppState extends SkillCommands {
   /** Bumped by the `/` shortcut and the palette's Filter skills action so the filter bar's search input can focus itself. */
   skillSearchFocusRequest: number;
   requestSkillSearchFocus: () => void;
-  /** Whether the Skills view shows the coverage matrix instead of the table. */
-  showCoverage: boolean;
-  setShowCoverage: (show: boolean) => void;
   // === Project Scope Selection ===
   // Directories the user has pointed at (via a folder picker), for
   // project-scoped skill installs. Mirrors the `added` list backend commands
@@ -650,9 +647,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   skillSearchFocusRequest: 0,
   requestSkillSearchFocus: () =>
     set((state) => ({ skillSearchFocusRequest: state.skillSearchFocusRequest + 1 })),
-
-  showCoverage: false,
-  setShowCoverage: (show) => set({ showCoverage: show }),
 
   userAddedProjects: [],
   excludedProjects: [],

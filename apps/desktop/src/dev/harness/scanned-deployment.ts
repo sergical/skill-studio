@@ -9,7 +9,7 @@
 // ============================================================================
 
 import { HARNESS_CATALOG } from "@skill-studio/lib";
-import type { AgentMatrixLabel, Deployment, UpdateAllItem } from "@skill-studio/lib";
+import type { Deployment, UpdateAllItem } from "@skill-studio/lib";
 
 /** What core `ops.rs`'s `harness_slot` returns for each root label. */
 const SLOT_FOR_ROOT_LABEL = new Map<string, string>([
@@ -20,7 +20,7 @@ const SLOT_FOR_ROOT_LABEL = new Map<string, string>([
 ]);
 
 /** A harness root label, as the scanner writes it into `Deployment.agent`. */
-type HarnessLabel = AgentMatrixLabel;
+type HarnessLabel = (typeof HARNESS_CATALOG)[number]["label"];
 
 /** The identity inputs of one scanned entry - `DeploymentCandidate` in Rust. */
 interface DeploymentCandidate {

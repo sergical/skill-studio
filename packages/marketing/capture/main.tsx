@@ -26,7 +26,6 @@ import {
 
 type Scene =
   | "map"
-  | "coverage"
   | "invoke"
   | "drift"
   | "install"
@@ -40,7 +39,6 @@ type Scene =
 
 const SCENES: readonly Scene[] = [
   "map",
-  "coverage",
   "invoke",
   "drift",
   "install",
@@ -168,14 +166,7 @@ function setScene(scene: Scene): void {
     excludedProjects: [],
     addSkillSheet: { open: false },
   };
-  if (scene === "coverage") {
-    useAppStore.setState({
-      ...common,
-      activeView: { kind: "skills" },
-      showCoverage: true,
-      skillListFilter: { ...useAppStore.getState().skillListFilter, query: "", scope: "all" },
-    });
-  } else if (scene === "activity") {
+  if (scene === "activity") {
     useAppStore.setState({ ...common, activeView: { kind: "activity" }, usageWindow: "30d" });
   } else if (
     scene === "listing" ||

@@ -8,7 +8,6 @@ import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScan
 import { useState } from "react";
 import type { ReviewGroup } from "../../hooks/useUsageReview";
 import { PageShell } from "../Shell/PageShell";
-import { SkillCoverageMatrix } from "../Coverage/SkillCoverageMatrix";
 import { ScanPartialBanner } from "./ScanPartialBanner";
 import { UsageReview } from "./UsageReview";
 import { SkillListTable } from "./SkillListTable";
@@ -18,7 +17,7 @@ import { SkillListActiveFilters, SkillListFilterBar } from "./SkillListFilterBar
 import { useProjectFolderActions } from "../../hooks/useProjectFolderActions";
 import { useClientIds } from "../../hooks/useClientRows";
 import { attentionBySkill, attentionCounts, attentionIssues } from "@skill-studio/lib";
-import { applySkillListFilter, skillForCoverageScope } from "@skill-studio/lib";
+import { applySkillListFilter } from "@skill-studio/lib";
 import { skillsPageRows, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
@@ -33,9 +32,8 @@ interface SkillsViewProps extends FirstScanStateProps {
 
 /**
  * The unified, filterable skill list. Holds no filter state of its own -
- * scope, harness, source, attention, query, and the coverage toggle all live in
- * the store's `skillListFilter`/`showCoverage`, so opening a skill and
- * coming back never loses them.
+ * scope, harness, source, attention and query all live in the store's
+ * `skillListFilter`, so opening a skill and coming back never loses them.
  */
 
 const SKILLS_SCOPE = "Skill folders on this Mac. Skills that MCP servers serve are not shown.";
@@ -50,8 +48,6 @@ export function SkillsView({
   const filter = useAppStore((state) => state.skillListFilter);
   const setSkillListFilter = useAppStore((state) => state.setSkillListFilter);
   const resetSkillListFilter = useAppStore((state) => state.resetSkillListFilter);
-  const showCoverage = useAppStore((state) => state.showCoverage);
-  const setShowCoverage = useAppStore((state) => state.setShowCoverage);
   const [sort, setSort] = useState<SortMode>("name");
   const [group, setGroup] = useState<ReviewGroup>(() => {
     const view = useAppStore.getState().activeView;
@@ -84,8 +80,8 @@ export function SkillsView({
   const listedSkills = skillsPageRows(allSkills);
   const attention = attentionBySkill(listedSkills, issues);
   const allByName = new Map(allSkills.map((skill) => [skill.name, skill]));
-  // The skill with its plugin copies: the row's agent icons, the agent filter and the coverage grid
-  // all read it, so they agree on which agents read a skill.
+  // The skill with its plugin copies: the row's agent icons and the agent filter both read it, so
+  // they agree on which agents read a skill.
   const readerOf = (skill: InstalledSkill) => allByName.get(skill.name) ?? skill;
   const matches = applySkillListFilter(listedSkills, filter, issues, snapshot, kept, readerOf);
   // Each category's count under every other filter, so a pick says how many it will list.
@@ -112,7 +108,7 @@ export function SkillsView({
     if (added) setSkillListFilter({ scope: { project: added } });
   };
 
-  const scoped = group !== "all" && review?.active && !showCoverage;
+  const scoped = group !== "all" && review?.active;
   const title = scoped ? "Usage review" : filter.scope === "parked" ? "Parked" : "Skills";
 
   if (!snapshot) {
@@ -137,8 +133,6 @@ export function SkillsView({
             onAddProject={handleAddProject}
             onRemoveProject={stopTracking}
             review={review}
-            showCoverage={showCoverage}
-            onToggleCoverage={setShowCoverage}
             resultCount={matches.length}
             attentionCounts={attentionTotals}
             sort={sort}
@@ -158,13 +152,7 @@ export function SkillsView({
       {snapshot && (snapshot.scan_partial || snapshot.blocked_folders.length > 0) && (
         <ScanPartialBanner snapshot={snapshot} />
       )}
-      {showCoverage ? (
-        <SkillCoverageMatrix
-          skills={matches.map((skill) => skillForCoverageScope(readerOf(skill), filter.scope))}
-          onSelectSkill={onSelectSkill}
-          deploymentPathForSkill={deploymentPathForSkill}
-        />
-      ) : review?.active && listedSkills.length > 0 ? (
+      {review?.active && listedSkills.length > 0 ? (
         <UsageReview
           key={group}
           resetKey={JSON.stringify([sort, filter])}

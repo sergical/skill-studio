@@ -65,6 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - While an agent works, the app no longer writes its whole file of skill uses every few seconds. With a long history that was up to 6 GB an hour.
 - Messages in the app use their full width for the text, and have their buttons on a row of their own.
 - Skill Studio uses version 1.13.1 of the `skills` tool, up from 1.8.1. It fixes security problems in how downloads are unpacked. The tool refuses to update a skill from a public GitHub repo when skills.sh answers that the skill is a critical security risk; it does not ask when you turned its telemetry off. Adding a skills.sh skill by a pattern such as `core-*` is refused: name each skill. A skills.sh skill for Grok Build now goes in the shared `.agents/skills` folder, which Grok reads. Removing a skill no longer deletes a separate copy in the folder of an agent that reads the shared one, such as Grok Build; the copy stays on the skill's page.
+- The grid of skills and agents on the Skills page is gone. It repeated the agents column of the list.
 
 ### Fixed
 
