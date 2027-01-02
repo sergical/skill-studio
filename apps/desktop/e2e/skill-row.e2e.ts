@@ -185,6 +185,19 @@ test("a skill with a personal Codex copy and a Claude Code plugin copy shows Cla
   ).toBeVisible();
 });
 
+test("a skill whose Claude Code link is broken shows under the Claude Code filter, and its row opens that link for repair", async ({
+  page,
+}) => {
+  const name = "api-contract-diff";
+  await openFilteredSkills(page, "Skills", name);
+  await filterToAgent(page, "Claude Code");
+
+  await skillRow(page, name)
+    .getByRole("gridcell", { name: /^api-contract-diff/ })
+    .click();
+  await expect(page.getByText("Repair this location")).toBeVisible();
+});
+
 // The grid drew every row, so on 1,000 skills the click to open it froze the app for over a second.
 test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab on its row, and opens a middle and the last skill", async ({
   page,

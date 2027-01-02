@@ -70,6 +70,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Undo of Park puts the agent’s link back, and Remove works, when `~/.claude` is a link into a dotfiles folder. Undo brought the skill back without its link before, and Remove was refused.
 - Undo of a Remove or a Park puts the lock file back exactly as it was, and also works when you added other skills before or after that one. Before, Undo of a dotagents skill could refuse, or move its entry, which showed up in `git diff`.
+- The agent filter on Skills also lists a skill whose link in that agent's folder is broken. It was left out, although its row names the agent.
 - Turning off a skill that is already off succeeds and says so, as turning on does. `skill-studio turn-off` ended with an error before. A repeat needs no `--confirm` when Git tracks the settings file.
 - Messages in the app no longer tell you to "pass force" or to run a `skill-studio` command where the window has a button for it. The CLI and MCP still name the option.
 - Skill Studio works when `~/.agents` is a link into a dotfiles folder. Every change was refused with "File exists".
