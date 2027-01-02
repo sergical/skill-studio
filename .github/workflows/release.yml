@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v*"
+      # Trials of the rewritten app, which release-trial.yml builds.
+      - "!v0.6.0-rc.*"
 
 permissions:
   contents: read
