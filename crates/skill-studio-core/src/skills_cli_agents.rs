@@ -84,23 +84,10 @@ pub(crate) fn owner_tool_process(
         cwd,
         env,
         timeout_ms: 120_000,
+        umask: None,
     };
     prefer_cached_dotagents(rt, ctx, &mut spec);
     spec
-}
-
-/// Makes the process create its files and folders no wider than `mode`, the
-/// permissions of the folder it replaces.
-pub(crate) fn open_no_wider(process: &mut ProcessSpec, mode: u32) {
-    if mode & 0o055 == 0o055 {
-        return;
-    }
-    let closed = !mode & 0o077;
-    let script = format!("umask {closed:03o}; exec \"$0\" \"$@\"");
-    let program = std::mem::replace(&mut process.program, "/bin/sh".into());
-    process
-        .args
-        .splice(0..0, ["-c".to_owned(), script, program]);
 }
 
 /// Whether `npx` already installed exactly [`SKILLS_CLI_PACKAGE`], so it can start the tool
@@ -205,6 +192,7 @@ fn installed_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Opt
                     cwd: spec.cwd.clone(),
                     env: spec.env.clone(),
                     timeout_ms: 3_000,
+                    umask: None,
                 },
                 ctx.cancel.as_ref(),
             )

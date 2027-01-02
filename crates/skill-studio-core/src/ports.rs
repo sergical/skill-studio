@@ -1614,6 +1614,9 @@ pub struct ProcessSpec {
     pub env: Vec<(String, String)>,
     /// Hard deadline in milliseconds.
     pub timeout_ms: u64,
+    /// The file-creation mask of the child; `None` inherits this process's.
+    #[serde(default)]
+    pub umask: Option<u32>,
 }
 
 /// What a child process produced.

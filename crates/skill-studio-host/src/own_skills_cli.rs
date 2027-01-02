@@ -117,6 +117,7 @@ fn run(
         cwd: Some(cwd.to_path_buf()),
         env: Vec::new(),
         timeout_ms: 120_000,
+        umask: None,
     };
     let output = spawner.run(&spec, &NeverCancel).ok()?;
     (!output.timed_out).then_some(output)

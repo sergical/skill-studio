@@ -1054,9 +1054,10 @@ impl ForkRecord {
         let mut process =
             crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone()));
         let live = home.join(".agents/skills").join(name);
-        if let Some(mode) = crate::fsops::dir_mode(fs, &live).filter(|_| managed) {
-            crate::skills_cli_agents::open_no_wider(&mut process, mode);
-        }
+        // What it creates is open no wider than the folder it replaces.
+        process.umask = crate::fsops::dir_mode(fs, &live)
+            .filter(|mode| managed && mode & 0o055 != 0o055)
+            .map(|mode| !mode & 0o077);
         let output = spawner.run(&process, ctx.cancel.as_ref())?;
         if output.status != Some(0) || output.timed_out {
             return Err(crate::ops_update::cli_failure("The install tool", &output));
@@ -1190,6 +1191,7 @@ impl ForkOwnerUndo {
                     cwd: Some(rt.scope.home.lexical.clone()),
                     env,
                     timeout_ms: 30_000,
+                    umask: None,
                 },
                 ctx.cancel.as_ref(),
             )?;
@@ -2378,6 +2380,7 @@ fn reinstall_fork(
             .iter()
             .any(|e| e.original == target.base && e.fingerprint.is_some())
         {
+            ensure_fork_folder(rt, &session.guard, &target.base)?;
             let from = crate::ports::confine(&rt.scope, fs, &target.base)?;
             let to = crate::ports::confine(&rt.scope, fs, &retired)?;
             fs.rename(&session.guard, &from, &to)

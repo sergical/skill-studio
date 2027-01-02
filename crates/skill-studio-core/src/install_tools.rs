@@ -84,6 +84,7 @@ pub(crate) fn node_version(
         cwd: Some(cwd.to_path_buf()),
         env: Vec::new(),
         timeout_ms: 10_000,
+        umask: None,
     };
     let output = spawner.run(&spec, cancel).ok()?;
     (output.status == Some(0)).then(|| output.stdout.trim().trim_start_matches('v').to_string())

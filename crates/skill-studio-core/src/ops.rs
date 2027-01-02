@@ -10872,6 +10872,7 @@ fn command_line_tools_installed(spawner: &dyn ProcessSpawner, ctx: &OpContext) -
         cwd: None,
         env: Vec::new(),
         timeout_ms: 5_000,
+        umask: None,
     };
     let installed = spawner
         .run(&probe, ctx.cancel.as_ref())
@@ -10901,6 +10902,7 @@ fn run_git(
             ("LC_ALL".to_string(), "C".to_string()),
         ],
         timeout_ms: 10_000,
+        umask: None,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref()).ok()?;
     (!output.timed_out).then_some(output)

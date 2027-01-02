@@ -50,6 +50,7 @@ impl GitPackRemote {
             cwd: None,
             env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())],
             timeout_ms: GIT_TIMEOUT_MS,
+            umask: None,
         };
         let output = self.spawner.run(&spec, cancel).map_err(|e| {
             match e.source.as_ref().map(std::io::Error::kind) {
