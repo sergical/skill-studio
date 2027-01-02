@@ -1,6 +1,6 @@
 // ============================================================================
 // useListVirtualizer - Draws only the rows in view of a long list: the skill
-// list (`SkillListTable`) and the coverage grid (`SkillCoverageMatrix`).
+// list (`SkillListTable`).
 // ============================================================================
 
 import {

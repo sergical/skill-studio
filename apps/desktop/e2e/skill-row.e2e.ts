@@ -158,8 +158,8 @@ async function filterToAgent(page: Page, agent: string) {
 
 // Code review round 4: a skill with a personal Codex copy and a Claude Code plugin copy showed
 // only Codex, because the list drops plugin copies from the user's own skills. Round 5: the row
-// showed both, but the Claude Code filter hid it and the coverage grid said Not deployed.
-test("a skill with a personal Codex copy and a Claude Code plugin copy shows Claude Code reading it in the row, the agent filter and the coverage grid", async ({
+// showed both, but the Claude Code filter hid it.
+test("a skill with a personal Codex copy and a Claude Code plugin copy shows Claude Code reading it in the row and under the agent filter", async ({
   page,
 }) => {
   const name = "pdf-processing";
@@ -172,17 +172,6 @@ test("a skill with a personal Codex copy and a Claude Code plugin copy shows Cla
 
   await filterToAgent(page, "Claude Code");
   await expect(row).toHaveCount(1);
-
-  await page.getByRole("button", { name: "Coverage matrix view" }).click();
-  const matrixRow = page
-    .getByRole("row")
-    .filter({ has: page.getByRole("button", { name, exact: true }) });
-  const claudeColumn = await page
-    .getByRole("columnheader", { name: "Claude Code" })
-    .evaluate((header) => header.closest("th")!.cellIndex);
-  await expect(
-    matrixRow.getByRole("cell").nth(claudeColumn).getByRole("img", { name: "From a plugin" }),
-  ).toBeVisible();
 });
 
 test("a skill whose Claude Code link is broken shows under the Claude Code filter, and its row opens that link for repair", async ({
@@ -196,73 +185,6 @@ test("a skill whose Claude Code link is broken shows under the Claude Code filte
     .getByRole("gridcell", { name: /^api-contract-diff/ })
     .click();
   await expect(page.getByText("Repair this location")).toBeVisible();
-});
-
-// The grid drew every row, so on 1,000 skills the click to open it froze the app for over a second.
-test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab on its row, and opens a middle and the last skill", async ({
-  page,
-}) => {
-  await openApp(page, "/?n=1000");
-  await openFilteredSkills(page);
-  await page.getByRole("button", { name: "Coverage matrix view" }).click();
-  const grid = page.getByRole("table");
-  const skills = grid.getByRole("row").getByRole("button");
-  await expect(skills.first()).toBeVisible();
-  expect(await skills.count()).toBeLessThan(100);
-  expect(Number(await grid.getAttribute("aria-rowcount"))).toBeGreaterThan(900);
-
-  const secondName = (await skills.nth(1).textContent())!;
-
-  // The first and last rows are always drawn, so only a middle row shows that scrolling draws rows.
-  const middle = grid.locator('[aria-rowindex="500"]').getByRole("button");
-  await grid.hover();
-  await page.mouse.wheel(0, 17_700);
-  await expect(middle).toBeInViewport();
-  const middleName = (await middle.textContent())!;
-  await middle.click();
-  await expect(skillPageTitle(page, middleName)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(middle).toBeInViewport();
-
-  const last = skills.last();
-  await skills.first().focus();
-  await grid.hover();
-  await page.mouse.wheel(0, 100_000);
-  await expect(last).toBeInViewport();
-  await page.keyboard.press("Tab");
-  await expect(skills.filter({ hasText: secondName }).first()).toBeFocused();
-
-  const name = (await last.textContent())!;
-  await last.focus();
-  // WebKit scrolls to the focused row a frame later, and not at all once the page covers the list.
-  await expect(last).toBeInViewport();
-  // The pointer comes to rest on a cell, whose tooltip is due half a second later. The skill page
-  // covers the grid first; a tooltip that opened anyway would take the Escape.
-  const cell = grid.getByRole("row").last().getByRole("img").first();
-  await page.clock.install();
-  await cell.hover();
-  await page.keyboard.press("Enter");
-  await expect(skillPageTitle(page, name)).toBeVisible();
-  await page.clock.fastForward(500);
-
-  await page.keyboard.press("Escape");
-  await expect(last).toBeInViewport();
-
-  // The same with the cell's tooltip already open when the skill page covers the grid.
-  await last.focus();
-  await page.mouse.move(0, 0);
-  await cell.hover();
-  await page.clock.fastForward(500);
-  await expect(
-    page.getByText((await cell.getAttribute("aria-label"))!, { exact: true }),
-  ).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(skillPageTitle(page, name)).toBeVisible();
-
-  await page.keyboard.press("Escape");
-  await expect(last).toBeInViewport();
-  await last.click();
-  await expect(skillPageTitle(page, name)).toBeVisible();
 });
 
 // A row's notes share one tooltip. Moving on to a note that has nothing more to show left the first

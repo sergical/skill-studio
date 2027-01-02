@@ -225,9 +225,6 @@ export function HomeView({
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
               openCount={(count, review) => {
-                if (count.id === "unused") {
-                  useAppStore.getState().setShowCoverage(false);
-                }
                 replaceFilter(count.filter);
                 navigate({ kind: "skills", review });
               }}

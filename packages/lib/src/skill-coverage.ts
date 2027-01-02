@@ -198,9 +198,8 @@ function readsThroughPlugin(skill: InstalledSkill, agent: AgentId): boolean {
 
 /**
  * How `agent` reads `skill`: `skillVisibleToAgent`, or `plugin` through a live plugin copy. The one
- * reader rule for the Skills row's agent icons, the agent filter and the coverage grid, so a row
- * that shows an agent's icon is also listed under that agent and marked in its column. Pass the
- * skill with its plugin copies.
+ * reader rule for the Skills row's agent icons and the agent filter, so a row that shows an
+ * agent's icon is also listed under that agent. Pass the skill with its plugin copies.
  */
 export function skillReadByAgent(
   skill: InstalledSkill,
@@ -211,100 +210,5 @@ export function skillReadByAgent(
   return readsThroughPlugin(skill, agent) ? "plugin" : "none";
 }
 
-// ============================================================================
-// Skill x agent matrix (moved from skill-stats.ts): now reflects effective
-// visibility rather than raw per-agent deployments.
-// ============================================================================
-
-/** Column order for the per-agent columns of the coverage matrix. */
-export const AGENT_MATRIX_LABELS = HARNESS_CATALOG.map((row) => row.label);
-
-export type AgentMatrixLabel = (typeof AGENT_MATRIX_LABELS)[number];
-
-/**
- * One matrix cell: whether the skill is visible (`state`), and whether the
- * link backing that visibility is a (broken) symlink. `isBroken` also flags a
- * broken own-directory deployment even when `state` is "shared" because a
- * healthy shared copy still makes the skill visible - the marker exists so
- * the matrix keeps showing the local breakage worth fixing.
- */
-export interface AgentMatrixCell {
-  state: "own" | "shared" | "cross" | "plugin" | "none";
-  isSymlink: boolean;
-  isBroken: boolean;
-}
-
-/** One row of `agentMatrix`: a skill, its shared-root cell, and its per-agent cells. */
-export interface AgentMatrixRow {
-  skill: InstalledSkill;
-  shared: AgentMatrixCell;
-  cells: Record<AgentMatrixLabel, AgentMatrixCell>;
-}
-
-const EMPTY_CELL: AgentMatrixCell = { state: "none", isSymlink: false, isBroken: false };
-
-function cellForAgent(skill: InstalledSkill, agent: AgentId): AgentMatrixCell {
-  const state = skillReadByAgent(skill, agent);
-  const own = ownDeployments(skill);
-  const ownDeployment = own.find(
-    (d) =>
-      agentIdFromDeploymentLabel(d.agent) === agent &&
-      (d.scope === "global" || d.scope === "project"),
-  );
-
-  if (state === "none") {
-    // The own-dir copy is broken and there's no healthy shared fallback: the
-    // skill is effectively invisible to this agent, but keep the broken
-    // marker in the matrix rather than reporting a plain empty cell.
-    if (ownDeployment && isUnresolvedDeployment(ownDeployment)) {
-      return { state: "none", isSymlink: ownDeployment.is_symlink, isBroken: true };
-    }
-    return EMPTY_CELL;
-  }
-  if (state === "plugin") return { state, isSymlink: false, isBroken: false };
-  if (state === "cross") {
-    return {
-      state,
-      isSymlink: false,
-      isBroken: ownDeployment !== undefined && isUnresolvedDeployment(ownDeployment),
-    };
-  }
-
-  const deployment = state === "own" ? ownDeployment : own.find((d) => d.agent === SHARED_AGENT_ID);
-
-  return {
-    state,
-    isSymlink: deployment?.is_symlink ?? false,
-    // A healthy shared fallback (`state === "shared"`) doesn't hide a broken
-    // own-directory deployment - the matrix still marks it broken so it's
-    // visible as something worth fixing, even though the skill remains
-    // effectively visible to the agent via the shared root.
-    isBroken:
-      (deployment !== undefined && isUnresolvedDeployment(deployment)) ||
-      (ownDeployment !== undefined && isUnresolvedDeployment(ownDeployment)),
-  };
-}
-
-function cellForSharedRoot(skill: InstalledSkill): AgentMatrixCell {
-  const deployment = ownDeployments(skill).find((d) => d.agent === SHARED_AGENT_ID);
-  if (!deployment) return EMPTY_CELL;
-  return { state: "own", isSymlink: deployment.is_symlink, isBroken: deployment.symlink_is_broken };
-}
-
-/**
- * Builds the skill x agent visibility matrix: for every skill, whether each
- * first-class agent sees it (own directory or via the shared root), plus a
- * dedicated cell for the shared root itself. Rows follow `skills`' input
- * order; sort before calling if needed.
- */
-export function agentMatrix(skills: InstalledSkill[]): AgentMatrixRow[] {
-  return skills.map((skill) => ({
-    skill,
-    shared: cellForSharedRoot(skill),
-    // SAFETY: mapping every AGENT_MATRIX_LABELS entry produces exactly the
-    // keys of Record<AgentMatrixLabel, AgentMatrixCell>.
-    cells: Object.fromEntries(
-      HARNESS_CATALOG.map(({ label, id }) => [label, cellForAgent(skill, id)]),
-    ) as Record<AgentMatrixLabel, AgentMatrixCell>,
-  }));
-}
+/** Every agent's display label, in the order lists and menus show them. */
+export const AGENT_LABELS = HARNESS_CATALOG.map((row) => row.label);

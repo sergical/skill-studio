@@ -5,8 +5,7 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_MATRIX_LABELS,
-  agentMatrix,
+  AGENT_LABELS,
   agentIdFromDeploymentLabel,
   deploymentLabelFromAgentId,
   pickCompareDefaults,
@@ -96,7 +95,7 @@ describe("resolveCompareSelection", () => {
 
 describe("agent label <-> id", () => {
   it("round-trips every first-class agent label through its id, or a chip and its filter name different agents", () => {
-    for (const label of AGENT_MATRIX_LABELS) {
+    for (const label of AGENT_LABELS) {
       const id = agentIdFromDeploymentLabel(label);
       expect(id, label).not.toBeNull();
       expect(deploymentLabelFromAgentId(id ?? ""), label).toBe(label);
@@ -110,7 +109,7 @@ describe("agent label <-> id", () => {
   });
 
   it("maps an unknown label to no agent and shows an unknown id as itself", () => {
-    const known = new Set<string>([...AGENT_MATRIX_LABELS, "shared"]);
+    const known = new Set<string>([...AGENT_LABELS, "shared"]);
     const knownIds = new Set<string>(INSTALL_HARNESSES.map((h) => h.id));
     return fc.assert(
       fc.property(fc.string(), (text) => {
@@ -127,7 +126,7 @@ describe("another agent's folder", () => {
     path: "/home/.claude/skills/find-bugs",
   } as const;
 
-  it("counts_out_only_the_reader_that_has_the_copy_off_or_its_icon_filter_and_grid_stay_on", () => {
+  it("counts_out_only_the_reader_that_has_the_copy_off_or_its_icon_and_filter_stay_on", () => {
     const skill = fixtureSkill({
       deployments: [
         fixtureDeployment({ ...claudeCopy, disabled_readers: ["grok-build"] }),
@@ -142,7 +141,6 @@ describe("another agent's folder", () => {
     });
 
     expect(skillReadByAgent(skill, "grok-build")).toBe("none");
-    expect(agentMatrix([skill])[0]?.cells["Grok Build"].state).toBe("none");
     expect(skillReadByAgent(skill, "opencode")).toBe("cross");
     expect(skillReadByAgent(skill, "claude-code")).toBe("own");
   });
@@ -160,7 +158,7 @@ describe("another agent's folder", () => {
 });
 
 describe("disabled shared-root readers", () => {
-  it("reports a disabled reader as not visible in the coverage matrix", () => {
+  it("reports a disabled reader as not visible", () => {
     const skill = fixtureSkill({
       deployments: [
         fixtureDeployment({
@@ -173,8 +171,6 @@ describe("disabled shared-root readers", () => {
 
     expect(skillVisibleToAgent(skill, "opencode")).toBe("none");
     expect(skillVisibleToAgent(skill, "codex")).toBe("shared");
-    expect(agentMatrix([skill])[0]?.cells.OpenCode.state).toBe("none");
-    expect(agentMatrix([skill])[0]?.cells.Codex.state).toBe("shared");
   });
 
   it("prefers a healthy own deployment over a disabled shared-root reader", () => {
@@ -193,6 +189,5 @@ describe("disabled shared-root readers", () => {
     });
 
     expect(skillVisibleToAgent(skill, "opencode")).toBe("own");
-    expect(agentMatrix([skill])[0]?.cells.OpenCode.state).toBe("own");
   });
 });

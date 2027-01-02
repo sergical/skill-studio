@@ -791,7 +791,7 @@ The app shell keeps two different jobs apart: the sidebar (`Sidebar.tsx`) holds
 _places_ - Home, Skills (with a Parked row when something is parked), Plugins
 (when any plugin skill exists), Packs, Agents and Activity - and the Skills view's
 filter bar (`SkillListFilterBar.tsx`) holds _filters_ over that one list:
-scope (all/global/project), harness, source, a coverage toggle, and a
+scope (all/global/project), harness, source, and a
 free-text query. There is no separate page per scope, per harness, or per
 issue kind; every one of those is a value of `SkillListFilter`
 (`packages/lib/src/skill-list-filter.ts`), applied to the same `SkillsView`. Deep

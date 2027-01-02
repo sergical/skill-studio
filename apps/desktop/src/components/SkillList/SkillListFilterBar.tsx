@@ -1,10 +1,10 @@
 // ============================================================================
 // SkillListFilterBar - The Skills view's one filter row: scope, attention,
-// harness, source, coverage toggle, and the result count. Filters live here,
+// harness, source, and the result count. Filters live here,
 // not in the sidebar - see the design rule in spec-ux-1.md section C.
 // ============================================================================
 
-import { ClipboardList, ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
+import { ClipboardList, ChevronDown, List, ListFilter, Search, X } from "lucide-react";
 import { ask } from "../../lib/confirm-dialog";
 import { Button, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
 import {
@@ -76,8 +76,6 @@ interface SkillListFilterBarProps {
   /** Stops tracking `path` - "Stop tracking" on the project menu's row for the selected project. */
   onRemoveProject: (path: string) => void | Promise<void>;
   review?: { active: boolean; select: (active: boolean) => void };
-  showCoverage: boolean;
-  onToggleCoverage: (show: boolean) => void;
   resultCount: number;
   /** How many skills each attention pick lists under the other filters, for its menu item. */
   attentionCounts: AttentionCounts;
@@ -178,8 +176,6 @@ export function SkillListFilterBar({
   onAddProject,
   onRemoveProject,
   review,
-  showCoverage,
-  onToggleCoverage,
   resultCount,
   attentionCounts,
   sort,
@@ -206,7 +202,7 @@ export function SkillListFilterBar({
   const selectedProject = isProjectScope(filter.scope) ? filter.scope.project : undefined;
   return (
     // At the narrowest window (900px) the search box shrinks, the project name truncates and the
-    // count is read only by screen readers, so Sort and the view toggles stay on screen.
+    // count is read only by screen readers, so Sort and the review toggle stay on screen.
     <div className="@container flex w-full items-center gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <div className="relative flex w-48 min-w-20 items-center text-text-tertiary">
@@ -419,57 +415,34 @@ export function SkillListFilterBar({
           triggerPrefix="Sort:"
         />
 
-        <SkillViewToggle
-          review={review}
-          showCoverage={showCoverage}
-          onToggleCoverage={onToggleCoverage}
-        />
+        {review && <ReviewToggle review={review} />}
       </div>
     </div>
   );
 }
 
-function SkillViewToggle({
-  review,
-  showCoverage,
-  onToggleCoverage,
-}: Pick<SkillListFilterBarProps, "review" | "showCoverage" | "onToggleCoverage">) {
+/** Switches the unused skills between the usage review and the plain list. */
+function ReviewToggle({ review }: { review: NonNullable<SkillListFilterBarProps["review"]> }) {
   return (
     <ToggleGroup
       variant="segmented"
       className="h-(--control-height)"
       aria-label="View"
-      value={[showCoverage ? "coverage" : review?.active ? "review" : "list"]}
+      value={[review.active ? "review" : "list"]}
       onValueChange={(next) =>
-        singleSelectToggleValue<"list" | "coverage" | "review">(next, (selected) => {
-          onToggleCoverage(selected === "coverage");
-          review?.select(selected === "review");
-        })
+        singleSelectToggleValue<"list" | "review">(next, (selected) =>
+          review.select(selected === "review"),
+        )
       }
     >
-      {review && (
-        <TooltipControl content="Review unused skills">
-          <ToggleGroupItem
-            value="review"
-            className="h-full px-2.5"
-            aria-label="Review unused skills"
-          >
-            <ClipboardList size={14} />
-          </ToggleGroupItem>
-        </TooltipControl>
-      )}
+      <TooltipControl content="Review unused skills">
+        <ToggleGroupItem value="review" className="h-full px-2.5" aria-label="Review unused skills">
+          <ClipboardList size={14} />
+        </ToggleGroupItem>
+      </TooltipControl>
       <TooltipControl content="List">
         <ToggleGroupItem value="list" className="h-full px-2.5" aria-label="List view">
           <List size={14} />
-        </ToggleGroupItem>
-      </TooltipControl>
-      <TooltipControl content="Coverage matrix">
-        <ToggleGroupItem
-          value="coverage"
-          className="h-full px-2.5"
-          aria-label="Coverage matrix view"
-        >
-          <LayoutGrid size={14} />
         </ToggleGroupItem>
       </TooltipControl>
     </ToggleGroup>

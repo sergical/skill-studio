@@ -5,7 +5,7 @@
 // ============================================================================
 
 import {
-  AGENT_MATRIX_LABELS,
+  AGENT_LABELS,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
   attentionCategoryOf,
@@ -286,9 +286,9 @@ export interface HarnessListEntry {
   harness: AgentId;
 }
 
-/** `AGENT_MATRIX_LABELS`'s first-class agents, in order - `whereFacts`'
+/** `AGENT_LABELS`'s first-class agents, in order - `whereFacts`'
  * default list. */
-export const DEFAULT_HARNESS_LIST: HarnessListEntry[] = AGENT_MATRIX_LABELS.flatMap((label) => {
+export const DEFAULT_HARNESS_LIST: HarnessListEntry[] = AGENT_LABELS.flatMap((label) => {
   const harness = harnessIdFromLabel(label);
   return harness && harness !== "shared" ? [{ label, harness }] : [];
 });

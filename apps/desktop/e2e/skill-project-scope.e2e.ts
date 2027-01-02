@@ -56,7 +56,7 @@ test("an edit of a skills.sh skill that is only in a repo is saved", async ({ pa
   await expect(page.getByText("Review the staged changes first.", { exact: true })).toBeVisible();
 });
 
-test("a project's client filter, coverage and open file use that project's copies and its global copies", async ({
+test("a project's client filter and open file use that project's copies and its global copies", async ({
   page,
 }) => {
   await openApp(page);
@@ -93,18 +93,5 @@ test("a project's client filter, coverage and open file use that project's copie
   await page.getByRole("menuitemradio", { name: "pi", exact: true }).click();
   await skillRow(page, name).getByText(name, { exact: true }).click();
   const selectedCopy = page.getByRole("combobox", { name: "Copy to show and edit" });
-  await expect(selectedCopy).toContainText("Global · pi");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Coverage matrix view" }).click();
-  const row = page
-    .getByRole("row")
-    .filter({ has: page.getByRole("button", { name, exact: true }) });
-  const claudeColumn = await page
-    .getByRole("columnheader", { name: "Claude Code" })
-    .evaluate((header) => header.closest("th")!.cellIndex);
-  await expect(
-    row.getByRole("cell").nth(claudeColumn).getByRole("img", { name: "Not deployed" }),
-  ).toBeVisible();
-  await row.getByRole("button", { name, exact: true }).click();
   await expect(selectedCopy).toContainText("Global · pi");
 });
