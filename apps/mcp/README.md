@@ -78,12 +78,12 @@ instructions, the usage skill and its file as a resource. It has no prompts.
 Measured on 2027-01-01 by running each client against this server and a fake
 local model that recorded every request:
 
-| Client              | Tools in the first request                                       | Instructions                                 | Usage skill                                       |
-| ------------------- | ---------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- |
-| Claude Code 2.1.358 | `overview` in full, the other names; `ToolSearch` loads the rest | all                                          | only in the sessions listed below                 |
-| Codex 0.180.0       | no tool names; the model finds them from its `exec` script       | the first 250 characters                     | never listed; readable as a resource              |
-| OpenCode 2.7.0      | no tool names; the model calls `search` in its `execute` script  | all                                          | listed from the second model request on, in `run` |
-| pi 1.12.0           | no tool names; the model calls `api` in its `codemode` script    | none at first; all when the model asks `api` | never listed; readable as a resource              |
+| Client              | Tools in the first request                                       | Instructions                                                                                  | Usage skill                                       |
+| ------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Claude Code 2.1.358 | `overview` in full, the other names; `ToolSearch` loads the rest | all                                                                                           | only in the sessions listed below                 |
+| Codex 0.180.0       | no tool names; the model finds them from its `exec` script       | the first line, at most 250 characters                                                        | never listed; readable as a resource              |
+| OpenCode 2.7.0      | no tool names; the model calls `search` in its `execute` script  | all                                                                                           | listed from the second model request on, in `run` |
+| pi 1.12.0           | no tool names; the model calls `api` in its `codemode` script    | the first line, at most 250 characters, once the server is connected; all when the model asks | never listed; readable as a resource              |
 
 A Codex model that has no `exec` script gets all tools with their input schemas
 in the first request (about 33 KB).
@@ -95,8 +95,9 @@ and it did not ask. `claude -p`, the Agent SDK, GitHub Actions and a custom
 off by default until 2027-01-21. See
 [where MCP skills are supported](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported).
 
-Nothing in the instructions names the resource, so a model in Codex or pi finds
-the skill only if it lists resources by itself.
+The first line of the instructions therefore stands alone: the jobs, where to
+start, the two safety rules and the skill's resource address, which is how a
+model in Codex, pi or `claude -p` learns of the skill.
 
 Not measured: Cursor (its command line needs a login), Grok Build, VS Code and
 Claude Desktop.
