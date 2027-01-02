@@ -21,7 +21,6 @@ import type {
   InstalledSkill,
   SkillAttention,
 } from "@skill-studio/lib";
-import { frontmatterRepairKindForViolation } from "../SkillDetail/skill-frontmatter-repair-policy";
 import { harnessIdFromLabel } from "../ui/HarnessIcon";
 
 /** What a row says about its skill: why it is in its group, and the one button that helps. */
@@ -43,21 +42,16 @@ export const OPEN_ACTION = "Open";
 /** What the row's button does about `issue`: the repair itself where one exists, else the page
  * that explains it. `null` for a parked copy left behind: `RowFixButton` offers its choice. */
 function issueAction(issue: HealthIssue): string | null {
-  const isRepairable = issue.problems.some(
-    ({ message }) =>
-      isUnquotedColonYaml(message) ||
-      frontmatterRepairKindForViolation(message) === "name-mismatch",
-  );
-  if (isRepairable) return "Fix";
+  if (issue.problems.some(({ message }) => isUnquotedColonYaml(message))) return "Fix";
   if (issue.kind === "duplicate") return "Compare";
   return issue.kind === "parked-but-reinstalled" ? null : OPEN_ACTION;
 }
 
-/** "Since Aug 25, 2026", or `null` when the day is not known. */
+/** "Aug 25, 2026", or `null` when the day is not known. */
 function parkedSince(parkedAt: string | null | undefined): string | null {
   const date = new Date(parkedAt ?? Number.NaN);
   if (Number.isNaN(date.getTime())) return null;
-  return `Since ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** The state of `skill`, from its entry in `attentionBySkill`, so a row, its group and Home name

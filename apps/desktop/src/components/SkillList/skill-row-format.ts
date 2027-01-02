@@ -16,20 +16,20 @@ export const ROW_CLASS =
   "group/row grid h-8 w-full min-w-0 items-center rounded-none border-0 border-b border-border-subtle text-left last:border-b-0";
 
 /** The one column grid every skill row and group header uses: slot, name, where, agents, reason,
- * uses, button. The reason column holds the longest `IssueBrief.what`. Below 1024px (the 900px
- * minimum window) agents share the reason's column, and uses share the button's: each group shows
+ * uses, button. The reason column holds the longest `IssueBrief.what`. Below 1180px, where the
+ * name would get less than 190px, agents share the reason's column, and uses share the button's: each group shows
  * the one it needs (`NARROW_HIDES`), and the other drops out. */
 export const SKILL_ROW_GRID =
-  "[grid-template-columns:14px_minmax(0,1fr)_136px_100px_168px_72px_104px] max-lg:[grid-template-columns:14px_minmax(0,1fr)_88px_164px_76px] gap-x-3 px-3";
+  "[grid-template-columns:14px_minmax(0,1fr)_136px_100px_168px_72px_104px] max-[1180px]:[grid-template-columns:14px_minmax(0,1fr)_88px_164px_76px] gap-x-3 px-3";
 
-/** The cells a group's rows leave out below 1024px, by column: a skill with a problem keeps its
+/** The cells a group's rows leave out below 1180px, by column: a skill with a problem keeps its
  * reason and button, one that needs nothing keeps its agents and uses. */
 export const NARROW_HIDES = {
-  broken: "max-lg:[&>:nth-child(4)]:hidden max-lg:[&>:nth-child(6)]:hidden",
-  warning: "max-lg:[&>:nth-child(4)]:hidden max-lg:[&>:nth-child(6)]:hidden",
-  update: "max-lg:[&>:nth-child(5)]:hidden max-lg:[&>:nth-child(6)]:hidden",
-  healthy: "max-lg:[&>:nth-child(5)]:hidden max-lg:[&>:nth-child(7)]:hidden",
-  parked: "max-lg:[&>:nth-child(4)]:hidden max-lg:[&>:nth-child(6)]:hidden",
+  broken: "max-[1180px]:[&>:nth-child(4)]:hidden max-[1180px]:[&>:nth-child(6)]:hidden",
+  warning: "max-[1180px]:[&>:nth-child(4)]:hidden max-[1180px]:[&>:nth-child(6)]:hidden",
+  update: "max-[1180px]:[&>:nth-child(5)]:hidden max-[1180px]:[&>:nth-child(6)]:hidden",
+  healthy: "max-[1180px]:[&>:nth-child(5)]:hidden max-[1180px]:[&>:nth-child(7)]:hidden",
+  parked: "max-[1180px]:[&>:nth-child(4)]:hidden max-[1180px]:[&>:nth-child(6)]:hidden",
 } satisfies Record<RowGroup, string>;
 
 /** The row's fix button: quiet text at rest, a full button while the row is hovered or focused. */

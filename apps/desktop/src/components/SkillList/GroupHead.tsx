@@ -17,24 +17,33 @@ const CHEVRON_CLASS =
 const skillCount = (label: string, count: number) =>
   `${label}, ${count} skill${count === 1 ? "" : "s"}`;
 
-/** The names of the columns, over the cells `NARROW_HIDES` leaves in each group's rows. Updates
- * have no reason, so their note stands there; a narrow window shows it after the count. */
+/** The name of the column with each row's few words. Updates have none: their note stands there. */
+const REASON_NAME = {
+  broken: "Why",
+  warning: "Why",
+  update: null,
+  healthy: null,
+  parked: "Since",
+} satisfies Record<RowGroup, string | null>;
+
+/** The names of the columns, over the cells `NARROW_HIDES` leaves in each group's rows. */
 function ColumnNames({
   group,
   metric,
   note,
+  isNoteLong,
   hasRows,
-}: Pick<GroupHeadProps, "group" | "metric" | "note" | "hasRows">) {
-  const hasProblem = group === "broken" || group === "warning";
-  const isOther = group === "healthy";
+}: Pick<GroupHeadProps, "group" | "metric" | "note" | "isNoteLong" | "hasRows">) {
+  const reason = REASON_NAME[group];
+  const narrowOnly = (isShown: boolean) => !isShown && "max-[1180px]:hidden";
   return (
     <>
-      <span className={cn(group === "update" && "max-lg:hidden")}>{hasRows && "Where"}</span>
-      <span className={cn(!isOther && "max-lg:hidden")}>{hasRows && "Agents"}</span>
-      <span className={cn("whitespace-nowrap", !hasProblem && "max-lg:hidden")}>
-        {hasProblem ? hasRows && "Why" : note}
+      <span className={cn(narrowOnly(!isNoteLong))}>{hasRows && "Where"}</span>
+      <span className={cn(narrowOnly(reason === null && !isNoteLong))}>{hasRows && "Agents"}</span>
+      <span className={cn("whitespace-nowrap", narrowOnly(reason !== null))}>
+        {reason ? hasRows && reason : note}
       </span>
-      <span className={cn("text-right whitespace-nowrap", !isOther && "max-lg:hidden")}>
+      <span className={cn("text-right whitespace-nowrap", narrowOnly(group === "healthy"))}>
         {hasRows && metric}
       </span>
     </>
@@ -47,6 +56,8 @@ interface GroupHeadProps {
   count: number;
   /** A few words after the count: what the count leaves out, or how far Update all is. */
   note?: string;
+  /** In a narrow window the note needs the room of the next two columns. */
+  isNoteLong?: boolean;
   /** What the rows' number is: "30-day uses". */
   metric: string;
   /** Whether a row of the group is in view: with every row folded away, no column needs a name. */
@@ -57,7 +68,16 @@ interface GroupHeadProps {
 /** A group's sticky header. Sits inside a `Collapsible`, whose `data-panel-open` drives the
  * chevron. The trigger's accessible name spells out label and count, since the visible count is a
  * bare number; `data-group-header` lets `useRowCursor` find it for ArrowLeft and ArrowRight. */
-export function GroupHead({ group, label, count, note, metric, hasRows, extra }: GroupHeadProps) {
+export function GroupHead({
+  group,
+  label,
+  count,
+  note,
+  isNoteLong,
+  metric,
+  hasRows,
+  extra,
+}: GroupHeadProps) {
   return (
     <div
       className={`sticky top-0 z-1 grid h-7 w-full items-center rounded-sm bg-bg-secondary text-caption text-text-tertiary ${SKILL_ROW_GRID}`}
@@ -66,7 +86,7 @@ export function GroupHead({ group, label, count, note, metric, hasRows, extra }:
         data-group-header={group}
         className={cn(
           "group/head col-[1/3] flex h-full min-w-0 items-center gap-3 text-left text-small font-medium text-text-secondary",
-          group === "update" && "max-lg:col-[1/5]",
+          isNoteLong && "max-[1180px]:col-[1/5]",
         )}
         aria-label={skillCount(label, count)}
       >
@@ -78,11 +98,19 @@ export function GroupHead({ group, label, count, note, metric, hasRows, extra }:
           {label}
           <span className="font-normal text-text-tertiary tabular-nums">{count}</span>
           {note && (
-            <span className="font-normal text-text-tertiary tabular-nums lg:hidden">· {note}</span>
+            <span className="font-normal text-text-tertiary tabular-nums min-[1180px]:hidden">
+              {note}
+            </span>
           )}
         </span>
       </CollapsibleTrigger>
-      <ColumnNames group={group} metric={metric} note={note} hasRows={hasRows} />
+      <ColumnNames
+        group={group}
+        metric={metric}
+        note={note}
+        isNoteLong={isNoteLong}
+        hasRows={hasRows}
+      />
       <span className="justify-self-end">{extra}</span>
     </div>
   );

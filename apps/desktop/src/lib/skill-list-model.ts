@@ -20,8 +20,29 @@ interface RowBuckets {
   parked: InstalledSkill[];
 }
 
-/** Each group's rows. Inside Broken and Warnings, skills with the same problem stand together, the
- * most serious problem first; `sort` orders them. */
+/** More rows than this that say the same are folded into one. */
+const FOLD_OVER = 5;
+
+/** A group's rows in parts: first the ones that stand alone, then one part for each kind of problem
+ * that more than `FOLD_OVER` rows have, the most serious first. Each part keeps the rows' order. */
+function foldedByKind(
+  skills: readonly InstalledSkill[],
+  attention: ReadonlyMap<string, SkillAttention>,
+): { kind: HealthIssueKind | null; skills: InstalledSkill[] }[] {
+  const byKind = new Map<HealthIssueKind, InstalledSkill[]>();
+  for (const skill of skills) {
+    const kind = attention.get(skill.name)?.issue?.kind;
+    if (kind) byKind.set(kind, [...(byKind.get(kind) ?? []), skill]);
+  }
+  const folds = HEALTH_ISSUE_KIND_ORDER.flatMap((kind) => {
+    const same = byKind.get(kind) ?? [];
+    return same.length > FOLD_OVER ? [{ kind, skills: same }] : [];
+  });
+  const folded = new Set(folds.flatMap((fold) => fold.skills));
+  return [{ kind: null, skills: skills.filter((skill) => !folded.has(skill)) }, ...folds];
+}
+
+/** Each group's rows, in the order the list draws them: `sort`, inside each part of the group. */
 export function groupSkillRows(
   skills: InstalledSkill[],
   sort: SortMode,
@@ -31,17 +52,10 @@ export function groupSkillRows(
   const buckets: RowBuckets = { broken: [], warning: [], update: [], healthy: [], parked: [] };
   for (const skill of sortRows(skills, sort, usesBySkill))
     buckets[rowGroup(skill, attention.get(skill.name))].push(skill);
-  const rank = (skill: InstalledSkill) => {
-    const kind = attention.get(skill.name)?.issue?.kind;
-    return kind ? HEALTH_ISSUE_KIND_ORDER.indexOf(kind) : HEALTH_ISSUE_KIND_ORDER.length;
-  };
   for (const category of ["broken", "warning"] as const)
-    buckets[category].sort((a, b) => rank(a) - rank(b));
+    buckets[category] = foldedByKind(buckets[category], attention).flatMap((part) => part.skills);
   return buckets;
 }
-
-/** More rows than this that say the same are folded into one. */
-const FOLD_OVER = 5;
 
 /** A group's id, or "<group>:<kind>" for the fold of one kind of problem inside it. */
 export type SectionId = RowGroup | `${RowGroup}:${HealthIssueKind}`;
@@ -72,25 +86,20 @@ export function listItems(
     const startsOpen = isNarrowed || group !== "update" || skills.length <= FOLD_OVER;
     const isGroupOpen = choices.get(group) ?? startsOpen;
     items.push({ kind: "header", group, isOpen: isGroupOpen });
-    const kindOf = (skill: InstalledSkill) => attention.get(skill.name)?.issue?.kind;
-    const byKind = new Map<HealthIssueKind | undefined, InstalledSkill[]>();
-    for (const skill of skills)
-      byKind.set(kindOf(skill), [...(byKind.get(kindOf(skill)) ?? []), skill]);
-    for (const [kind, same] of byKind) {
-      const isFold = kind !== undefined && same.length > FOLD_OVER;
-      const section: SectionId = isFold ? `${group}:${kind}` : group;
-      const isSectionOpen = !isFold || (choices.get(section) ?? isNarrowed);
-      if (isGroupOpen && isFold)
+    for (const { kind, skills: part } of foldedByKind(skills, attention)) {
+      const section: SectionId = kind ? `${group}:${kind}` : group;
+      const isPartOpen = !kind || (choices.get(section) ?? isNarrowed);
+      if (isGroupOpen && kind)
         items.push({
           kind: "fold",
           group,
           id: section,
           title: ISSUE_KIND_TITLE[kind],
-          count: same.length,
-          isOpen: isSectionOpen,
+          count: part.length,
+          isOpen: isPartOpen,
         });
-      for (const skill of same) {
-        if (isGroupOpen && isSectionOpen) items.push({ kind: "row", group, section, skill, index });
+      for (const skill of part) {
+        if (isGroupOpen && isPartOpen) items.push({ kind: "row", group, section, skill, index });
         index += 1;
       }
     }

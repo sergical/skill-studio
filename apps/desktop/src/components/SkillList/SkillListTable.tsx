@@ -52,16 +52,16 @@ function groupExtents(items: readonly ListItem[]) {
   return extents;
 }
 
-/** "14 more under Warnings": the skills Update all reaches that are listed in a worse group. */
+/** "+ 14 in Warnings": the skills Update all reaches that are listed in a worse group. */
 function updatesElsewhere(
   updates: readonly InstalledSkill[],
   attention: ReadonlyMap<string, SkillAttention>,
 ): string | undefined {
   const worse = (["broken", "warning"] as const).flatMap((category) => {
     const count = updates.filter(({ name }) => attention.get(name)?.category === category).length;
-    return count > 0 ? [`${count} more under ${ROW_GROUP_LABEL[category]}`] : [];
+    return count > 0 ? [`+ ${count} in ${ROW_GROUP_LABEL[category]}`] : [];
   });
-  return worse.length > 0 ? worse.join(", ") : undefined;
+  return worse.length > 0 ? worse.join(" ") : undefined;
 }
 
 interface SkillListTableProps {
@@ -175,14 +175,13 @@ export function SkillListTable({
     // on it - `cursorKeyRef` (not `useRowCursor`'s return) since this callback outlives any one
     // render and `useRowCursor` itself isn't in scope yet at this point.
     rangeExtractor: (range) => {
-      const base = defaultRangeExtractor(range);
-      const cursorKeyValue = cursorKeyRef.current;
-      const cursorIndex =
-        cursorKeyValue === null
-          ? -1
-          : items.findIndex((item) => item.kind === "row" && item.skill.name === cursorKeyValue);
-      if (cursorIndex === -1 || base.includes(cursorIndex)) return base;
-      return [...base, cursorIndex].sort((a, b) => a - b);
+      // Every fold line too: ArrowLeft in a fold closes it and moves focus to its line.
+      const kept = items.flatMap((item, index) =>
+        item.kind === "fold" || (item.kind === "row" && item.skill.name === cursorKeyRef.current)
+          ? [index]
+          : [],
+      );
+      return [...new Set([...defaultRangeExtractor(range), ...kept])].sort((a, b) => a - b);
     },
   });
 
@@ -320,6 +319,7 @@ export function SkillListTable({
                   }
                   count={grouped[group].length}
                   note={group === "update" ? updateNote : undefined}
+                  isNoteLong={group === "update" && Boolean(progress?.total)}
                   metric={sort === "size" ? "Tokens" : "30-day uses"}
                   hasRows={items.some((other) => other.kind === "row" && other.group === group)}
                   extra={
