@@ -539,7 +539,8 @@ cp "$HOME/kept" "$HOME/.agents/.skill-lock.json"
     );
 }
 
-fn install_pack(f: &Fixture) {
+/// Previews and installs two skills of one pack, and gives the answer.
+fn install_two_of_a_pack(f: &Fixture) -> Value {
     let installer = r#"#!/bin/sh
 set -eu
 mkdir -p "$HOME/.agents/skills"
@@ -588,12 +589,57 @@ done
             Fixture::md(name, "Team instructions")
         );
     }
-    f.undo(&installed);
-    for name in names {
-        assert!(
-            !f.path(name).parent().unwrap().exists(),
-            "Undo left {name} behind"
-        );
+    installed
+}
+
+/// One undo takes back every skill of the install, and the next one puts
+/// them all back.
+fn install_pack(f: &Fixture) {
+    let installed = install_two_of_a_pack(f);
+    let undo = |answer: &Value| match f.surface {
+        Surface::Cli => f.write(&["undo"], "undo", "undo", &json!({})),
+        Surface::Mcp => f.undo(answer),
+    };
+    let there = || ["review", "triage"].map(|name| f.path(name).exists());
+    let code = installed["undo"].as_str().unwrap();
+    assert!(!code.contains(','), "one change has one code: {installed}");
+    let undone = undo(&installed);
+    assert_eq!(there(), [false, false], "{undone}");
+    let redone = undo(&undone);
+    assert_eq!(there(), [true, true], "{redone}");
+}
+
+/// History from before rows named their command: `undo` takes back the newest
+/// change, and the long code an older version printed takes back all it names.
+#[test]
+fn undo_reads_history_from_before_rows_named_their_command() {
+    for (long_code, left) in [(false, [true, false]), (true, [false, false])] {
+        let f = Fixture::new(Surface::Cli);
+        install_two_of_a_pack(&f);
+        rusqlite::Connection::open(f.home.path().join(".skill-studio/history/events.sqlite3"))
+            .unwrap()
+            .execute(
+                "UPDATE events SET payload = json_remove(payload, '$.command')",
+                [],
+            )
+            .unwrap();
+        let events = f.events();
+        let ids: Vec<&str> = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|change| change["undo"].as_str().unwrap())
+            .collect();
+        let code = ids.join(",");
+        let args = if long_code {
+            vec!["undo", &code]
+        } else {
+            vec!["undo"]
+        };
+        let undone = f.write(&args, "undo", "undo", &json!({}));
+        let there = ["review", "triage"].map(|name| f.path(name).exists());
+        assert_eq!(there, left, "{undone}");
     }
 }
 

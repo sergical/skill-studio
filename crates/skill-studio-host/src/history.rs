@@ -22,6 +22,7 @@ use skill_studio_core::backup_retention::{
 use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::events::{
     BackupDate, BackupEntry, BackupManifest, EventDraft, EventFilter, EventRecord, EventStatus,
+    RowGroup,
 };
 use skill_studio_core::fsops::{Root, StageFile, LINK_MODE};
 use skill_studio_core::identity::{AgentId, EventId, Fingerprint, SkillName};
@@ -599,6 +600,7 @@ impl HistoryOpener for SqliteHistoryOpener {
                     original_backup: None,
                     original_activity: None,
                     original_only: false,
+                    command: None,
                     _folder_guard: None,
                 })))
             }
@@ -628,6 +630,8 @@ pub struct SqliteHistoryStore {
     _folder_guard: Option<crate::DataFolderGuard>,
     original_activity: Option<crate::DataFolderGuard>,
     original_only: bool,
+    /// The command the rows recorded through this store belong to.
+    command: Option<EventId>,
 }
 
 impl SqliteHistoryStore {
@@ -682,6 +686,7 @@ impl SqliteHistoryStore {
             original_backup: None,
             original_activity: None,
             original_only: false,
+            command: None,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -840,6 +845,7 @@ impl SqliteHistoryStore {
             original_backup: None,
             original_activity: None,
             original_only: false,
+            command: None,
             _folder_guard: Some(folder_guard),
         })
     }
@@ -1332,8 +1338,8 @@ impl HistoryStore for SqliteHistoryStore {
         rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
     }
 
-    fn batch(&self, batch: &EventId) -> Result<Vec<EventRecord>, CoreError> {
-        // The old desktop store never recorded a batch.
+    fn group(&self, group: RowGroup, id: &EventId) -> Result<Vec<EventRecord>, CoreError> {
+        // The old desktop store never recorded a group.
         if self.original_only {
             return Ok(Vec::new());
         }
@@ -1341,10 +1347,12 @@ impl HistoryStore for SqliteHistoryStore {
             .conn
             .prepare(
                 "SELECT * FROM events WHERE id > ?1 AND json_valid(payload)
-                 AND json_extract(payload, '$.batch') = ?1 ORDER BY ts DESC, rowid DESC",
+                 AND json_extract(payload, '$.' || ?2) = ?1 ORDER BY ts DESC, rowid DESC",
             )
             .map_err(sql_err)?;
-        let rows = stmt.query_map([&batch.0], row_from).map_err(sql_err)?;
+        let rows = stmt
+            .query_map([id.0.as_str(), group.key()], row_from)
+            .map_err(sql_err)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(sql_err)
     }
 
@@ -1530,6 +1538,10 @@ impl HistoryStore for SqliteHistoryStore {
         })
     }
 
+    fn set_command(&mut self, command: EventId) {
+        self.command = Some(command);
+    }
+
     fn record(
         &mut self,
         _guard: &ExclusiveGuard,
@@ -1537,7 +1549,11 @@ impl HistoryStore for SqliteHistoryStore {
         draft: &EventDraft,
     ) -> Result<(), CoreError> {
         let ts = Utc::now().to_rfc3339();
-        let payload_json = serde_json::to_string(&draft.payload).map_err(json_err)?;
+        let mut payload = draft.payload.clone();
+        if let (Some(command), Some(payload)) = (&self.command, payload.as_object_mut()) {
+            payload.insert(RowGroup::Command.key().to_owned(), command.0.clone().into());
+        }
+        let payload_json = serde_json::to_string(&payload).map_err(json_err)?;
         let inverse_json = draft
             .inverse
             .as_ref()

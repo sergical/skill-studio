@@ -64,42 +64,36 @@ impl Receipt {
     }
 }
 
-/// A change that history can undo.
-pub(super) struct Undoable {
-    /// The skills, or the folder when only one copy changed.
-    pub(super) what: String,
+/// The one undo of all that the command changed.
+pub(super) struct Undo {
+    pub(super) command: String,
     /// The skills that the receipt does not name and the undo changes too.
     pub(super) also: Vec<String>,
-    pub(super) command: String,
+    /// It reverses several changes that `undo` also takes one at a time.
+    pub(super) one_by_one: bool,
 }
 
 /// The lines under a receipt.
-pub(super) fn undo_text(receipt: &Receipt, undoable: &[Undoable]) -> String {
-    let also = |change: &Undoable| match also_undoes(&change.also) {
+pub(super) fn undo_text(receipt: &Receipt, undo: Option<&Undo>) -> String {
+    let Some(undo) = undo else {
+        return if receipt.changes.is_empty() {
+            String::new()
+        } else {
+            "This cannot be undone.\n".to_owned()
+        };
+    };
+    if receipt.redo {
+        return format!("Redo: {}\n", undo.command);
+    }
+    let also = match also_undoes(&undo.also) {
         also if also.is_empty() => also,
         also => format!(" ({also})"),
     };
-    match (receipt.changes.len(), undoable) {
-        (0, []) => String::new(),
-        (_, []) => "This cannot be undone.\n".to_owned(),
-        (_, [change]) if receipt.redo => format!("Redo: {}\n", change.command),
-        (_, [change]) => format!("Undo{}: {}\n", also(change), change.command),
-        (_, several) => {
-            let mut out = "\nUndo one:\n".to_owned();
-            for change in several.iter().take(RECEIPT_ROWS) {
-                let _ = writeln!(out, "  {}{}: {}", change.what, also(change), change.command);
-            }
-            if several.len() > RECEIPT_ROWS {
-                let _ = writeln!(
-                    out,
-                    "  and {} more: {}",
-                    several.len() - RECEIPT_ROWS,
-                    command(&format!("events --limit {}", several.len()))
-                );
-            }
-            out
-        }
+    let mut out = format!("Undo{also}: {}\n", undo.command);
+    if undo.one_by_one {
+        let _ = writeln!(out, "To undo only one of them: {}", command("events"));
     }
+    out
 }
 
 /// Changes with the skills of each: one `dotagents install` updates several
@@ -430,7 +424,6 @@ pub(super) fn fixed(outcome: &FixSkillOutcome, view: &View<'_>) -> Receipt {
         changes: outcome
             .applied
             .iter()
-            // Without a name, each undo is labeled with the copy it changes.
             .map(|FixApplied::FrontmatterRepair { event_id, .. }| (Vec::new(), event_id.clone()))
             .collect(),
         ..Receipt::default()
@@ -927,9 +920,12 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
         let _ = writeln!(text, "\nSkills: {}", first_names(&planned));
     }
     let changes = by_change(done);
-    // Several changes are named by the undo list under the receipt.
-    if let [(names, _)] = changes.as_slice() {
-        text = text.replacen('\n', &format!("\n  {}\n", first_names(names)), 1);
+    let names: Vec<String> = changes
+        .iter()
+        .flat_map(|(names, _)| names.clone())
+        .collect();
+    if !names.is_empty() {
+        text = text.replacen('\n', &format!("\n  {}\n", first_names(&names)), 1);
     }
     Receipt {
         text,

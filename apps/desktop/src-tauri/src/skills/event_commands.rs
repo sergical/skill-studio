@@ -677,7 +677,7 @@ pub fn restore_events_with_runtime(
             // A batch that failed can still have brought some skills back.
             Some(batch) => names.extend(
                 store
-                    .batch(&batch)
+                    .group(skill_studio_core::events::RowGroup::Batch, &batch)
                     .unwrap_or_default()
                     .into_iter()
                     .map(|row| row.skill.0),

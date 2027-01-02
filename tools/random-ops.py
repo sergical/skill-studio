@@ -2,14 +2,15 @@
 `npx skills`, in a throwaway home, checking two rules after every command:
 
 1. A folder the user made is never changed without asking.
-2. Undo puts everything back.
+2. One undo puts back everything the command changed.
 
     cargo build --workspace --all-features --bins
     python3 tools/random-ops.py --cli target/debug/skill-studio
 
 It only runs the CLI and reads files, so it works on any build that keeps the
-commands `add`, `update`, `park`, `turn-off`, `turn-on`, `remove` and `undo`. Each seed is one sequence in
-its own home. A failure prints the seed and every command of the sequence;
+commands `add`, `pack add`, `update`, `park`, `turn-off`, `turn-on`, `remove`
+and `undo`. Each seed is one sequence in its own home. A failure prints the
+seed and every command of the sequence;
 `--seed N` runs that sequence again. Without `--seed`, the fixed seeds run
 first and random ones follow until `--seconds` is used up.
 """
@@ -265,19 +266,38 @@ class Sequence:
                 self.changed += wrote
                 self.write_lock_rows()
             return
-        for event in events:
-            undone = self.run("undo", event)
-            if undone.get("status") != "ok":
-                raise RuleBroken(f"Undo of `{shown}` failed: {json.dumps(undone.get('errors'))}")
+        # One `undo` takes back the whole command, and so does undoing each change.
+        whole = self.random.random() < 0.5
+        for event in [None] if whole else events:
+            self.undo(shown, *([event] if event else []))
             if gives_up:
                 self.user_made[gives_up] = mine
             self.check_user_made(f"undo of {shown}")
         self.undone += wrote
+        self.check_same(before, f"Undo of `{shown}`")
+        if whole and wrote and self.random.random() < 0.5:
+            # The next one does it all again, and the one after takes it back.
+            if gives_up:
+                del self.user_made[gives_up]
+            self.undo(shown)
+            if self.snapshot() == before:
+                raise RuleBroken(f"Redo of `{shown}` changed nothing")
+            self.undo(shown)
+            if gives_up:
+                self.user_made[gives_up] = mine
+            self.check_same(before, f"Undo, redo and undo of `{shown}`")
+
+    def undo(self, shown, *event):
+        undone = self.run("undo", *event)
+        if undone.get("status") != "ok":
+            raise RuleBroken(f"Undo of `{shown}` failed: {json.dumps(undone.get('errors'))}")
+
+    def check_same(self, before, what):
         after = self.snapshot()
         if after != before:
             lines = [f"  {key}: {before.get(key, 'absent')[:60]} -> {after.get(key, 'absent')[:60]}"
                      for key in sorted(set(before) | set(after)) if before.get(key) != after.get(key)]
-            raise RuleBroken(f"Undo of `{shown}` did not put everything back:\n" + "\n".join(lines))
+            raise RuleBroken(f"{what} did not put everything back:\n" + "\n".join(lines))
 
     def tracked(self):
         """Installed skills that have a source, so update and remove act on them."""
@@ -287,7 +307,7 @@ class Sequence:
                        and not any(same_name(name, other) for other in mine)})
 
     def step(self):
-        kinds = {"folder": 2, "add": 4}
+        kinds = {"folder": 2, "add": 4, "pack": 2}
         if self.tracked():
             kinds.update(update=3, remove=3, park=2)
         if self.user_made:
@@ -306,6 +326,8 @@ class Sequence:
             if self.random.random() < 0.3:
                 args += ["--project-path", str(self.project)]
             self.change(*args)
+        elif kind == "pack":
+            self.change("pack", "add", self.source)
         elif kind == "remove-mine":
             folder = self.random.choice(list(self.user_made))
             (scope, agent) = next(key for key, root in self.skill_roots().items()

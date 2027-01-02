@@ -69,6 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- One `skill-studio undo` takes back everything your last command changed, and the next one does it all again. After `pack add`, `update --all` and other commands that changed several skills, it took back one skill and left the rest. Each command now prints one short code for all it did, and MCP answers with one too; before, an update of 45 skills had a code of 1,214 characters. To take back only one skill, pass the code that `skill-studio events` shows for it.
 - Undo gives a skill's folders the permissions they had. After Undo of a Remove, a split, a fork or an update, and after Park to another disk, a folder that only you could open was readable for other accounts on the same computer.
 - Remove in the app's selection bar takes only the copies that the list shows, and names their folders first. With the list on one project, it also took the copy for every project and the copies in other projects.
 - Undo of Park puts the agent’s link back, and Remove works, when `~/.claude` is a link into a dotfiles folder. Undo brought the skill back without its link before, and Remove was refused.

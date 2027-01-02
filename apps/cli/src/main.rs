@@ -478,14 +478,14 @@ enum Command {
         #[command(flatten)]
         write: WriteArgs,
     },
-    /// Reverse your last change, or the change you name.
+    /// Reverse everything your last command changed, or the change you name.
     ///
-    /// When one command parked or unparked several skills, this reverses all
-    /// of them. To reverse one of them, use restore.
+    /// To reverse one skill of a command that changed several, name its
+    /// change, as printed by events. For a park, unpark or remove of several
+    /// skills that reverses all of them, and restore reverses one.
     Undo {
         /// Change to reverse, as printed by the command that made it and by
-        /// events. Leave it out for your last change. With compact --json,
-        /// also the `undo` of an answer, which can name several.
+        /// events. Leave it out for your last command.
         #[arg(value_name = "CHANGE")]
         event_id: Option<String>,
         #[command(flatten)]
@@ -3158,10 +3158,10 @@ fn run_restore(
     finish_restore(&rt, &ctx, &envelope, json, time)
 }
 
-/// Reverses the change `event_id` names, or else the last user change, and the rest of its park or unpark when
-/// that change parked or turned on several skills. Automatic rows and already-reverted rows
-/// do not select an older change over a newer user action without an inverse. A failed run
-/// that changed nothing is passed over.
+/// Reverses the change or the whole command that `event_id` names, or else everything the last
+/// command changed. A change of a park or unpark of several skills reverses all of them.
+/// Automatic rows and already-reverted rows do not select an older change over a newer user
+/// action without an inverse. A failed run that changed nothing is passed over.
 fn run_undo(
     scope: &ScopeArgs,
     event_id: Option<String>,
@@ -3255,27 +3255,21 @@ fn latest_undo_request(
         if let Some(found) = changes.find(|event| {
             use skill_studio_core::dto::RestoreCapability;
             use skill_studio_core::events::EventKind;
-            !matches!(
-                (EventKind::parse(&event.kind), &event.restore),
-                (
-                    _,
-                    RestoreCapability::Reverted { .. }
-                        | RestoreCapability::BackupExpired {
-                            reverted_by: Some(_)
-                        }
-                ) | (
-                    Some(
-                        EventKind::QuarantinePrune
-                            | EventKind::ReconcileRemoveStaleLink
-                            | EventKind::ReconcileAddLink
-                            | EventKind::RecoveryPlanDropped
-                    ),
-                    _
-                ) | (Some(EventKind::Park), RestoreCapability::NoInverse)
-            )
+            let kind = EventKind::parse(&event.kind);
+            !kind.is_some_and(EventKind::is_automatic)
+                && !matches!(
+                    (kind, &event.restore),
+                    (
+                        _,
+                        RestoreCapability::Reverted { .. }
+                            | RestoreCapability::BackupExpired {
+                                reverted_by: Some(_)
+                            }
+                    ) | (Some(EventKind::Park), RestoreCapability::NoInverse)
+                )
         }) {
             return Ok(RestoreRequest {
-                event_id: found.id,
+                event_id: ops::undo_whole(rt, &found.id)?.code,
                 force,
             });
         }
@@ -4359,22 +4353,16 @@ fn print_receipt<T: serde::Serialize>(
 ) {
     if envelope.data.is_none() && !envelope.event_ids.is_empty() {
         let receipt = receipts_text::stopped(&envelope.event_ids);
-        let view = output::view(envelope, None);
-        print!("{}", receipt_with_undo(rt, ctx, &receipt, &view));
+        print!("{}", receipt_with_undo(rt, ctx, &receipt));
     }
     output::print_data(envelope, None, |data, view| {
-        receipt_with_undo(rt, ctx, &receipt(data, view), view)
+        receipt_with_undo(rt, ctx, &receipt(data, view))
     });
 }
 
-/// A receipt, and the undo command of each of its changes that history can
-/// undo.
-fn receipt_with_undo(
-    rt: &Runtime,
-    ctx: &OpContext,
-    receipt: &receipts_text::Receipt,
-    view: &text::View<'_>,
-) -> String {
+/// A receipt, and the one undo command for all the command changed, when
+/// history can undo it.
+fn receipt_with_undo(rt: &Runtime, ctx: &OpContext, receipt: &receipts_text::Receipt) -> String {
     // The changes are the newest rows, except for a cleanup row or another
     // program's change after them.
     let changed = |id: &EventId| receipt.changes.iter().any(|(_, other)| other == id);
@@ -4390,53 +4378,71 @@ fn receipt_with_undo(
         ops::list_events(rt, ctx, &request).unwrap_or_default()
     };
     let ids = changes.iter().map(|(_, id)| id);
-    let mut effects = ops::undo_effects(rt, ids).unwrap_or_default();
-    let mut batches = std::collections::BTreeSet::new();
-    let mut installed = Vec::new();
-    let undoable: Vec<_> = changes
+    let effects = ops::undo_effects(rt, ids).unwrap_or_default();
+    let named: Vec<&String> = receipt
+        .changes
         .iter()
-        .enumerate()
-        .filter_map(|(index, (named, id))| {
-            let event = recent.iter().find(|event| {
-                event.id == *id && event.restore == skill_studio_core::dto::RestoreCapability::Yes
-            })?;
-            let effect = effects.remove(id).unwrap_or_default();
-            let also = effect.also.into_iter().map(|skill| skill.0);
-            let also: Vec<String> = also.filter(|skill| !named.contains(skill)).collect();
-            let command = text::undo_command(&id.0, "", &effect.projects);
-            if index >= receipt.changes.len() {
-                if also.is_empty() {
-                    return None;
-                }
-                let what = text::joined(&also);
-                installed.push(format!("The same install changed {what}.\n"));
-                return Some(receipts_text::Undoable {
-                    what,
-                    also: Vec::new(),
-                    command,
-                });
-            }
-            // One undo reverses all changes of a batch.
-            if effect.batch.is_some_and(|batch| !batches.insert(batch)) {
-                return None;
-            }
-            let what = match (named.as_slice(), &effect.copy) {
-                ([], Some(copy)) => text::fold_home(&copy.display().to_string(), view.home),
-                ([], None) => event.skill.0.clone(),
-                (named, _) => text::first_names(named),
-            };
-            Some(receipts_text::Undoable {
-                what,
-                also,
-                command,
-            })
-        })
+        .flat_map(|(names, _)| names)
         .collect();
+    let mut also = std::collections::BTreeSet::new();
+    let mut listed = Vec::new();
+    let mut installed = String::new();
+    let mut undoable = None;
+    for (index, (names, id)) in changes.iter().enumerate() {
+        let Some(event) = recent.iter().find(|event| {
+            event.id == *id && event.restore == skill_studio_core::dto::RestoreCapability::Yes
+        }) else {
+            continue;
+        };
+        let effect = effects.get(id);
+        let others = effect.into_iter().flat_map(|effect| &effect.also);
+        let others: Vec<String> = others
+            .map(|skill| skill.0.clone())
+            .filter(|skill| !names.contains(skill))
+            .collect();
+        if index >= receipt.changes.len() {
+            if others.is_empty() {
+                continue;
+            }
+            let what = text::joined(&others);
+            installed = format!("{installed}The same install changed {what}.\n");
+        } else {
+            also.extend(others);
+            if names.is_empty() && effect.is_none_or(|effect| effect.copy.is_none()) {
+                listed.push(event.skill.0.clone());
+            }
+        }
+        undoable = Some(id);
+    }
+    // One undo takes back all of the command, so the receipt offers that one.
+    let undo = undoable.map(|id| {
+        let whole = ops::undo_whole(rt, id).unwrap_or_else(|_| ops::UndoWhole::one(id));
+        let effects = ops::undo_effects(rt, &whole.changes).unwrap_or_default();
+        also.extend(
+            recent
+                .iter()
+                .filter(|event| whole.changes.contains(&event.id))
+                .filter(|event| !changes.iter().any(|(_, id)| *id == event.id))
+                .map(|event| event.skill.0.clone()),
+        );
+        also.retain(|skill| !named.contains(&skill) && !listed.contains(skill));
+        let projects = effects.values().flat_map(|effect| &effect.projects);
+        receipts_text::Undo {
+            command: text::undo_command(&whole.code.0, "", projects),
+            also: also.into_iter().collect(),
+            one_by_one: whole.changes.len() > 1
+                && effects.values().all(|effect| effect.batch.is_none()),
+        }
+    });
+    listed.dedup();
+    if receipt.changes.len() > 1 && !listed.is_empty() {
+        installed = format!("{installed}Changed: {}.\n", text::first_names(&listed));
+    }
     format!(
         "{}{}{}",
         receipt.text,
-        installed.concat(),
-        receipts_text::undo_text(receipt, &undoable)
+        installed,
+        receipts_text::undo_text(receipt, undo.as_ref())
     )
 }
 

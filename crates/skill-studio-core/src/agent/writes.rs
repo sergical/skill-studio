@@ -390,7 +390,10 @@ impl WriteAnswer {
         if rt.ports.fs.is_dry_run() {
             Ok(answer)
         } else {
-            Ok(answer.with_undo(ids).fit(detail))
+            // One code for all this call changed, also when that is several rows.
+            let whole = ids.last().and_then(|id| ops::undo_whole(rt, id).ok());
+            let ids = whole.map_or_else(|| ids.to_vec(), |whole| vec![whole.code]);
+            Ok(answer.with_undo(&ids).fit(detail))
         }
     }
 
@@ -482,7 +485,7 @@ pub fn undo_handle(ids: &[EventId]) -> Option<String> {
     })
 }
 
-/// The history ids an undo handle names, oldest first.
+/// The ids an undo handle names, oldest first: of a command, or of changes.
 pub fn parse_undo_handle(handle: &str) -> Result<Vec<EventId>, CoreError> {
     let invalid = || {
         CoreError::new(
@@ -1104,15 +1107,21 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         let mut rows = Vec::new();
         let mut errors = Vec::new();
         for id in &ids {
-            match store.get(id)? {
-                Some(row) => match reverse_of(store.as_ref(), &row) {
-                    Ok(how) => rows.push((row, how)),
-                    Err(error) => errors.push(error),
-                },
-                None => errors.push(CoreError::new(
+            let named = match store.get(id)? {
+                Some(row) => vec![row],
+                None => ops::command_rows(rt, store.as_ref(), id)?,
+            };
+            if named.is_empty() {
+                errors.push(CoreError::new(
                     ErrorCode::NotFound,
                     format!("No recorded change has the id {}.", id.0),
-                )),
+                ));
+            }
+            for row in named.into_iter().rev() {
+                match reverse_of(store.as_ref(), &row) {
+                    Ok(how) => rows.push((row, how)),
+                    Err(error) => errors.push(error),
+                }
             }
         }
         if let Some(error) = errors.into_iter().next() {

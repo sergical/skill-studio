@@ -15,8 +15,8 @@ use crate::ops::Operation;
 use crate::ops_install::dotagents::{self, Selection, StagedAdd};
 use crate::ports::CancelToken;
 use crate::ports::{
-    ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
-    Runtime, ScopeFs,
+    ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, ProcessSpec, Runtime,
+    ScopeFs,
 };
 use crate::pulled_dotfiles::dotfiles_steps;
 use crate::{dotagents_ledger, fork_note, lock_file, ops, ops_install, ops_remove};
@@ -539,10 +539,7 @@ pub fn fork_under_lease(
                 ..Default::default()
             },
         )?;
-        let mut store = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadWrite)?
+        let mut store = crate::ports::open_for_command(rt, ctx)?
             .ok_or_else(|| unsupported("Fork needs a writable Activity history"))?;
         let req = ForkFromRequest {
             fork: req.clone(),

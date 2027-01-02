@@ -267,9 +267,9 @@ that reads the skill its own copy; to choose the agents, use
 `--agent` with the text or `--json=full`. `fix --all` fixes every skill
 that has a problem.
 
-`undo --json` without an ID reverses the last change, and all skills of it when
-one `park`, `unpark`, `remove` or `undo` changed several. After another change
-of several skills, pass its `undo`.
+`undo` without an ID reverses everything the last command changed, whichever
+command that was, and the next `undo` does it all again. To reverse one skill
+of a command that changed several, pass the ID that `events` prints for it.
 
 `add --json` refuses a dotagents source you have not used before and names it;
 ask the person, then add `--trust`. `pack export` has no `undo`: it only
