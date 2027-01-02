@@ -3378,9 +3378,20 @@ fn resolve_target(
     target: &TargetArgs,
     kind: TargetKind<'_>,
 ) -> Result<DeploymentId, skill_studio_core::CoreError> {
+    resolve_copies(rt, ctx, target, kind).map(|(first, _)| first)
+}
+
+/// [`resolve_target`], and whether the name stands for more copies than that
+/// one. Only Unpark takes several: it turns on every parked copy.
+fn resolve_copies(
+    rt: &Runtime,
+    ctx: &OpContext,
+    target: &TargetArgs,
+    kind: TargetKind<'_>,
+) -> Result<(DeploymentId, bool), skill_studio_core::CoreError> {
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
     if let Some(copy) = &target.copy {
-        return copy_id(rt, ctx, copy);
+        return Ok((copy_id(rt, ctx, copy)?, false));
     }
     let name = target.skill.as_deref().unwrap_or_default();
     let inventory = ops::scan(
@@ -3421,7 +3432,8 @@ fn resolve_target(
             skill_studio_core::ErrorCode::InvalidRequest,
             format!("{name} has no copy that can be {}.", kind.past_tense()),
         )),
-        [only] => Ok(only.id.clone()),
+        [only] => Ok((only.id.clone(), false)),
+        [first, ..] if matches!(kind, TargetKind::Unpark) => Ok((first.id.clone(), true)),
         several => {
             let mut message =
                 format!("{name} has more than one copy. Pass --ref with one of these refs:");
@@ -3628,15 +3640,13 @@ fn run_unpark_targets(
     }
     let json = write.envelope(None);
     if target.skills.len() <= 1 {
-        return run_unpark(
-            scope,
-            &TargetArgs {
-                skill: target.skills.first().cloned(),
-                copy: target.copy.clone(),
-            },
-            json,
-            time,
-        );
+        let one = TargetArgs {
+            skill: target.skills.first().cloned(),
+            copy: target.copy.clone(),
+        };
+        if let Some(code) = run_unpark(scope, &one, json, time) {
+            return code;
+        }
     }
     let rt = match build_runtime_write::<skill_studio_core::dto::BatchUnparkOutcome>(
         scope,
@@ -3665,23 +3675,35 @@ fn run_unpark_targets(
     )
 }
 
-/// Moves a parked deployment back to the universal root, via `ops::unpark`.
-fn run_unpark(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> ExitCode {
+/// Moves one parked copy back where it came from, via `ops::unpark`. Answers
+/// `None` and moves nothing when the name has several parked copies.
+fn run_unpark(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> Option<ExitCode> {
     let rt = match build_runtime_write::<skill_studio_core::dto::UnparkOutcome>(
         scope,
         Operation::Unpark,
         json,
     ) {
         Ok(rt) => rt,
-        Err(code) => return code,
+        Err(code) => return Some(code),
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let copies = resolve_copies(&rt, &ctx, target, TargetKind::Unpark);
+    if matches!(copies, Ok((_, true))) {
+        return None;
+    }
     let result = ops::unpark_with_request(&rt, &ctx, || {
-        let deployment_id = resolve_target(&rt, &ctx, target, TargetKind::Unpark)?;
+        let (deployment_id, _) = copies?;
         Ok(UnparkRequest { deployment_id })
     });
     let envelope = ResultEnvelope::from_result(Operation::Unpark, &rt.scope, &ctx, result);
-    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::unparked)
+    Some(finish_change(
+        &rt,
+        &ctx,
+        &envelope,
+        json,
+        time,
+        receipts_text::unparked,
+    ))
 }
 
 /// Counts each skill's uses over the last `days` days, via

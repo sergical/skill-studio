@@ -1,4 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
+import type { InstalledSkill } from "@skill-studio/lib";
+import { deployment, HARNESS_HOME } from "../src/dev/harness/skill-fixture";
 import { openApp, openSkillPage, openSkillsPage, setLatency } from "./app-harness";
 
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
@@ -66,6 +68,41 @@ test("Undo after a row's Unpark parks the skill again", async ({ page }) => {
   const copies = page.getByRole("main").getByRole("switch");
   await expect(copies).toHaveCount(1);
   await expect(copies).not.toBeChecked();
+});
+
+test("Unpark brings back every parked copy of a skill, and Undo parks each one again", async ({
+  page,
+}) => {
+  const name = "log-triage";
+  const own = deployment({
+    agent: "parked",
+    scope: "parked",
+    path: `${HARNESS_HOME}/.agents/skills-parked/claude-code/${name}`,
+    parked_origin: { kind: "claude-code", scope: "global", project_path: null },
+  });
+  await page.evaluate(
+    ([skillName, copy]) =>
+      window.__harness?.updateSkill(skillName, (skill: InstalledSkill) => ({
+        ...skill,
+        deployments: [...skill.deployments, copy],
+      })),
+    [name, own] as const,
+  );
+  const copies = page.getByRole("main").getByRole("switch");
+  const row = rowNamed(page.getByRole("grid", { name: "Skills" }), name);
+
+  await openSkillsPage(page, "Parked");
+  await row.getByRole("button", { name: "Unpark", exact: true }).click();
+  await expect(page.getByText(`Unparked ${name}`)).toBeVisible();
+  await openSkillPage(page, name);
+  await expect(copies).toHaveCount(2);
+  for (const copy of await copies.all()) await expect(copy).toBeChecked();
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("Unparked", { exact: true })).toHaveCount(0);
+  await openSkillPage(page, name, "Parked");
+  await expect(copies).toHaveCount(2);
+  for (const copy of await copies.all()) await expect(copy).not.toBeChecked();
 });
 
 test("a selection-bar Park leaves a row that is still updating to its Update, and parks the rest", async ({

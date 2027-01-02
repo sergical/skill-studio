@@ -6,14 +6,14 @@
 // ============================================================================
 
 import type { BulkTargetResult, InstalledSkill, InvocationTarget } from "@skill-studio/lib";
-import { lifecycleTargetForPark } from "../../lib/skill-lifecycle-target";
+import { lifecycleTargetsForPark } from "../../lib/skill-lifecycle-target";
 import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { forkBeforeInvocationEdit } from "../SkillDetail/skill-location-actions";
 import { invocationFilesForSkill } from "../SkillDetail/skill-location-status";
 import type { BulkAction, BulkRunResult } from "./skill-bulk-actions";
 
-/** A skill a park or unpark moved, with the Activity event that an Undo reverses. */
+/** One copy a park or unpark moved, with the Activity event that an Undo reverses. */
 export interface UndoableMove {
   skill: InstalledSkill;
   eventId: string;
@@ -106,10 +106,17 @@ export async function runBatchAction(
   api: BatchApi = storeBatchApi(),
 ): Promise<BatchRunResult> {
   if (action.kind === "invocation") return runInvocationBatch(skills, action.policy, api);
-  const targets = skills.map((skill) => lifecycleTargetForPark(skill));
+  const moves = skills.flatMap((skill) =>
+    lifecycleTargetsForPark(skill).map((target) => ({ skill, target })),
+  );
+  const targets = moves.map(({ target }) => target);
   const results =
     action.kind === "park" ? await api.parkSkills(targets) : await api.unparkSkills(targets);
-  return bulkBatchResult(skills, skills, results);
+  return bulkBatchResult(
+    skills,
+    moves.map(({ skill }) => skill),
+    results,
+  );
 }
 
 /** The result of a batch that rejected as a whole: every skill in it failed. */
@@ -125,7 +132,7 @@ export async function undoMoves(
   moves: UndoableMove[],
   api: Pick<BatchApi, "restoreSkillEvents"> = storeBatchApi(),
 ): Promise<BulkRunResult> {
-  const skills = moves.map((move) => move.skill);
+  const owners = moves.map((move) => move.skill);
   const results = await api.restoreSkillEvents(moves.map((move) => move.eventId));
-  return bulkBatchResult(skills, skills, results);
+  return bulkBatchResult([...new Set(owners)], owners, results);
 }

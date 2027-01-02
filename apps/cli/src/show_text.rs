@@ -306,15 +306,14 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
     if shown.compared {
         row("What each agent sees, and advice", "usage --compare");
     }
-    // `park` and `unpark` take a name only when one copy matches.
+    // `park` takes a name only when one copy matches; `unpark` takes every parked copy.
     let parked = |copy: &&SkillCopy| copy.status.contains(&CopyState::Parked);
     match (
         shown.park_copies,
         skill.copies.iter().filter(parked).count(),
     ) {
         (0, 0) => {}
-        (0, 1) => row("Turn it on again", "unpark"),
-        (0, _) => row("Refs of its copies, for unpark --ref", "scan"),
+        (0, _) => row("Turn it on again", "unpark"),
         (1, _) => row("Turn it off for all agents", "park"),
         _ => row("Refs of its copies, for park --ref", "scan"),
     }

@@ -4,6 +4,7 @@ import {
   forkKeepsEdits,
   forkableDeployment,
   lifecycleTargetForPark,
+  lifecycleTargetsForPark,
   lifecycleTargetForSkill,
   namedEditLosses,
   recordCheckedFolders,
@@ -546,7 +547,7 @@ describe("skill page header removal and park choices", () => {
     expect(skillParkVerb(menuView([parked], true))).toBe("Unpark");
   });
 
-  it("a partly parked skill gets the header toggle only when it can move the Global Universal copy", () => {
+  it("Park needs the Global Universal copy, and Unpark takes every parked copy", () => {
     const menuView = (deployments: Deployment[], parked: boolean) => ({
       ...view(deployments),
       parked,
@@ -565,14 +566,12 @@ describe("skill page header removal and park choices", () => {
     expect(lifecycleTargetForPark(menuView([global, codexParked], false))).toEqual({
       deployment_id: "global",
     });
-    // Only an agent or project copy is parked: Unpark has nothing it may move.
-    expect(skillParkVerb(menuView([codexParked], true))).toBeNull();
-    expect(skillParkVerb(menuView([projectParked], true))).toBeNull();
-    expect(() => lifecycleTargetForPark(menuView([codexParked], true))).toThrow();
-    // A Global Universal parked copy beside a parked agent copy: Unpark takes the Universal one.
-    expect(lifecycleTargetForPark(menuView([codexParked, universalParked], true))).toEqual({
-      deployment_id: "parked-universal",
-    });
+    for (const parked of [[codexParked], [projectParked], [codexParked, universalParked]]) {
+      expect(skillParkVerb(menuView(parked, true))).toBe("Unpark");
+      expect(lifecycleTargetsForPark(menuView(parked, true))).toEqual(
+        parked.map(({ id }) => ({ deployment_id: id })),
+      );
+    }
     // Only a project live copy, nothing parked: no toggle.
     expect(skillParkVerb(menuView([project], false))).toBeNull();
   });
