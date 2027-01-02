@@ -363,20 +363,18 @@ impl InstalledSkillDto {
     /// first copy.
     pub fn remove_refusal(&self) -> crate::error::CoreError {
         let code = crate::error::ErrorCode::InvalidRequest;
-        let refused = self
+        let mut refused = self
             .deployments
             .iter()
-            .find_map(|copy| crate::ops_remove::check_removable(copy).err());
-        match refused {
-            Some(mut refused) => {
-                refused.code = code;
-                refused
-            }
-            None => {
-                let message = format!("{} has no folder to remove.", self.name.0);
-                crate::error::CoreError::new(code, message)
-            }
-        }
+            .find_map(|copy| crate::ops_remove::check_removable(copy).err())
+            .unwrap_or_else(|| {
+                crate::error::CoreError::new(
+                    code,
+                    format!("{} has no folder to remove.", self.name.0),
+                )
+            });
+        refused.code = code;
+        refused
     }
 
     /// Live folders eligible for Park. When requested, a name with no live
