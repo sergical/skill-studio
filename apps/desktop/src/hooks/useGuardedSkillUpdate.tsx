@@ -6,7 +6,7 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../lib/confirm-dialog";
 import { forkSkill, pullForkUpstream, skillLocalEdits, updateSkill } from "../lib/skill-api";
 import { updatePluginInstall } from "./skillBatchUpdates";
 import {

@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { useId, useState } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../../lib/confirm-dialog";
 import {
   Archive,
   ArchiveRestore,

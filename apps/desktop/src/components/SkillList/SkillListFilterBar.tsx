@@ -5,7 +5,7 @@
 // ============================================================================
 
 import { ClipboardList, ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../../lib/confirm-dialog";
 import { Button, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
 import {
   ATTENTION_ANY_LABEL,

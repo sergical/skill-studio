@@ -8,7 +8,7 @@
 
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../../lib/confirm-dialog";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import {
   forkSource,

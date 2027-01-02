@@ -40,6 +40,11 @@ let enabled = false;
 let started = false;
 let currentScreen: () => string = () => "unknown";
 
+/** Commands that start this soon after a click or a key press are its work, not counting the time
+ * its earlier commands took. Later ones are the app's own refreshes, which Rust times by itself. */
+const USER_ACTION_MS = 2000;
+let lastUserActionAt = Number.NEGATIVE_INFINITY;
+
 function screenName(): string {
   return `view.${currentScreen()}`;
 }
@@ -104,6 +109,8 @@ export async function syncWebviewTelemetry(): Promise<void> {
   if (enabled && !started) {
     started = true;
     start();
+    window.addEventListener("click", startUserAction, { capture: true });
+    window.addEventListener("keydown", startUserAction, { capture: true });
     recordScreenOpen();
   }
 }
@@ -128,18 +135,36 @@ export function trackScreenChange(): void {
   recordScreenOpen();
 }
 
+/** Gives a user action its own trace, which the commands, errors and logs that follow it share.
+ * While a screen is still loading, the action stays in that screen's trace. */
+export function startUserAction(): void {
+  if (!enabled) return;
+  lastUserActionAt = performance.now();
+  if (Sentry.getActiveSpan()) return;
+  const trace = Sentry.startNewTrace(() => Sentry.getCurrentScope().getPropagationContext());
+  Sentry.getCurrentScope().setPropagationContext(trace);
+}
+
 /** Runs one Tauri command inside an `ipc` span and gives `run` the
  * `sentry-trace` header for it, so the Rust command root continues the
- * WebView trace. With no active WebView span, `run` gets no header and the
- * Rust command root starts its own trace. */
+ * WebView trace. With no active WebView span and no recent user action, `run`
+ * gets no header and the Rust command root starts its own trace. */
 export function withIpcSpan<T>(
   command: string,
   run: (headers: Record<string, string> | undefined) => Promise<T>,
 ): Promise<T> {
-  if (!enabled || !Sentry.getActiveSpan()) return run(undefined);
-  return Sentry.startSpan({ name: command, op: "ipc" }, (span) =>
+  const startedAt = performance.now();
+  const followsUserAction = startedAt - lastUserActionAt < USER_ACTION_MS;
+  if (!enabled || !(Sentry.getActiveSpan() || followsUserAction)) return run(undefined);
+  const result = Sentry.startSpan({ name: command, op: "ipc" }, (span) =>
     run({ "sentry-trace": Sentry.spanToTraceHeader(span) }),
   );
+  const addWaitToAction = () => {
+    const now = performance.now();
+    lastUserActionAt = Math.min(now, lastUserActionAt + now - startedAt);
+  };
+  if (followsUserAction) void result.then(addWaitToAction, addWaitToAction);
+  return result;
 }
 
 /** The handler for React's `onUncaughtError`, `onCaughtError`, and
