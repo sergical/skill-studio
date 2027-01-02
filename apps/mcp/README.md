@@ -50,9 +50,10 @@ agent writes; the privacy page lists what is scrubbed.
 
 The server also serves a usage skill, `skill-studio`, over the MCP
 [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview):
-the main jobs step by step, and how to read an answer. Claude Code lists it as
-`/skill-studio:skill-studio`. A client that does not support the extension
-sees the same file as the resource `skill://skill-studio/SKILL.md`.
+the main jobs step by step, and how to read an answer. A client that does not
+support the extension can read the same file as the resource
+`skill://skill-studio/SKILL.md`. [What each client uses](#what-each-client-uses)
+says who sees it.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
@@ -70,29 +71,63 @@ and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
 when the envelope has `status: "error"`.
 
+### What each client uses
+
+The server offers four things: 23 tools (24 with `send_feedback`), the server
+instructions, the usage skill and its file as a resource. It has no prompts.
+Measured on 2027-01-01 by running each client against this server and a fake
+local model that recorded every request:
+
+| Client              | Tools in the first request                                       | Instructions                                 | Usage skill                                       |
+| ------------------- | ---------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- |
+| Claude Code 2.1.358 | `overview` in full, the other names; `ToolSearch` loads the rest | all                                          | only in the sessions listed below                 |
+| Codex 0.180.0       | no tool names; the model finds them from its `exec` script       | the first 250 characters                     | never listed; readable as a resource              |
+| OpenCode 2.7.0      | no tool names; the model calls `search` in its `execute` script  | all                                          | listed from the second model request on, in `run` |
+| pi 1.12.0           | no tool names; the model calls `api` in its `codemode` script    | none at first; all when the model asks `api` | never listed; readable as a resource              |
+
+A Codex model that has no `exec` script gets all tools with their input schemas
+in the first request (about 33 KB).
+
+According to its docs, Claude Code asks for the skill only in an interactive
+session with a direct connection to Anthropic. The run above used `claude -p`,
+and it did not ask. `claude -p`, the Agent SDK, GitHub Actions and a custom
+`ANTHROPIC_BASE_URL` do not get it, and with a Team or Enterprise login it is
+off by default until 2027-01-21. See
+[where MCP skills are supported](https://code.claude.com/docs/en/mcp#where-mcp-skills-are-supported).
+
+Nothing in the instructions names the resource, so a model in Codex or pi finds
+the skill only if it lists resources by itself.
+
+Not measured: Cursor (its command line needs a login), Grok Build, VS Code and
+Claude Desktop.
+
+### What the model gets back
+
 The text block carries the same JSON, as the MCP spec recommends for
 clients that read only `content`. Each client gives its model a different
-part of the result. Measured on 2026-11-16 with a probe server whose two
-channels held different words, and for Gemini CLI read from its source
-(`packages/core/src/tools/mcp-tool.ts`). The two Codex 0.172 rows were added
-on 2026-12-01: direct calls from Codex's source
-(`codex-rs/protocol/src/models.rs`, `as_function_call_output_payload`), code
-mode from a probe server on 2026-12-01 whose two channels held different
-words: both words reached the model.
+part of the result. Claude Code 2.1.358, Codex 0.180.0, OpenCode 2.7.0 and pi 1.12.0
+were measured on 2027-01-01 as above. A version in brackets is from 2026-11-16,
+with a probe server whose two copies held different words. The Codex 0.172 row is from its source
+(`codex-rs/protocol/src/models.rs`, `as_function_call_output_payload`) and the
+Gemini CLI row from its source (`packages/core/src/tools/mcp-tool.ts`).
 
-| Client                             | Success: the model sees                               | Error: the model sees |
-| ---------------------------------- | ----------------------------------------------------- | --------------------- |
-| Claude Code 2.1.326                | `structured_content` only                             | text block only       |
-| Codex 0.169.0                      | the whole result, both channels                       | the whole result      |
-| Codex 0.172, direct tool call      | `structured_content` only                             | not measured          |
-| Codex 0.172, code mode (JS `exec`) | what the script prints; the script gets both channels | not measured          |
-| OpenCode 2.3.0                     | `structured_content` only                             | not measured          |
-| Gemini CLI (main)                  | text block only                                       | the whole result      |
+| Client                               | Success: the model sees                                                         | Error: the model sees                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Claude Code 2.1.358                  | one copy (2.1.326: `structured_content`)                                        | one copy, marked as an error (2.1.326: the text block) |
+| Codex 0.180.0, code mode (JS `exec`) | what the script prints; the script gets both channels                           | the same; the script does not throw                    |
+| Codex 0.172, direct tool call        | `structured_content` only                                                       | not measured                                           |
+| OpenCode 2.7.0                       | what the script returns; the script gets one copy (2.3.0: `structured_content`) | the script throws, with the JSON as text               |
+| pi 1.12.0                            | what the script returns; the script gets both channels                          | the same; the script does not throw                    |
+| Gemini CLI (main)                    | text block only                                                                 | the whole result                                       |
+
+An answer with `detail: "full"` can be 32 KB, so both copies are about 68 KB.
+When a Codex or pi script prints that whole result, the client cuts its middle
+out. `structuredContent` alone fits, and so does a default answer (4 KB).
 
 In code mode, Codex calls tools from a JavaScript `exec` script. The script
 gets the whole result, and when it prints the result, the model reads both
-copies. A direct call gives the model `structured_content` only. So Codex in
-code mode, like ChatGPT Apps, can read each answer twice, and Gemini CLI loses
+copies. A direct call gives the model `structured_content` only. So Codex and
+pi in code mode, like ChatGPT Apps, can read each answer twice, and Gemini CLI loses
 the data if the text block does not hold the JSON. Keep both copies. To make
 an agent read less, make the envelope smaller; do not shorten the text block
 or branch on the client name. The Cost check measures both: `model_bytes`
