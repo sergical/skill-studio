@@ -578,6 +578,13 @@ pub trait ScopeFs: Send + Sync {
         bytes: &[u8],
         mode: u32,
     ) -> std::io::Result<()>;
+    /// Sets the modification date of a file or folder. Undo gives a folder its
+    /// old dates back, because a file newer than its install counts as a local
+    /// edit. The default keeps no dates, for an in-memory fake.
+    fn fsops_set_modified(&self, path: &Path, modified: DateTime<Utc>) -> std::io::Result<()> {
+        let _ = (path, modified);
+        Ok(())
+    }
     /// Renames within one filesystem, confined by the caller's own
     /// [`crate::fsops::Root`] rather than a [`ScopedPath`].
     fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()>;
@@ -1000,6 +1007,16 @@ pub trait HistoryStore: Send {
         backup_dir: &str,
         relative: &str,
     ) -> Result<Vec<crate::fsops::StageFile>, CoreError>;
+    /// The date of each file and folder of a backed-up folder, a folder after
+    /// what is in it. The default has none, for a store that keeps no files.
+    fn backup_dates(
+        &self,
+        backup_dir: &str,
+        relative: &str,
+    ) -> Result<Vec<crate::events::BackupDate>, CoreError> {
+        let _ = (backup_dir, relative);
+        Ok(Vec::new())
+    }
     /// Expires completed backups under the write lease and resumes pending
     /// physical deletion. History rows remain with an explicit expiry marker.
     fn retain_backups(

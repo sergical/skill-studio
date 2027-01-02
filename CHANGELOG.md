@@ -110,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Undo of a manual or automatic setting also removes the empty `agents` folder that the setting made. The folder counted as a change to the skill, so Undo of an earlier update refused.
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
+- A skill you remove or update and then bring back with Undo keeps the dates of its files. The dates became new before, so some skills you never changed showed as edited: an update warned about local edits, and removing their pack left them out.
 - Undo of parking a repo's skill, and turning it on again, leaves nothing behind. A small `.origin` file stayed in `~/.agents/skills-parked/projects`.
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
 - Undo of an older dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.

@@ -6632,7 +6632,7 @@ fn remove_invocation_file(
 
 enum BackupContent {
     File(Vec<u8>),
-    Dir(Vec<fsops::StageFile>),
+    Dir(Vec<fsops::StageFile>, Vec<crate::events::BackupDate>),
 }
 
 enum RestorePlan {
@@ -6642,13 +6642,23 @@ enum RestorePlan {
 
 fn read_backup_content(
     store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
     backup_dir: &str,
     entry: &crate::events::BackupEntry,
 ) -> Result<BackupContent, CoreError> {
     if entry.is_dir {
-        store
-            .read_backup_files(backup_dir, &entry.relative)
-            .map(BackupContent::Dir)
+        let files = store.read_backup_files(backup_dir, &entry.relative)?;
+        // Undo of a fork installs the skill again, so its lock row is newer
+        // than the old dates: with those, an edit from before the fork would
+        // pass as not edited.
+        let installs_again =
+            (target.inverse.as_ref()).is_some_and(|inverse| inverse.get("fork_owner").is_some());
+        let dates = if installs_again {
+            Vec::new()
+        } else {
+            store.backup_dates(backup_dir, &entry.relative)?
+        };
+        Ok(BackupContent::Dir(files, dates))
     } else {
         store
             .read_backup_bytes(backup_dir, &entry.relative)
@@ -6669,7 +6679,7 @@ fn apply_backup_content(
             .fs
             .write_atomic(guard, scoped, bytes)
             .map_err(|error| CoreError::io(path, error)),
-        BackupContent::Dir(files) => restore_write_dir(rt, guard, path, files),
+        BackupContent::Dir(files, dates) => restore_write_dir_dated(rt, guard, path, files, dates),
     }
 }
 
@@ -6718,6 +6728,17 @@ pub(crate) fn restore_write_dir(
     path: &Path,
     files: &[fsops::StageFile],
 ) -> Result<(), CoreError> {
+    restore_write_dir_dated(rt, guard, path, files, &[])
+}
+
+/// [`restore_write_dir`] that gives the files and folders their old `dates`.
+fn restore_write_dir_dated(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    path: &Path,
+    files: &[fsops::StageFile],
+    dates: &[crate::events::BackupDate],
+) -> Result<(), CoreError> {
     let universal_root = path.parent().ok_or_else(|| {
         CoreError::new(ErrorCode::Io, "restore target has no parent directory").at(path)
     })?;
@@ -6745,6 +6766,20 @@ pub(crate) fn restore_write_dir(
 
     let staged = fsops::stage_files(&root, &plan, files)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
+    // A folder with no file in it is not in `files`. Its date can be the only
+    // sign that its file was deleted, so it comes back too, parents first.
+    for folder in dates.iter().rev().filter(|entry| entry.is_dir) {
+        let path = staged.path().join(&folder.relative);
+        if fs.symlink_metadata(&path).is_err() {
+            (root.writer().fsops_create_dir(&path)).map_err(|error| CoreError::io(&path, error))?;
+        }
+    }
+    for entry in dates {
+        // Best effort, as in the backup: the contents matter more.
+        let _ = root
+            .writer()
+            .fsops_set_modified(&staged.path().join(&entry.relative), entry.modified);
+    }
     // Same directory the doctor prune and check sweep, not a
     // restore-specific name - see `ops_update`'s module doc for the same
     // fix applied there.
@@ -7734,6 +7769,7 @@ fn restore_event_body(
                 })?;
             let copy_plan = RestorePlan::Restore(read_backup_content(
                 session.store.as_ref(),
+                &target,
                 backup_dir,
                 entry,
             )?);
@@ -7797,6 +7833,7 @@ fn restore_event_body(
             })?;
         Some(read_backup_content(
             session.store.as_ref(),
+            &target,
             backup_dir,
             entry,
         )?)
@@ -7838,8 +7875,9 @@ fn restore_event_body(
                 }
                 continue;
             }
-            let other_plan = read_backup_content(session.store.as_ref(), backup_dir, other)
-                .map(RestorePlan::Restore);
+            let other_plan =
+                read_backup_content(session.store.as_ref(), &target, backup_dir, other)
+                    .map(RestorePlan::Restore);
             match other_plan {
                 Ok(plan) => extra_plans.push((other.original.clone(), plan)),
                 Err(error) if secondary_post.iter().any(|(p, _)| p == &other.original) => {

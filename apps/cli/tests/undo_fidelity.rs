@@ -430,6 +430,48 @@ fn cli_update_restore_and_undo_restore_keep_the_owned_lock_row_or_erase_a_later_
     }
 }
 
+/// Kind 5, met in the app: a repo's `metadata.json` is in the lock row's hash
+/// but is never installed, so only the file dates say the copy is unedited.
+#[test]
+fn undo_of_remove_keeps_file_dates_or_an_untouched_skill_counts_as_edited() {
+    let home = tempfile::tempdir().unwrap();
+    let agents = home.path().join(".agents");
+    let skill = agents.join("skills/solo");
+    std::fs::create_dir_all(skill.join("rules")).unwrap();
+    std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: solo\ndescription: Test.\n---\nBody\n",
+    )
+    .unwrap();
+    std::fs::write(skill.join("rules/one.md"), "One\n").unwrap();
+    let installed = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+    for entry in ["SKILL.md", "rules/one.md", "rules", ""] {
+        let file = std::fs::File::open(skill.join(entry)).unwrap();
+        file.set_modified(installed).unwrap();
+    }
+    let at = chrono::DateTime::<chrono::Utc>::from(installed) + chrono::Duration::hours(1);
+    let lock = serde_json::json!({"version": 3, "skills": {"solo": {
+        "source": "acme/team", "sourceType": "github",
+        "sourceUrl": "https://github.com/acme/team.git", "skillPath": "skills/solo/SKILL.md",
+        "skillFolderHash": "1".repeat(40), "installedAt": at, "updatedAt": at,
+    }}});
+    std::fs::write(agents.join(".skill-lock.json"), lock.to_string()).unwrap();
+    let edited = || {
+        let pack = cli(home.path(), &["pack", "show", "acme/team"]);
+        assert_eq!(pack["status"], "ok", "{pack}");
+        pack["data"].to_string().contains("\"edited\":true")
+    };
+    assert!(!edited());
+    let removed = cli(home.path(), &["remove", "solo"]);
+    assert_eq!(removed["status"], "ok", "{removed}");
+    assert!(!skill.exists());
+    let undone = cli(home.path(), &["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert!(skill.join("rules/one.md").exists());
+    assert!(!edited());
+}
+
 #[test]
 fn cli_history_and_dotagents_remove_undo_restore_exact_saved_entries_or_erase_a_later_skill() {
     for later in [false, true] {
