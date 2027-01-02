@@ -303,13 +303,13 @@ export function SkillListSelectionBar({
             {removePlan.applicable.map((skill) => (
               <li key={skill.name}>
                 {skill.name}
-                {listedRemovals(skill, scope)
-                  .flatMap(({ preview }) => preview.managedDeployments)
-                  .map(({ id, path }) => (
+                {listedRemovals(skill, scope).flatMap(({ preview }) =>
+                  preview.managedDeployments.map(({ id, path }) => (
                     <span key={id} className="block break-all text-text-tertiary">
                       {homeRelativePath(path)}
                     </span>
-                  ))}
+                  )),
+                )}
               </li>
             ))}
           </ul>
