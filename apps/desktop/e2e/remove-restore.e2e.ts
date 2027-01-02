@@ -232,7 +232,7 @@ test("a removed skill shows in Activity, and Restore there puts it back on the S
   await removed.hover();
   await history.getByRole("button", { name: "Restore" }).click();
 
-  await expect(toasts(page).getByText("Restored")).toBeVisible();
+  await expect(toasts(page).getByText(/^Undone for/)).toBeVisible();
   await expect(history.getByRole("button", { name: "Restore" })).toHaveCount(0);
   await openSkillsPage(page, "Skills", SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(1);
@@ -277,7 +277,7 @@ test("Fork, and Fork and save, use the shared folder of a skill that Claude Code
   );
   await openSkillPage(page, "code-review");
   await page.getByRole("button", { name: "Fork", exact: true }).click();
-  await expect(toasts(page).getByText("Forked", { exact: true })).toBeVisible();
+  await expect(toasts(page).getByText("Forked code-review", { exact: true })).toBeVisible();
 
   // Claude Code's own list opens the skill at the link.
   await openSidebarPage(page, "Agents");
@@ -308,7 +308,7 @@ test("Un-fork in the skill page and restore the editable fork from Activity", as
   );
   await openSkillPage(page, "code-review");
   await page.getByRole("button", { name: "Un-fork", exact: true }).click();
-  await expect(toasts(page).getByText("Un-forked", { exact: true })).toBeVisible();
+  await expect(toasts(page).getByText("Un-forked code-review", { exact: true })).toBeVisible();
   await openSidebarPage(page, "Activity");
   const history = page.getByRole("region", { name: "History" });
   await history.getByText("Un-forked", { exact: true }).hover();

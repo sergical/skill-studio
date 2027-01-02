@@ -100,7 +100,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     } catch (error) {
       addToast({
         type: "error",
-        title: "Could not stop Update all",
+        title: "Couldn't stop Update all",
         message: error instanceof Error ? error.message : "Unknown error",
       });
     }
@@ -133,7 +133,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     if (edited instanceof EditCheckFailed) {
       addToast({
         type: "error",
-        title: "Could not check for local edits, so nothing was updated",
+        title: "Couldn't check for local edits, so nothing was updated",
         message: edited.reason,
       });
       return;

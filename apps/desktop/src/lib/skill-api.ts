@@ -1262,6 +1262,11 @@ export async function keptEditorSaves(): Promise<KeptSave[]> {
   return callCommand("kept_editor_saves");
 }
 
+/** Opens every kept file and the live file its save was meant for in the user's editor. */
+export async function openKeptEditorSaves(): Promise<void> {
+  return callCommand("open_kept_editor_saves");
+}
+
 /** A kept file that holds a save, and the live file the save was meant for. */
 export interface KeptSave {
   kept: string;

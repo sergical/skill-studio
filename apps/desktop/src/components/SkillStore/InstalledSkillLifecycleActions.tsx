@@ -119,7 +119,7 @@ function useSkillLifecycleMutations(
       .catch((error) => {
         addToast({
           type: "error",
-          title: "Remove failed",
+          title: "Couldn't remove",
           message: error instanceof Error ? error.message : "Unknown error",
         });
       })
@@ -161,7 +161,7 @@ function useSkillLifecycleMutations(
                     }
                   : {
                       type: "error",
-                      title: `Could not update ${skill.name}`,
+                      title: `Couldn't update ${skill.name}`,
                       message: error ?? "Update failed.",
                     },
               );
@@ -172,7 +172,7 @@ function useSkillLifecycleMutations(
       .catch((error) => {
         addToast({
           type: "error",
-          title: "Update failed",
+          title: "Couldn't update",
           message: error instanceof Error ? error.message : "Unknown error",
         });
       })

@@ -175,11 +175,14 @@ export interface Toast {
   id: string;
   type: "success" | "error" | "info" | "warning";
   title: string;
+  /** What happened and what to do next. A problem's long or raw text moves behind "Details". */
   message?: string;
+  /** Text that opens on the toast's "Details" button: paths, or what a tool wrote. */
+  details?: string;
   duration?: number;
   /** A secondary button - see `ToastContainer`. */
   action?: { label: string; onClick: () => void };
-  /** A second, quieter button beside `action`. */
+  /** A second button beside `action`. */
   cancel?: { label: string; onClick: () => void };
 }
 

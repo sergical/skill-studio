@@ -2432,7 +2432,12 @@ export function installMockTauri(
               d.destination === "universal" &&
               d.backing.kind === "canonical",
           );
-          if (folder?.id !== target.deployment_id) throw new Error("The selected copy changed");
+          if (folder?.id !== target.deployment_id || !skillItem)
+            throw new Error("The selected copy changed");
+          const forked: InstalledSkill = { ...skillItem, source_kind: "fork" };
+          const event = recordEvent("fork", name, true);
+          rememberInverse(event.id, skillItem, forked);
+          await updateSkill(name, () => forked);
           return {
             forked_at: new Date().toISOString(),
             origin_tool: "dotagents",
@@ -2723,6 +2728,8 @@ export function installMockTauri(
                 },
               ]
             : [];
+        case "open_kept_editor_saves":
+          return undefined;
 
         default:
           // eslint-disable-next-line no-console

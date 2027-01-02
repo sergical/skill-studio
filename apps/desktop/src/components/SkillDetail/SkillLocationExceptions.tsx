@@ -127,7 +127,7 @@ export function HomeProjectSwitches({
       (e) => e.agent === agent && e.project === project && !e.own_agents?.length,
     );
     if (by?.unread) {
-      reasons.add(`Could not read ${agentLabel} settings for this project.`);
+      reasons.add(`Couldn't read ${agentLabel} settings for this project.`);
       return [];
     }
     return [{ agent, agentLabel, target: row.lifecycleTarget, shared, on: by?.on ?? row.switchOn }];

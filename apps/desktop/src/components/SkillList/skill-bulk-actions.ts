@@ -487,7 +487,6 @@ export function bulkActionToast(
           deployments.some((at) => at.scope === "project" && isLiveCopy(at)),
         ).length
       : 0;
-  if (onInProject > 0) parts.push(`${onInProject} still on in a project`);
   const copies = result.copies;
   const showCopies =
     action.kind === "update" &&
@@ -508,6 +507,12 @@ export function bulkActionToast(
       ? skillCount(total)
       : `${changed} of ${skillCount(total)}`;
   const title = [`${pastTitle(action)} ${subject}`, ...parts].join(" · ");
+  const projectNote =
+    onInProject === 0
+      ? null
+      : onInProject === 1
+        ? "One of them also has a copy in a project, and that copy is still on."
+        : `${onInProject} of them also have a copy in a project, and those copies are still on.`;
   const conflictNote = [conflictedSkillsNote(result.conflicted ?? []), plan.reported?.message]
     .filter(Boolean)
     .join(" ");
@@ -515,7 +520,7 @@ export function bulkActionToast(
   if (result.failed.length === 0) {
     return conflictNote
       ? { type: "warning", title, message: conflictNote, ...handOver }
-      : { type: "success", title };
+      : { type: "success", title, message: projectNote ?? undefined };
   }
   const failureMessage = result.failed
     .map(({ skill, error }) => `${skill.name}: ${error}`)
@@ -523,7 +528,7 @@ export function bulkActionToast(
   return {
     type: changed > 0 || showCopies ? "warning" : "error",
     title,
-    message: conflictNote ? `${failureMessage}. ${conflictNote}` : failureMessage,
+    message: [failureMessage, conflictNote, projectNote].filter(Boolean).join(". "),
     ...handOver,
   };
 }

@@ -451,28 +451,21 @@ details[open] > summary:not([data-own-marker])::before {
   font-size: var(--text-small);
   transition: background-color 150ms var(--ease-out-quint);
 }
-/* The second choice is quieter, and beside the first, not across the toast from it. */
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button][data-cancel] {
-  border-color: transparent;
-  color: var(--color-text-secondary);
+/* Two buttons share one row in equal halves, whatever their labels. Sonner fills the second choice
+   and pushes it to the far edge; `data-sonner-theme` outranks that fill. */
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-button]:is([data-cancel], [data-cancel] + [data-button]) {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+  margin-inline: 0;
+  white-space: nowrap;
 }
-/* `data-sonner-theme` outranks Sonner's own dark fill for this button. */
 [data-sonner-toaster][data-sonner-theme]
   [data-sonner-toast][data-styled="true"]
   [data-button][data-cancel]:not(:hover) {
   background: transparent;
-}
-[data-sonner-toaster][data-sonner-theme]
-  [data-sonner-toast][data-styled="true"]
-  [data-button][data-cancel]:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text-primary);
-}
-[data-sonner-toaster]
-  [data-sonner-toast][data-styled="true"]
-  [data-button][data-cancel]
-  + [data-button] {
-  margin-left: 0;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover {
   background: var(--color-bg-hover);
@@ -491,9 +484,11 @@ details[open] > summary:not([data-own-marker])::before {
   outline: 2px solid var(--color-border-focus);
   outline-offset: 1px;
 }
-/* The close button sits in the corner of the toast, not on its edge. */
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:has([data-close-button]) {
-  padding-right: 44px;
+/* The close button sits in the corner of the toast, not on its edge, beside the title only. */
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]:has([data-close-button])
+  [data-title] {
+  padding-right: 32px;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] {
   top: 10px;

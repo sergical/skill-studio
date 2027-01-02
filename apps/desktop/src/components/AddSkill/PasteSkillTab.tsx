@@ -44,7 +44,7 @@ function useDraftCheck(draft: PastedSkillDraft) {
         const result = await checkPastedSkill(draft);
         if (!cancelled) setChecked({ draft, result, error: null });
       } catch (err) {
-        const error = err instanceof Error ? err.message : "Could not check this skill";
+        const error = err instanceof Error ? err.message : "Couldn't check this skill";
         if (!cancelled) setChecked({ draft, result: null, error });
       }
     };
@@ -93,7 +93,7 @@ export function PasteSkillTab({ skills, onCancel, onAdded }: PasteSkillTabProps)
       });
       onAdded(result.name);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Could not add this skill");
+      setSaveError(err instanceof Error ? err.message : "Couldn't add this skill");
     }
     // The catch takes every failure, so this runs after each save, as a `finally` would.
     setSaving(false);

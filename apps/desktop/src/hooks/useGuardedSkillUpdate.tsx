@@ -179,9 +179,9 @@ export function useGuardedSkillUpdate() {
       scopeTarget ? () => [scopeTarget] : undefined,
     ).catch(editCheckFailed);
     if (edited instanceof EditCheckFailed) {
-      const message = `Could not check ${skill.name} for local edits, so it was not updated. ${edited.reason}`;
+      const message = `Couldn't check ${skill.name} for local edits, so it was not updated. ${edited.reason}`;
       // A `scopeTarget` caller reports the outcome itself, as it does for the update.
-      if (!scopeTarget) addToast({ type: "error", title: "Update failed", message });
+      if (!scopeTarget) addToast({ type: "error", title: "Couldn't update", message });
       await options.onFinished?.({ success: false, error: message });
       return;
     }
@@ -220,10 +220,10 @@ export function useGuardedSkillUpdate() {
     });
   };
 
-  const overwrite = () => resolve("Update failed", (update) => update.overwrite());
+  const overwrite = () => resolve("Couldn't update", (update) => update.overwrite());
 
   const forkAndUpdate = () =>
-    resolve("Fork and update failed", async (update) => {
+    resolve("Couldn't fork and update", async (update) => {
       const { skill, scopeTarget, options, checkedFolders, approved } = update;
       const { pull, others, plugins } = await forkEditedAndUpdate(
         skill,
@@ -333,7 +333,7 @@ export function useGuardedSkillUpdate() {
       // directly inside a try/catch statement.
       let message = "Unknown error";
       if (error instanceof Error) message = error.message;
-      addToast({ type: "error", title: "Update failed", message });
+      addToast({ type: "error", title: "Couldn't update", message });
       settle(skill.name, false);
     }
     updating.current.delete(skill.name);

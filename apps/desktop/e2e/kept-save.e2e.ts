@@ -1,13 +1,15 @@
 // ============================================================================
 // kept-save - a crash kept an editor save in a file beside the skill folder.
-// The next start names that file and the file the save belongs in, once.
+// The next start says so once, opens both files, and lists their paths.
 // ============================================================================
 
 import { expect, test } from "@playwright/test";
 import { openApp } from "./app-harness";
 
-test("a save kept aside by a crash is named once when the app starts", async ({ page }) => {
+test("a save kept aside by a crash is announced once and both files open", async ({ page }) => {
   await openApp(page, "/?kept-save");
+  await expect(page.getByRole("button", { name: "Open both" })).toHaveCount(1);
+  await page.getByRole("button", { name: "Details" }).click();
   const kept = page.getByText("~/.agents/skills/.skill-studio-recovery-find-bugs-01JFX3", {
     exact: false,
   });

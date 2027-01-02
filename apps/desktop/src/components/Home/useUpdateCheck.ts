@@ -58,7 +58,7 @@ export function useUpdateCheck(
       : null;
   const workerError = task?.last_error ?? clickError;
   const accountError =
-    latest.gh_status !== "ok" ? (latest.message ?? "Could not check for updates") : null;
+    latest.gh_status !== "ok" ? (latest.message ?? "Couldn't check for updates") : null;
   const failure =
     accountError && workerError && !workerError.includes(accountError)
       ? [accountError, workerError].join("\n")
