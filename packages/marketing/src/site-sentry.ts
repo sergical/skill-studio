@@ -55,6 +55,9 @@ const MAX_EARLY_ERRORS = 20;
 // The cut runs to the end of the JSON string or to whitespace, never stops early.
 const URL_QUERY_OR_FRAGMENT_IN_JSON = /(\/(?:[^"\s?#\\]|\\.)*)[?#](?:[^"\s\\]|\\.)*/g;
 
+// Sentry works out a city from the connection for each of these that names no location.
+const ITEMS_WITH_USER = new Set<string>(["event", "transaction", "replay_event"]);
+
 export function siteSentryEnvironment({ branch, mode }: Pick<SiteSentryEnv, "branch" | "mode">) {
   if (branch === "") return mode;
   return branch === "main" ? "production" : "preview";
@@ -78,8 +81,11 @@ function scrubEnvelopeItem(item: SentryEnvelopeItem): SentryEnvelopeItem {
     // SAFETY: the header and payload keep the replay_recording shape; only the text and its byte length change.
     return [{ ...header, length }, recording] as SentryEnvelopeItem;
   }
-  // SAFETY: the payload is the SDK's own JSON; a string replace inside its values keeps the shape.
-  return [header, JSON.parse(withoutUrlQueries(JSON.stringify(payload)))] as SentryEnvelopeItem;
+  const scrubbed = JSON.parse(withoutUrlQueries(JSON.stringify(payload)));
+  if (ITEMS_WITH_USER.has(header.type ?? "")) scrubbed.user = { geo: {} };
+  // SAFETY: the payload is the SDK's own JSON; a string replace inside its values keeps the shape,
+  // and every kind in ITEMS_WITH_USER has an optional `user`.
+  return [header, scrubbed] as SentryEnvelopeItem;
 }
 
 // URLs can carry visitor data in the query or the fragment. The SDK's own filter keeps the
