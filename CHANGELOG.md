@@ -72,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - After Undo of an update, the app offers the update again at once. It waited for the next check, up to 6 hours later.
 - Undo of a Remove or a Park puts the lock file back exactly as it was, and also works when you added other skills before or after that one. Before, Undo of a dotagents skill could refuse, or move its entry, which showed up in `git diff`.
 - The agent filter on Skills also lists a skill whose link in that agent's folder is broken. It was left out, although its row names the agent.
+- On the Parked page a skill with a newer version offers Unpark, and its update once it is on again. Its row offered only Update, which failed for a parked skill.
 - Unpark brings back every parked copy of a skill, such as the shared one and the one in Claude Code's own folder, and one Undo parks them all again. The app brought back only the shared copy and said it was done; the CLI and MCP refused the name and asked which copy.
 - Turning off a skill that is already off succeeds and says so, as turning on does. `skill-studio turn-off` ended with an error before. A repeat needs no `--confirm` when Git tracks the settings file.
 - Remove in the app works for a skill that also has a parked copy left behind. It takes the live copy and leaves the parked one, as `skill-studio remove` does. Before, it was refused with "Copy scope drifted".
