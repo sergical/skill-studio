@@ -29,7 +29,7 @@ import { Button } from "@skill-studio/ui";
 import { ClippedTooltip } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
 import { agentDisplayName, formatRelativeTime, homeRelativePath } from "@skill-studio/lib";
-import type { SkillEvent } from "@skill-studio/lib";
+import type { SkillEvent, Toast } from "@skill-studio/lib";
 import { useWindowEvent } from "../../hooks/useWindowEvent";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
@@ -123,6 +123,16 @@ function restoreDescription(event: SkillEvent): string {
   }
 }
 
+/** What the notice says after a change in the history was undone. */
+function undoneToast(event: SkillEvent): Omit<Toast, "id"> {
+  const agent = event.harness ? agentDisplayName(event.harness) : null;
+  return {
+    type: "success",
+    title: event.skill ? `Undone for ${event.skill}` : "Undone",
+    message: `${event.skill ? "It is" : "All is"} as it was before “${eventLabel(event, agent)}”.`,
+  };
+}
+
 /** Owns the confirm-restore / force-restore-on-conflict flow for one event row. */
 function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
   const addToast = useAppStore((state) => state.addToast);
@@ -138,7 +148,7 @@ function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
       else if (agent_switch && event.skill) {
         const movedCopy = event.kind === "park" || event.kind === "unpark";
         addToast(undoneSwitchToast(event.skill, agent_switch, movedCopy));
-      } else addToast({ type: "success", title: "Restored", message: restoreDescription(event) });
+      } else addToast(undoneToast(event));
       onRestored();
       setIsRestoring(false);
     } catch (err) {
@@ -154,7 +164,7 @@ function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
           return;
         }
       } else {
-        addToast({ type: "error", title: "Restore failed", message });
+        addToast({ type: "error", title: "Couldn't restore", message });
       }
       setIsRestoring(false);
     }

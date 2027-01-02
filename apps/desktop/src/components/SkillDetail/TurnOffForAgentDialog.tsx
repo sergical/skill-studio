@@ -87,7 +87,7 @@ export function TurnOffForAgentDialog({
   const gitWarning = check?.settings_file
     ? check.project &&
       check.git_tracked !== false &&
-      `${check.git_tracked ? "Git tracks this file." : "Could not check whether Git tracks this file."} Sharing the change affects everyone using ${agentLabel} in this repo.`
+      `${check.git_tracked ? "Git tracks this file." : "Couldn't check whether Git tracks this file."} Sharing the change affects everyone using ${agentLabel} in this repo.`
     : check?.project && gitWarningText(check.git_tracked, "parking");
 
   return (

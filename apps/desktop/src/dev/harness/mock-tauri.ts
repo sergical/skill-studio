@@ -293,6 +293,8 @@ export function installMockTauri(
   interface EventInverse {
     /** The skill as it was, put back whole when the event removed it. */
     skill: InstalledSkill;
+    /** The event forked or un-forked the skill. */
+    changedFork: boolean;
     written: Set<string>;
     addedExceptions: Set<SkillException>;
     droppedExceptions: SkillException[];
@@ -317,6 +319,8 @@ export function installMockTauri(
     const was = new Set(before.deployments);
     inverses.set(eventId, {
       skill: before,
+      changedFork:
+        after !== null && (after.source_kind === "fork") !== (before.source_kind === "fork"),
       written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
       addedExceptions: new Set(added(before.exceptions, after?.exceptions)),
       droppedExceptions: added(after?.exceptions, before.exceptions),
@@ -332,8 +336,8 @@ export function installMockTauri(
 
   /** `item` with `inverse` applied: what the event wrote goes, what it took away comes back. */
   function applyInverse(item: InstalledSkill, inverse: EventInverse): InstalledSkill {
-    if (inverse.skill.source_kind === "fork" && item.source_kind !== "fork") {
-      item = { ...item, source_kind: "fork", fork: inverse.skill.fork };
+    if (inverse.changedFork) {
+      item = { ...item, source_kind: inverse.skill.source_kind, fork: inverse.skill.fork };
     }
     const deployments = [
       ...item.deployments.filter((d) => !inverse.written.has(d.id)),
@@ -2432,7 +2436,12 @@ export function installMockTauri(
               d.destination === "universal" &&
               d.backing.kind === "canonical",
           );
-          if (folder?.id !== target.deployment_id) throw new Error("The selected copy changed");
+          if (folder?.id !== target.deployment_id || !skillItem)
+            throw new Error("The selected copy changed");
+          const forked: InstalledSkill = { ...skillItem, source_kind: "fork" };
+          const event = recordEvent("fork", name, true);
+          rememberInverse(event.id, skillItem, forked);
+          await updateSkill(name, () => forked);
           return {
             forked_at: new Date().toISOString(),
             origin_tool: "dotagents",
@@ -2723,6 +2732,8 @@ export function installMockTauri(
                 },
               ]
             : [];
+        case "open_kept_editor_saves":
+          return undefined;
 
         default:
           // eslint-disable-next-line no-console

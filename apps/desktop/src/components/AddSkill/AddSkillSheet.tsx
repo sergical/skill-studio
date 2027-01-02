@@ -372,7 +372,7 @@ async function loadGithubListing(
       state: {
         status: "error",
         listing: null,
-        error: err instanceof Error ? err.message : "Could not reach GitHub",
+        error: err instanceof Error ? err.message : "Couldn't reach GitHub",
         refused: err instanceof SkillCommandError && err.code === "reported_source",
       },
     });
@@ -477,7 +477,7 @@ function GithubSkillPicker({
       <div className="flex flex-col gap-2">
         <span className={SECTION_LABEL_CLASS}>Skills</span>
         <p className="m-0 flex min-h-9 items-center gap-2 text-caption text-error" role="alert">
-          {state.error ?? "Could not list this repo's skills"}
+          {state.error ?? "Couldn't list this repo's skills"}
           {!state.refused && (
             <Button variant="link" className="h-auto p-0 text-caption" onClick={state.retry}>
               Retry
@@ -829,7 +829,7 @@ function useAddSkillSubmit(input: {
       } catch (error) {
         addToast({
           type: "error",
-          title: "Could not decline repository trust",
+          title: "Couldn't decline repository trust",
           message: error instanceof Error ? error.message : "Unknown error",
         });
       }
@@ -845,7 +845,7 @@ function useAddSkillSubmit(input: {
     } catch (error) {
       dispatch({
         type: "submit_error",
-        error: error instanceof Error ? error.message : "Could not cancel",
+        error: error instanceof Error ? error.message : "Couldn't cancel",
       });
     }
   };
@@ -874,7 +874,7 @@ function useAddSkillSubmit(input: {
       operationIdRef.current = operationId;
       dispatch({
         type: "submit_error",
-        error: error instanceof Error ? error.message : "Trust confirmation failed",
+        error: error instanceof Error ? error.message : "Couldn't confirm trust",
       });
     }
     setTrustBusy(false);

@@ -1203,15 +1203,52 @@ pub async fn kept_editor_saves(
     trace: crate::timing_log::IpcTrace,
     app: tauri::AppHandle,
 ) -> Result<Vec<skill_studio_core::ops_recovery::KeptSave>, String> {
-    crate::timing_log::time_command_after_recovery_attempt(&app, trace, "kept_editor_saves", || {
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
-        let rt = super::core_runtime::build_runtime_write_at_with_search_dirs(
-            &home,
-            &super::core_runtime::data_root(),
-            Vec::new(),
-        )?;
-        Ok(skill_studio_core::ops_recovery::kept_editor_saves(&rt)?)
-    })
+    crate::timing_log::time_command_after_recovery_attempt(
+        &app,
+        trace,
+        "kept_editor_saves",
+        read_kept_editor_saves,
+    )
+    .await
+}
+
+fn read_kept_editor_saves(
+) -> Result<Vec<skill_studio_core::ops_recovery::KeptSave>, crate::timing_log::CommandError> {
+    let home = dirs::home_dir().ok_or("Could not find home directory")?;
+    let rt = super::core_runtime::build_runtime_write_at_with_search_dirs(
+        &home,
+        &super::core_runtime::data_root(),
+        Vec::new(),
+    )?;
+    Ok(skill_studio_core::ops_recovery::kept_editor_saves(&rt)?)
+}
+
+/// Opens each kept save beside the live file it was meant for, in the user's
+/// editor. It reads the pairs again and takes no path, so the webview cannot
+/// name a file to open.
+#[tauri::command]
+pub async fn open_kept_editor_saves(
+    trace: crate::timing_log::IpcTrace,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    // As the read above: a kept save can be why recovery does not finish, and the files open anyway.
+    crate::timing_log::time_command_after_recovery_attempt(
+        &app,
+        trace,
+        "open_kept_editor_saves",
+        || {
+            let paths: Vec<std::path::PathBuf> = read_kept_editor_saves()?
+                .into_iter()
+                .flat_map(|save| [save.kept, save.original])
+                .filter(|path| path.exists())
+                .collect();
+            if paths.is_empty() {
+                return Err("No save is kept aside any more.".to_string().into());
+            }
+            let home = dirs::home_dir().ok_or("Could not find home directory")?;
+            Ok(super::skill_editor::open_paths_in_editor(&home, &paths)?)
+        },
+    )
     .await
 }
 

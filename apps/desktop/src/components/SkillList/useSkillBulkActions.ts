@@ -179,7 +179,7 @@ export function useSkillBulkActions(
         setRunning(null);
         addToast({
           type: "error",
-          title: "Could not check for local edits, so nothing was updated",
+          title: "Couldn't check for local edits, so nothing was updated",
           message: edited.reason,
         });
         return;

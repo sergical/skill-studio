@@ -10,6 +10,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { ask } from "../../lib/confirm-dialog";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
+import { addProgressToast } from "../../lib/toast";
 import {
   forkSource,
   isLiveCopy,
@@ -29,6 +30,7 @@ import type {
   InstalledSkill,
   LifecycleTarget,
   ParkCheck,
+  SkillEvent,
   SkillSnapshot,
   Toast,
 } from "@skill-studio/lib";
@@ -311,6 +313,40 @@ export function runParkAction(
   );
 }
 
+const isForkEvent = (event: SkillEvent) => event.kind === "fork";
+const isUnforkEvent = (event: SkillEvent) => event.kind === "install" && event.method === "unfork";
+
+/**
+ * The Undo button for a change that just ran on `name`. Fork and un-fork answer without the id of
+ * the change, so this takes the newest one in the history, if it is of the right kind. No button
+ * when the history can't be read or says the change can't be undone: Activity still lists it.
+ */
+async function undoLastChange(
+  name: string,
+  isThisChange: (event: SkillEvent) => boolean,
+): Promise<Toast["action"]> {
+  const { listSkillEvents, restoreSkillEvent } = useAppStore.getState();
+  const [event] = await listSkillEvents(1, name).then(
+    (history) => history.events,
+    () => [],
+  );
+  if (!event || !isThisChange(event) || !event.restorable) return undefined;
+  const undo = () => {
+    // Undo of a fork reads the source first, which can take half a minute.
+    const finish = addProgressToast(`Undoing for ${name}…`);
+    return restoreSkillEvent(event.id, false).then(
+      () => finish({ type: "success", title: `Undone for ${name}` }),
+      (err) =>
+        finish({
+          type: "error",
+          title: `Couldn't undo for ${name}`,
+          message: invokeErrorMessage(err),
+        }),
+    );
+  };
+  return { label: "Undo", onClick: () => void undo() };
+}
+
 export interface SkillPageAction {
   label: string;
   run: () => void;
@@ -428,9 +464,14 @@ export function useSkillPageActions(
 
   const doFork = () => {
     if (!forkDeployment) return;
-    return runAction(addToast, setIsForking, "Fork failed", async () => {
+    return runAction(addToast, setIsForking, "Couldn't fork", async () => {
       await forkSkill(lifecycleTargetForDeployment(forkDeployment));
-      addToast({ type: "success", title: "Forked", message: `${skill.name} is now yours to edit` });
+      addToast({
+        type: "success",
+        title: `Forked ${skill.name}`,
+        message: "It is now yours to edit.",
+        action: await undoLastChange(skill.name, isForkEvent),
+      });
     });
   };
 
@@ -447,14 +488,13 @@ export function useSkillPageActions(
       },
     );
     if (!confirmed) return;
-    await runAction(addToast, setIsUnforking, "Un-fork failed", async () => {
+    await runAction(addToast, setIsUnforking, "Couldn't un-fork", async () => {
       await unforkSkill(lifecycleTargetForPark(skill));
       addToast({
         type: "success",
-        title: "Un-forked",
-        message: linked
-          ? `${skill.name} no longer follows ${origin}.`
-          : `${skill.name} is reinstalled from ${origin}. Restore in Activity brings back your edits.`,
+        title: `Un-forked ${skill.name}`,
+        message: linked ? `It no longer follows ${origin}.` : `It is reinstalled from ${origin}.`,
+        action: await undoLastChange(skill.name, isUnforkEvent),
       });
     });
   };
@@ -463,10 +503,10 @@ export function useSkillPageActions(
     updatePlugin(target.plugin_id, "Claude Code", target.scope, target.project_path);
 
   const doPullUpstream = () =>
-    runAction(addToast, setIsPulling, "Pull upstream failed", () => guard.pullLatest(skill));
+    runAction(addToast, setIsPulling, "Couldn't pull upstream", () => guard.pullLatest(skill));
 
   const doUpdate = () =>
-    runAction(addToast, setIsUpdating, "Update failed", () =>
+    runAction(addToast, setIsUpdating, "Couldn't update", () =>
       runHeaderUpdate(skill, guard, addToast, updatePluginInstall),
     );
 

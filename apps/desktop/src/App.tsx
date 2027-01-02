@@ -6,7 +6,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { TooltipProvider } from "@skill-studio/ui";
-import { Toaster } from "sonner";
 import { AddSkillSheet } from "./components/AddSkill/AddSkillSheet";
 import { FirstRunGate } from "./components/FirstRun/FirstRunScreen";
 import { CommandPalette } from "./components/CommandPalette/CommandPalette";
@@ -21,6 +20,7 @@ import { SkillsView } from "./components/SkillList/SkillsView";
 import { PacksView } from "./components/Packs/PacksView";
 import { PluginSkillsView } from "./components/SkillList/PluginSkillsView";
 import { SkillPage } from "./components/SkillDetail/SkillPage";
+import { Notices } from "./components/ui/Notices";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
 import { useKeptEditorSavesNotice } from "./hooks/useKeptEditorSavesNotice";
 import { useUsageCounts } from "./hooks/useUsageCounts";
@@ -327,23 +327,7 @@ function App() {
 
         <AddSkillSheet skills={snapshot?.skills ?? []} />
         <CommandPalette snapshot={snapshot} requestRescan={requestRescan} />
-        <Toaster
-          // In the sidebar's empty space: over the page, a toast takes the click meant for the
-          // switch under it.
-          position="bottom-left"
-          offset={{ left: 8, bottom: 40 }}
-          theme={resolvedTheme}
-          toastOptions={{
-            style: {
-              background: "var(--color-bg-elevated)",
-              borderColor: "var(--color-border)",
-              color: "var(--color-text-primary)",
-            },
-            classNames: {
-              description: "select-text !text-text-secondary",
-            },
-          }}
-        />
+        <Notices theme={resolvedTheme} />
       </div>
     </TooltipProvider>
   );

@@ -222,7 +222,7 @@ export async function pullForkAndUpdatePlugins(
     } catch (error) {
       addToast({
         type: "error",
-        title: "Pull upstream failed",
+        title: "Couldn't pull upstream",
         message: error instanceof Error ? error.message : "Unknown error",
       });
     }
@@ -1194,7 +1194,7 @@ export function skillUpdateToast(
     return { type: "success", title: `Updated ${skillName}` };
   }
   if (summary.succeeded === 0) {
-    return { type: "error", title: `Could not update ${skillName}`, message: failureMessage };
+    return { type: "error", title: `Couldn't update ${skillName}`, message: failureMessage };
   }
   return {
     type: "warning",

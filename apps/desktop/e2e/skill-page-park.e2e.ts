@@ -36,7 +36,7 @@ test("Park for every agent turns every copy off and Restore in Activity turns th
   await parked.hover();
   await history.getByRole("button", { name: "Restore" }).click();
 
-  await expect(toasts(page).getByText("Restored")).toBeVisible();
+  await expect(toasts(page).getByText(/^Undone for/)).toBeVisible();
   await openSkillsPage(page, "Skills", SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(1);
   await openSkillPage(page, SKILL);

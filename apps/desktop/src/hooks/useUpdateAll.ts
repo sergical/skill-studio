@@ -26,7 +26,7 @@ import {
 } from "../lib/skill-lifecycle-target";
 import { useAppStore } from "../store/appStore";
 import { startUpdateAll, stopUpdateAll, useActiveUpdateAll } from "./skillBatchUpdates";
-import { updateAllFailureMessage, updateAllTitle } from "./update-all";
+import { updateAllFailure, updateAllTitle } from "./update-all";
 
 /** `updates` are the skills that still have an update: what Update all runs on. */
 export function useUpdateAll(updates: readonly InstalledSkill[]) {
@@ -73,21 +73,25 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     settleSkills([...updated], "Updated");
     releaseSkills(names.filter((name) => !updated.has(name)));
     const conflictNote = conflictedSkillsNote(tally.conflicted ?? []);
+    const failure = updateAllFailure(tally);
+    const notes = (failed: string | undefined) =>
+      [
+        failed,
+        conflictNote,
+        skippedNames.size > 0 ? `Skipped ${[...skippedNames].join(", ")}` : null,
+        reported.message,
+      ]
+        .filter(Boolean)
+        .join(". ") || undefined;
     addToast({
       type:
         reported.message || tally.failures > 0 || conflictNote || tally.stopped
           ? "warning"
           : "success",
       title: updateAllTitle(tally),
-      message:
-        [
-          updateAllFailureMessage(tally),
-          conflictNote,
-          skippedNames.size > 0 ? `Skipped ${[...skippedNames].join(", ")}` : null,
-          reported.message,
-        ]
-          .filter(Boolean)
-          .join(". ") || undefined,
+      ...(failure
+        ? { message: notes(failure.summary), details: notes(failure.reasons) }
+        : { message: notes(undefined) }),
       ...forkConflictHandOver(tally.conflicted),
     });
     const dotfiles = dotfilesToast(tally.dotfiles);
@@ -100,7 +104,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     } catch (error) {
       addToast({
         type: "error",
-        title: "Could not stop Update all",
+        title: "Couldn't stop Update all",
         message: error instanceof Error ? error.message : "Unknown error",
       });
     }
@@ -133,7 +137,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     if (edited instanceof EditCheckFailed) {
       addToast({
         type: "error",
-        title: "Could not check for local edits, so nothing was updated",
+        title: "Couldn't check for local edits, so nothing was updated",
         message: edited.reason,
       });
       return;

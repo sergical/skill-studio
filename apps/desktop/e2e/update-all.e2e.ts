@@ -393,6 +393,7 @@ test("Update all reports each copy and the reason when one of two owners fails",
   await grid(page).getByRole("button", { name: "Update all" }).click();
   const notice = page.getByRole("region", { name: /Notifications/ });
   await expect(notice).toContainText("2 of 3 copies");
+  await notice.getByRole("button", { name: "Details" }).click();
   await expect(notice).toContainText(projectCopy.path);
   await expect(notice).toContainText(manifest);
   await expect(notice).toContainText("missing comma between array elements");

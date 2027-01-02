@@ -80,7 +80,7 @@ export function useStoreTrustStep({
     } catch (error) {
       addToast({
         type: "error",
-        title: "Could not decline repository trust",
+        title: "Couldn't decline repository trust",
         message: error instanceof Error ? error.message : "Unknown error",
       });
     }
@@ -114,7 +114,7 @@ export function useStoreTrustStep({
       onInstallPaused();
       onInstallComplete({
         success: false,
-        error: error instanceof Error ? error.message : "Trust confirmation failed",
+        error: error instanceof Error ? error.message : "Couldn't confirm trust",
         skillName,
       });
     }
