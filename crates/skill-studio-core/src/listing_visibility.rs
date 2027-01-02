@@ -1632,10 +1632,7 @@ fn codex_skill(skill: ListedSkill, name: String, folder: &Path) -> CodexSkill {
                 scanned: true,
                 observed_description_chars: None,
                 invocation_mismatch: skill.claude_manual.then(|| {
-                    format!(
-                        "Manual-only in Claude Code (disable-model-invocation), but Codex lists it: Codex reads only policy.allow_implicit_invocation in agents/openai.yaml. Run `skill-studio invocation {} --manual` to set both.",
-                        skill.name
-                    )
+                    "Manual-only in Claude Code (disable-model-invocation), but Codex lists it: Codex reads only policy.allow_implicit_invocation in agents/openai.yaml. Set its invocation to Manual in Skill Studio to change both.".to_string()
                 }),
             },
             name,

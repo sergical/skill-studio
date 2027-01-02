@@ -1240,10 +1240,7 @@ fn undo_link(
     } else if let Some(expected) = inverse["post_fingerprint"].as_str() {
         if live != expected && !force && !(conversion && mirrors_shared_folder(fs, &link, target)?)
         {
-            return Err(CoreError::restore_conflict(
-                "the link changed since this change; pass force to restore anyway",
-            )
-            .at(&link));
+            return Err(CoreError::changed_since("the link changed since this change").at(&link));
         }
     }
     let recreate = inverse["op"] == "recreate_symlink";

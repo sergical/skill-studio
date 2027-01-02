@@ -881,8 +881,9 @@ fn prepare(
             }
             if now != expected && !force {
                 return Err(CoreError::restore_conflict(
-                    "This dotagents entry changed since the update. Use force to restore it.",
+                    "This dotagents entry changed since the update.",
                 )
+                .with_command_hint(&" Use force to restore it.")
                 .at(&entry.path));
             }
             let write = Replacement::new(&entry.path, &text, range, &entry.previous.text);

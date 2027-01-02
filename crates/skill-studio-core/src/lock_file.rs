@@ -336,10 +336,7 @@ impl LockRowUndo {
     }
 
     fn row_changed(&self) -> CoreError {
-        CoreError::restore_conflict(
-            "the skill's lock row changed since this event; pass force to restore anyway",
-        )
-        .at(&self.path)
+        CoreError::changed_since("the skill's lock row changed since this event").at(&self.path)
     }
 
     /// Compare all the rows against the same bytes and replace the file once.
