@@ -299,6 +299,12 @@ Before you write code for an issue:
    thread, or when the owner said to hold.
    A `show` PR says in its description what the rule matched: an updated
    package, a changed workflow or script.
+   A PR that changes a screen (anything under `apps/desktop/src` that a user
+   sees) is not ready for review until its author has rendered the whole screen
+   with the `verify-screen-states` skill, for `five-agents-450` and for the
+   setups its content depends on, at the three sizes, and opened every picture.
+   The PR description shows the whole screen at `five-agents-450`, before and
+   after. A picture of only the changed piece is not enough.
 4. Get a review from a model of another provider and post it with
    `scripts/gate/gate review-status` (see `scripts/gate/README.md`). Each push
    needs a new review. Ask the reviewer this question word for word, and copy
@@ -309,12 +315,24 @@ Before you write code for an issue:
    PR description says what got weaker. Before you post a passing review, run
    `scripts/gate/gate risk --json` on the current head again: if step 3 now
    says off, turn auto-merge off first.
+   The reviewer of a PR that changes a screen also opens the pictures from 3 and
+   answers these questions as a user, not as a tester. The code answers what a
+   picture cannot show. A "no" is a `should` finding.
+   - Do the numbers on the screen agree with each other and with the list under
+     them?
+   - Does every label mean something to a person who does not know how the app
+     is built?
+   - Is there one way to each place and one behavior for each action?
+   - Is there a sign of work while something loads or changes?
+   - Does it hold at 900×600 and with 450 skills?
+
    A PR that changes only prose for people (Markdown under `docs/`, a
    `README.md`, `CHANGELOG.md`) gets no review: run
    `scripts/gate/gate docs-only` after each push. It refuses any other file,
    also Markdown that agents act on (`AGENTS.md`, `CLAUDE.md`,
    `CONTRIBUTING.md`, skill files, prompts, the gate README), which gets a
    review like code.
+
 5. Watch the PR via `babysit-pr` (`watch_pull_request`). GitHub merges `--auto`
    PRs when required checks pass; if handing off unmerged, always call
    `unwatch_pull_request` once real CI is green.
@@ -351,7 +369,7 @@ Before you write code for an issue:
    a new outside package, the merge rules and the server's settings, and the
    review adds it for a weaker check. Add it yourself (`gh pr edit --add-label told:owner`) when
    the PR changes what users see or do, and put the before and after
-   screenshot in the description.
+   screenshot in the description (for a screen, the pictures from 3).
 
    **The owner reads the list at the release, and it needs no reply.** The
    release question carries what merged without them since the last release:
@@ -360,6 +378,10 @@ Before you write code for an issue:
    weakened, rule changes, and what users see differently, and after it every
    open issue that says a user's file can be lost. What the owner dislikes
    becomes a task before the release.
+
+   **Pass counts do not make a build ready.** Before the thread that runs a
+   release tells the owner that a build is ready to try, it opens the pictures
+   of every screen at `five-agents-450` itself.
 
    **Ask once, and only for the five.**
    - Do not ask "can I merge", "can I start", "can I go on", "one more review

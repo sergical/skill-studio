@@ -26,6 +26,9 @@ E2E_PORT=1452 SCREEN_STATES=/tmp/screen-states \
 ```
 
 - With no other setting it renders Home.
+- Always render `five-agents-450`, also when you pick personas with
+  `-g "five-agents-450|no-history"`: it is the shape of the owner's own Mac, and
+  smaller setups hide what breaks with many skills and sessions.
 - `SCREEN_STATES_NAV` reaches another screen: comma-separated names of links,
   buttons or tabs clicked in order after Home loads, matched from the start of
   the name, so `Skills` matches the sidebar's "Skills 34". Examples:
@@ -37,7 +40,9 @@ E2E_PORT=1452 SCREEN_STATES=/tmp/screen-states \
   `shots-skill-detail/` and `index-skill-detail.html`) and
   `e2e/screen-states-packs.e2e.ts` (opens the plan and export dialogs, writes
   `shots-packs/` and `index-packs.html`). Each suite has its own image folder,
-  so all three can share one `SCREEN_STATES` folder.
+  so all three can share one `SCREEN_STATES` folder. The Packs
+  suite does not open `five-agents-450`, so for Packs also run the shared
+  render with `SCREEN_STATES_NAV=Packs`.
 - Agents running e2e side by side pass their own `--output` folder, or their
   runs delete each other's trace files in `test-results/`.
 - Sizes: `min` 900×600 (the window's minimum in `tauri.conf.json`), `default`

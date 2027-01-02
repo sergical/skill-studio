@@ -7,7 +7,23 @@
 // ============================================================================
 
 import { collectDashboardIssues } from "@skill-studio/lib";
-import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
+import type {
+  BackgroundStatus,
+  InstalledSkill,
+  SessionActionReport,
+  SkillCompare,
+  SkillEvent,
+  SkillSessionsReport,
+  SkillSnapshot,
+} from "@skill-studio/lib";
+import {
+  LARGE_ESTATE_STATUS,
+  largeEstate,
+  largeEstateActions,
+  largeEstateCompare,
+  largeEstateEvents,
+  largeEstateSessions,
+} from "./large-estate";
 import { scannerOwnerId, withScannerIdentity } from "./scanned-deployment";
 import { scannedSkillHealth } from "./scanned-health";
 import { buildHarnessSnapshot } from "./skill-fixture";
@@ -21,6 +37,17 @@ export interface Persona {
   /** Words the first line of Home's prompt should contain, or null when nothing needs the user. */
   expectTop: string | null;
   build: () => SkillSnapshot;
+  /** Starts as someone who turned telemetry on before it included usage counts. */
+  usageNotice?: boolean;
+  /** What the background workers did before the app opened, such as an unfinished update check. */
+  backgroundStatus?: BackgroundStatus;
+  /** Activity's changes, newest first. */
+  history?: (snapshot: SkillSnapshot) => SkillEvent[];
+  /** The newest `limit` sessions of each agent, in place of the three the mock has. */
+  sessions?: (snapshot: SkillSnapshot, limit: number) => SkillSessionsReport;
+  sessionActions?: (snapshot: SkillSnapshot, harness: string, limit: number) => SessionActionReport;
+  /** The comparison's answer for the unused skills. */
+  compareUnused?: (unused: string[], used: string[]) => Map<string, SkillCompare>;
 }
 
 const ALL = ["claude-code", "codex", "opencode", "pi", "grok-build"];
@@ -468,6 +495,19 @@ export const PERSONAS = {
         6,
         { agents: ["claude-code", "codex", "opencode", "pi", "grok-build"], span: 14 },
       ),
+  },
+  "five-agents-450": {
+    label: "450 skills, five agents, hundreds of worktree sessions",
+    agents: ALL,
+    claudeFraction: 0.02,
+    expectTop: "broken",
+    usageNotice: true,
+    backgroundStatus: LARGE_ESTATE_STATUS,
+    history: largeEstateEvents,
+    sessions: largeEstateSessions,
+    sessionActions: largeEstateActions,
+    compareUnused: largeEstateCompare,
+    build: () => largeEstate(outdated),
   },
   comeback: {
     label: "A quiet week, then a busy one",
