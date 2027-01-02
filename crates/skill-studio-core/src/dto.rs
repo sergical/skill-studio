@@ -359,6 +359,26 @@ impl InstalledSkillDto {
             .collect()
     }
 
+    /// Why [`Self::remove_candidates`] is empty: what stands in the way of the
+    /// first copy.
+    pub fn remove_refusal(&self) -> crate::error::CoreError {
+        let code = crate::error::ErrorCode::InvalidRequest;
+        let refused = self
+            .deployments
+            .iter()
+            .find_map(|copy| crate::ops_remove::check_removable(copy).err());
+        match refused {
+            Some(mut refused) => {
+                refused.code = code;
+                refused
+            }
+            None => {
+                let message = format!("{} has no folder to remove.", self.name.0);
+                crate::error::CoreError::new(code, message)
+            }
+        }
+    }
+
     /// Live folders eligible for Park. When requested, a name with no live
     /// candidate can resolve to its parked copy so a retry can acknowledge it.
     pub fn park_candidates(&self, include_already_parked: bool) -> Vec<&DeploymentDto> {

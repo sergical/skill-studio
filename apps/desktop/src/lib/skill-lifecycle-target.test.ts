@@ -12,7 +12,7 @@ import {
   skillDeploymentRemovalAvailability,
   skillParkVerb,
   skillLifecycleScopeSelection,
-  skillMutableLifecycleScopes,
+  skillRemovableScopes,
   skillRemovalAvailability,
   skillRemovalChoices,
   skillRemovalEmptiesSkill,
@@ -228,7 +228,6 @@ describe("lifecycleTargetForSkill", () => {
       projectPath: null,
     });
     expect(availability.available).toBe(false);
-    if (!availability.available) expect(availability.reason).toContain("Reveal in Finder");
   });
 
   it("selects the only mutable installed scope", () => {
@@ -271,7 +270,7 @@ describe("lifecycleTargetForSkill", () => {
       "name" | "deployments" | "source_kind" | "update_owner_ids" | "update_owners"
     >;
 
-    expect(skillMutableLifecycleScopes(skill)).toEqual([
+    expect(skillRemovableScopes(skill)).toEqual([
       { skillName: "next", scope: "global", projectPath: null },
       { skillName: "next", scope: "project", projectPath: "/work/a" },
       { skillName: "next", scope: "project", projectPath: "/work/b" },
@@ -436,7 +435,7 @@ describe("skillRemovalChoices global target", () => {
     });
   });
 
-  it("rejects project-only, plugin, parked, manual, ambiguous, and lock-only records", () => {
+  it("rejects project-only, plugin, parked, ambiguous, and lock-only records", () => {
     const projectOnly = deployment("project", "owner:v1/project/%2Frepo/x", "/repo");
     const plugin = {
       ...deployment("plugin"),
@@ -448,11 +447,6 @@ describe("skillRemovalChoices global target", () => {
       ...deployment("parked", "owner:v1/global/x"),
       scope: "parked" as const,
     };
-    const manual = {
-      ...deployment("manual"),
-      owner_kind: "manual" as const,
-      mutability: "read-only" as const,
-    };
     const ambiguous = {
       ...deployment("ambiguous"),
       owner_kind: "ambiguous" as const,
@@ -462,7 +456,6 @@ describe("skillRemovalChoices global target", () => {
     expect(globalRemovalTarget(skill([projectOnly]))).toBeNull();
     expect(globalRemovalTarget(skill([plugin], "plugin"))).toBeNull();
     expect(globalRemovalTarget(skill([parked]))).toBeNull();
-    expect(globalRemovalTarget(skill([manual], "manual"))).toBeNull();
     expect(globalRemovalTarget(skill([ambiguous], "dotagents"))).toBeNull();
     expect(globalRemovalTarget(skill([]))).toBeNull();
   });

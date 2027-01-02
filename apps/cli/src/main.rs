@@ -3428,6 +3428,7 @@ fn resolve_copies(
         }
     }
     match matches.as_slice() {
+        [] if matches!(kind, TargetKind::Remove) => Err(skill.remove_refusal()),
         [] => Err(skill_studio_core::CoreError::new(
             skill_studio_core::ErrorCode::InvalidRequest,
             format!("{name} has no copy that can be {}.", kind.past_tense()),

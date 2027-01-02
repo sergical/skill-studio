@@ -1716,7 +1716,7 @@ fn check_folder_move(
         }
     } else {
         let skill = super::resolve_skill(&session.fresh, &copy.id)?;
-        let links = super::park_links(fs, skill, copy);
+        let links = super::links_into(fs, skill, copy);
         let recorded = super::park_row_links(&row.payload);
         if links.len() != recorded.len()
             || links.iter().any(|path| !recorded.contains(path))

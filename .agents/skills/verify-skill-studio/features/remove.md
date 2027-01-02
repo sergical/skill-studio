@@ -24,8 +24,8 @@ Preconditions: `pack add` of `bench-skill-00` to `bench-skill-03`, then `control
 - **Undo.** Run `control-skill-studio cli -- undo <undo>`. Exit 0, 0 `npx` calls. The folder and the lock row are back.
 - **Remove (MCP).** Run `control-skill-studio mcp skill '{"name":"bench-skill-02"}'` and take the ref at `global`. Run `control-skill-studio mcp remove '{"skills":["<ref>"],"dry_run":true}'`. The preview shows the folder and lock file and writes nothing. Repeat without `dry_run`, then `control-skill-studio mcp undo '{"handle":"<undo>"}'`. Same files and `npx` call as the CLI.
 - **Remove a pack.** Run `control-skill-studio cli -- pack remove "$url"`. Exit 0, 1 `npx` call that names every skill, one `remove` row per skill, one `undo`. Then run `control-skill-studio cli -- undo`: 0 `npx` calls, and every folder and lock row is back.
-- **Hand-made skill.** Run `mkdir -p $R/home/.claude/skills/hand-made && printf -- '---\nname: hand-made\ndescription: Mine.\n---\nBody.\n' > $R/home/.claude/skills/hand-made/SKILL.md`, then `control-skill-studio cli -- remove hand-made`. Exit 2, error `hand-made has no copy that can be removed.`, and the folder stays.
+- **Hand-made skill.** Run `mkdir -p $R/home/.claude/skills/hand-made && printf -- '---\nname: hand-made\ndescription: Mine.\n---\nBody.\n' > $R/home/.claude/skills/hand-made/SKILL.md`, then `control-skill-studio cli -- remove hand-made`. Exit 0, 0 `npx` calls. The folder is in `.agents/skills/.skill-studio-quarantine`. Then run `control-skill-studio cli -- undo <undo>`: the folder is back with the same bytes, modes and dates.
 
 ## Gotchas
 
-- Remove works only on a shared-folder copy that holds its own files. A copy in one agent's folder is refused on purpose.
+- Remove takes real folders only. A link that stands alone, a parked copy and a copy that Split made from a skills.sh skill are refused on purpose.

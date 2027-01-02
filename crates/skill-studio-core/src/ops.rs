@@ -9840,7 +9840,9 @@ fn park_destination(
     Ok((slot_dir, parked_dir, project_key))
 }
 
-fn park_links(
+/// Every per-skill link that leads into `deployment`, which Park and Remove
+/// take down with the folder.
+pub(crate) fn links_into(
     fs: &dyn ScopeFs,
     skill: &InstalledSkillDto,
     deployment: &DeploymentDto,
@@ -9872,7 +9874,7 @@ pub(crate) fn park_found_copy(
     let fs = rt.ports.fs.as_ref();
     // Before any row: a refusal here leaves no journal entry behind.
     let dotagents = crate::ops_park_dotagents::plan_park(rt, deployment, &skill.name)?;
-    let links = park_links(fs, skill, deployment);
+    let links = links_into(fs, skill, deployment);
     let scoped_links = links
         .iter()
         .map(|link| crate::ports::confine(&rt.scope, fs, link))

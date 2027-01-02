@@ -230,11 +230,9 @@ export async function pullForkAndUpdatePlugins(
   await updateSkillPluginsWithToasts(skill, addToast, updatePluginInstall);
 }
 
-/** List only scopes that contain a mutable installed deployment. */
-export function skillMutableLifecycleScopes(
-  skill: SkillLifecycleView,
-): SkillLifecycleScopeSelection[] {
-  return lifecycleScopes(skill, (deployment) => deployment.mutability === "mutable");
+/** List only scopes that hold a copy Remove can take. */
+export function skillRemovableScopes(skill: SkillLifecycleView): SkillLifecycleScopeSelection[] {
+  return lifecycleScopes(skill, isRemovalTarget);
 }
 
 /**
@@ -299,17 +297,35 @@ export function lifecycleTargetForDeployment(deployment: Deployment): LifecycleT
   return { deployment_id: deployment.id };
 }
 
+/** A real folder that no installer knows: the user wrote it, copied it there or cloned it. */
+function isPlacedByUser(deployment: Deployment): boolean {
+  return (
+    (deployment.owner_kind === "manual" || deployment.owner_kind === "in-repo") &&
+    !deployment.plugin &&
+    !deployment.is_symlink &&
+    deployment.backing.kind !== "linked-to" &&
+    deployment.scope !== "parked"
+  );
+}
+
+/** Whether a removal may start from this copy. A split copy goes with the skill it follows. */
+function isRemovalTarget(deployment: Deployment): boolean {
+  return deployment.mutability === "mutable" || isPlacedByUser(deployment);
+}
+
 /**
- * Whether the backend removes this copy (`check_removable` in `skill-studio-core`): a managed
- * Universal folder, or a copy that skills.sh or Skill Studio put in one agent's own folder. A
- * split copy that still follows a skills.sh skill has that skill's owner id, and stays.
+ * Whether the backend removes this copy (`check_removable` in `skill-studio-core`): a real folder
+ * in the shared folder or in an agent's own folder, also one the user put there, unless a plugin
+ * or a dotagents wildcard manages it. A split copy that still follows a skills.sh skill has that
+ * skill's owner id, and stays.
  */
 export function isRemovableCopy(deployment: Deployment): boolean {
-  if (deployment.mutability !== "mutable") return false;
+  if (!isRemovalTarget(deployment)) return false;
   if (deployment.destination === "universal") return deployment.backing.kind === "canonical";
   return (
     deployment.backing.kind === "independent" &&
-    (deployment.owner_kind === "skills-sh" ||
+    (isPlacedByUser(deployment) ||
+      deployment.owner_kind === "skills-sh" ||
       (deployment.owner_kind === "copy" && deployment.owner_id == null))
   );
 }
@@ -331,32 +347,29 @@ function realPath(deployment: Deployment): string {
 }
 
 /**
- * The links the backend deletes together with `folder` (`find_all_links` in
+ * The links the backend deletes together with `folder` (`links_into` in
  * `skill-studio-core`): per-skill links whose target is that folder. A
  * whole-directory link is the folder itself, so it is not one of them.
  */
 function linksRemovedWith(skill: Pick<SkillLifecycleView, "deployments">, folder: Deployment) {
   return skill.deployments.filter(
     (deployment) =>
-      deployment.backing.kind === "linked-to" &&
+      (deployment.backing.kind === "linked-to" || deployment.is_symlink) &&
       !deployment.shared_via_whole_dir_link &&
       deployment.symlink_target === realPath(folder),
   );
 }
 
-/**
- * Why Skill Studio will not remove anything in a scope whose deployments are
- * all read-only. The backend only removes copies it owns.
- */
+/** Why Skill Studio removes nothing in a scope where no copy is one it can remove. */
 function readOnlyScopeReason(skillName: string, inScope: Deployment[]): string {
-  if (inScope.some((deployment) => deployment.owner_kind === "in-repo")) {
-    return `${skillName} is part of a repository, so Skill Studio will not delete it. Delete it in the repository.`;
-  }
   if (inScope.some((deployment) => deployment.plugin)) {
     return `${skillName} comes with a plugin. Uninstall the plugin from Locations.`;
   }
-  if (inScope.some((deployment) => deployment.owner_kind === "manual")) {
-    return `Skill Studio did not install ${skillName}, so it will not delete it. Use Reveal in Finder on its row and delete the folder yourself.`;
+  if (inScope.every((deployment) => deployment.shared_via_whole_dir_link)) {
+    return `The whole skills folder is a link here, so ${skillName} lives elsewhere. Remove it in the folder the link points to.`;
+  }
+  if (inScope.every((deployment) => deployment.is_symlink)) {
+    return `${skillName} is a link to a folder elsewhere here. Use Reveal in Finder and delete the link; the folder it points to stays.`;
   }
   return `${skillName} is read-only here, so Skill Studio cannot remove it.`;
 }
@@ -368,7 +381,7 @@ export function lifecycleTargetForSkill(
   projectPath?: string | null,
 ): LifecycleTarget {
   const inScope = deploymentsInScope(skill, scope, projectPath);
-  const deployments = inScope.filter((deployment) => deployment.mutability === "mutable");
+  const deployments = inScope.filter(isRemovalTarget);
   if (deployments.length === 0 && inScope.length > 0) {
     throw new Error(readOnlyScopeReason(skill.name, inScope));
   }
@@ -393,7 +406,7 @@ export function lifecycleTargetForSkill(
     return { owner_id: `owner:v1/global/${skill.name}` };
   }
   throw new Error(
-    `${skill.name} has no single Universal folder here that Skill Studio can remove. Its copies are separate agent folders; use Reveal in Finder on each row and delete them yourself.`,
+    `${skill.name} has separate copies in several agents' folders here. Remove each one from its row in Locations.`,
   );
 }
 
@@ -426,11 +439,6 @@ function pathSegments(path: string): string[] {
   return path.split("/").filter(Boolean);
 }
 
-function projectName(projectPath: string): string {
-  const segments = pathSegments(projectPath);
-  return segments[segments.length - 1] ?? projectPath;
-}
-
 /** The shortest trailing part of each path that no other path in `paths` ends with. */
 export function distinctProjectNames(paths: string[]): Map<string, string> {
   const names = new Map<string, string>();
@@ -454,7 +462,7 @@ export function distinctProjectNames(paths: string[]): Map<string, string> {
 
 /** Every scope the page header can remove the skill from, global first. */
 export function skillRemovalChoices(skill: SkillLifecycleView): SkillRemovalChoice[] {
-  const available = skillMutableLifecycleScopes(skill).flatMap((selection) => {
+  const available = skillRemovableScopes(skill).flatMap((selection) => {
     const availability = skillRemovalAvailability(skill, selection);
     return availability.available ? [{ selection, preview: availability.preview }] : [];
   });
@@ -488,12 +496,8 @@ export function skillRemovalChoices(skill: SkillLifecycleView): SkillRemovalChoi
 /** Why the page header offers no Remove, when the answer is somewhere else - `null` otherwise. */
 export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | null {
   if (skillRemovalChoices(skill).length > 0) return null;
-  const inRepo = skill.deployments.find((deployment) => deployment.owner_kind === "in-repo");
-  if (inRepo) {
-    const repository = inRepo.project_path
-      ? `the ${projectName(inRepo.project_path)} repository`
-      : "a repository";
-    return `Part of ${repository}; delete it there`;
+  if (skill.deployments.some(isRemovableCopy)) {
+    return "Has separate copies; remove each one from Locations";
   }
   if (skill.deployments.some((deployment) => deployment.plugin)) {
     return "Comes with a plugin; uninstall the plugin from Locations";

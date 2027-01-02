@@ -297,8 +297,8 @@ exported files.
 Except for `install`, `remove_pack` and `undo`, they take up to 100 names,
 copy refs or full IDs in `skills` (`update` takes names only).
 
-- `remove` takes names in `skills`, or refs or full IDs of shared copies
-  from `skill`. For a name with several copies, include the exact `where`
+- `remove` takes names in `skills`, or refs or full IDs of copies
+  from `skill`, also of a skill you wrote or copied in by hand. For a name with several copies, include the exact `where`
   from `skill`, as in
   `{"skills":["demo"],"where":"global","dry_run":true}`. Preview first to
   see any extra agent folders, links and installer records affected. Omit
@@ -306,7 +306,8 @@ copy refs or full IDs in `skills` (`update` takes names only).
   installer group. It reports the first failure in `failed` and later ones
   in `warnings`. Pass the returned `undo` to `undo` as `handle` to restore all
   changes, including partial removals. This replaces `deployment_id`.
-  For a copy in one agent's own folder, use `park` with its ref.
+  It refuses a copy that `split` made from a skills.sh skill: use `park`
+  with its ref.
 - `remove_pack` takes the source from `packs` in `pack` (formerly
   `pack_remove` with `source`). By default it covers home and every tracked
   repo. Pass `project_path` to limit it to one repo and repeat that path

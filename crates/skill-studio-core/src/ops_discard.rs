@@ -3,8 +3,8 @@
 //! same origin (a hand `mv`, `dotagents install`, `npx skills add`); "Keep
 //! live" discards the parked copy and "Keep parked" discards the live one.
 //!
-//! `remove` cannot do either: it takes only a Universal copy Skill Studio
-//! owns, and refuses a parked copy and an agent's own folder. Here the person
+//! `remove` cannot do either: it refuses a parked copy, and does not check
+//! that the other copy is still there. Here the person
 //! has already confirmed which of two copies to drop, so ownership is mostly
 //! not asked. A copy an installer owns (`npx skills`, dotagents) is refused:
 //! the installer keeps its own record, and only it can drop that cleanly.

@@ -62,7 +62,7 @@ pub struct RemoveSkillsRequest {
     /// `full` raises the answer size limit to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
-    /// Preview the files the installer would remove or edit.
+    /// Preview the files this would remove, move or edit.
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -575,10 +575,7 @@ fn remove_target<'a>(
             .ok_or_else(|| missing(input))?;
         match skill.remove_candidates().as_slice() {
             [copy] => Ok((skill, copy)),
-            [] => Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("{input} has no copy that can be removed."),
-            )),
+            [] => Err(skill.remove_refusal()),
             several => {
                 let places: Vec<_> = several
                     .iter()
@@ -639,7 +636,7 @@ fn refused_spare_copies(
         .collect()
 }
 
-/// Removes only explicitly selected shared copies. Validate every target
+/// Removes only explicitly selected copies. Validate every target
 /// before starting any group of installer calls.
 pub fn remove(
     rt: &Runtime,

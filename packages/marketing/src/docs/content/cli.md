@@ -74,7 +74,7 @@ The CLI repairs what it can. If it cannot fix a problem, it prints the path to t
 
 ## Park and unpark
 
-Park a skill to hide it from every agent. The CLI does not delete it. You can park a skill that is in the shared `.agents/skills` folder.
+Park a skill to hide it from every agent. The CLI does not delete it. You can park a skill in the shared `.agents/skills` folder or in an agent's own folder.
 
 ```sh
 npx skill-studio@latest park my-skill
@@ -155,7 +155,7 @@ Install a skill from a GitHub repository:
 npx skill-studio@latest add owner/repo --name my-skill
 ```
 
-Remove a skill managed by skills.sh or dotagents, or a copy or fork tracked by Skill Studio:
+Remove a skill. This also works for one you wrote yourself:
 
 ```sh
 npx skill-studio@latest remove my-skill

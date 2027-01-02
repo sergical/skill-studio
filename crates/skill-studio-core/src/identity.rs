@@ -468,8 +468,8 @@ pub enum DeploymentMutability {
     Mutable,
     /// Plugin caches, wildcard dotagents, in-repo, manual and ambiguous
     /// deployments, and links to a deployment another owner holds. Each
-    /// operation decides what it allows on such a copy: park moves a real
-    /// manual or in-repo folder, and the desktop's frontmatter repair can fix
+    /// operation decides what it allows on such a copy: park and remove move a
+    /// real manual or in-repo folder, and the desktop's frontmatter repair can fix
     /// a manual copy in place. Other skills.sh, dotagents, Copy and fork
     /// deployments are `Mutable`.
     ReadOnly,
@@ -511,7 +511,7 @@ pub enum LifecycleOwnerKind {
 }
 
 impl LifecycleOwnerKind {
-    /// True when Skill Studio may remove, update, or edit the deployment.
+    /// True when Skill Studio may update or edit the deployment.
     pub const fn is_mutable(self) -> bool {
         matches!(
             self,
@@ -519,6 +519,15 @@ impl LifecycleOwnerKind {
                 | LifecycleOwnerKind::Dotagents
                 | LifecycleOwnerKind::Copy
                 | LifecycleOwnerKind::Fork
+        )
+    }
+
+    /// True when no installer and no record of Skill Studio's names the
+    /// folder: the user wrote it, copied it there or cloned it.
+    pub const fn is_placed_by_user(self) -> bool {
+        matches!(
+            self,
+            LifecycleOwnerKind::Manual | LifecycleOwnerKind::InRepo
         )
     }
 }

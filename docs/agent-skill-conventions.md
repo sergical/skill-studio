@@ -172,6 +172,17 @@ shared or parked copy, or copies in other agents' folders, the row does not spea
 it. Remove also takes a copy that the Copy method put in one agent's own folder, and
 keeps it in the shared folder's quarantine.
 
+A folder that no installer and no record of Skill Studio's names is the user's own: they
+wrote it, copied it there or cloned it. Remove takes it from the shared folder and from any
+agent's own folder, global or project (`check_removable` in `ops_remove.rs`). It moves the
+folder to the quarantine in `~/.agents/skills`, also for a project, so the repository gets no
+new files. Undo brings the folder back with its bytes, modes, dates and the links into it.
+When git tracks the folder, the app says so before it removes it.
+
+Remove refuses a link that stands alone, a skill in a skills folder that is itself a link, a
+plugin's skill, a dotagents wildcard's skill and a parked copy. A parked copy is turned on
+first.
+
 Per harness never writes `.agents/skills` and never creates links back to Universal.
 Each selected harness gets its own directory copy. Each copy has an independent
 lifecycle and can differ from the others. Only the Copy method supports Per harness.
@@ -675,16 +686,15 @@ destination.
 
 An owner-wide update or removal affects only deployments with that owner id. Global
 and Project ledgers have different owner ids. A Per harness Copy has its own lifecycle
-and does not inherit a Universal ledger. Park and unpark accept only the canonical
-Global Universal deployment. They do not move Project deployments or Per harness
-copies.
+and does not inherit a Universal ledger. Park and unpark move any real folder in the
+shared folder or an agent's own folder, global or project, whoever owns it.
 
 Skill Studio can change deployments owned by skills.sh, dotagents, Copy, or a fork.
-A wildcard-dotagents deployment can be forked. Other direct writes to it
-and all direct writes to plugin, in-repo, manual and ambiguous deployments
-are refused.
-Lifecycle commands reject read-only deployments. They do not guess an owner or
-delete a path found during discovery. Source reads, update checks, plugin-cache
+A wildcard-dotagents deployment can be forked. Manual and in-repo deployments, the
+user's own folders, can be parked, removed, edited, repaired and forked, but have no
+installer to update them from. Other direct writes to a wildcard-dotagents deployment and
+all direct writes to plugin and ambiguous deployments are refused. Lifecycle commands do
+not guess an owner. Source reads, update checks, plugin-cache
 enumeration, and GitHub fetches do not write to those sources. Managed updates and
 removals run the owning CLI; the only direct edits to its files are listed below.
 

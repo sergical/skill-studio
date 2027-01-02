@@ -1,9 +1,8 @@
-//! `ops::remove`: takes one mutable deployment off disk, for all four owner
-//! kinds `LifecycleOwnerKind::is_mutable` allows (`Copy`, `Fork`,
-//! `Dotagents`, `SkillsSh`) - `docs/flows.md`'s
-//! Remove row.
+//! `ops::remove`: takes one deployment off disk (`docs/flows.md`'s Remove
+//! row). `check_removable` says which.
 //!
-//! `Copy`/`Fork` hold their own bytes, so this op renames the deployment's
+//! No installer knows a `Copy`, a `Fork` or a folder the user put there
+//! (`Manual`, `InRepo`), so this op renames the deployment's
 //! directory straight into `<universal_root>/.skill-studio-quarantine/`
 //! (never deletes it) - the same direct-`rename` shape `ops::park` already
 //! uses to move a deployment out of the universal root, not
@@ -23,7 +22,7 @@
 //! so a dedicated `unremove` op is not needed here the way `ops::unpark`
 //! needed one.
 //!
-//! Quarantine retention: after a `Copy`/`Fork` removal, this op prunes the
+//! Quarantine retention: after a move into quarantine, this op prunes the
 //! oldest and the age-expired entries in the same universal root's
 //! quarantine directory (see `prune_quarantine`'s own doc for both caps),
 //! while still holding the exclusive lease this call already acquired -
@@ -848,43 +847,49 @@ pub(crate) fn remove_in_session(
     results.into_values().collect()
 }
 
-/// `remove` takes a real folder in a Universal root whose owner allows it, and
-/// a copy that skills.sh or Skill Studio installed in one agent's own folder.
-/// A copy that Split made from a skills.sh skill keeps that skill's owner id:
-/// its lock row speaks for all the split copies, so it stays.
+/// `remove` takes a real folder in the shared folder or an agent's own folder,
+/// also one the user put there, unless someone else manages it: a plugin, a dotagents wildcard, or two
+/// installers at once. A copy that Split made from a skills.sh skill keeps
+/// that skill's owner id: its lock row speaks for all the split copies, so it
+/// stays. A parked copy has to be turned on first.
 pub(crate) fn check_removable(deployment: &DeploymentDto) -> Result<(), CoreError> {
-    let installed_for_one_agent = matches!(deployment.root.kind, RootKind::Harness(_))
-        && deployment.backing == BackingRelationship::Independent
-        && match deployment.owner_kind {
-            LifecycleOwnerKind::SkillsSh => true,
-            LifecycleOwnerKind::Copy => deployment.owner_id.is_none(),
-            _ => false,
-        };
-    if installed_for_one_agent {
-        return Ok(());
+    let refuse =
+        |message: &str| Err(CoreError::new(ErrorCode::Unsupported, message).at(&deployment.path));
+    let shared = match deployment.root.kind {
+        RootKind::Universal => true,
+        RootKind::Harness(_) | RootKind::Legacy(_) => false,
+        RootKind::Parked => {
+            return refuse("this copy is parked; turn it on with unpark, then remove it")
+        }
+        RootKind::PluginCache(_) => {
+            return refuse("this copy comes with a plugin; uninstall the plugin in its agent")
+        }
+    };
+    // Undo brings back folders, not a link that stands alone.
+    let placed_by_user = deployment.owner_kind.is_placed_by_user();
+    let holds_the_bytes = if shared {
+        deployment.backing == BackingRelationship::Canonical
+            && !(deployment.is_symlink && placed_by_user)
+    } else {
+        deployment.backing == BackingRelationship::Independent && !deployment.is_symlink
+    };
+    if !holds_the_bytes {
+        return refuse(if deployment.shared_via_whole_dir_link {
+            "the whole skills folder is a link here; remove the skill in the folder the link points to"
+        } else {
+            "this is a link to a folder elsewhere, and remove takes only real folders; delete the link to take the skill away here"
+        });
     }
-    if deployment.root.kind != RootKind::Universal {
-        return Err(CoreError::new(
-            ErrorCode::Unsupported,
-            "Skill Studio removes a copy in the shared folder, or one that it or npx skills installed for one agent; this is neither, so delete the folder yourself",
-        )
-        .at(&deployment.path));
+    match deployment.owner_kind {
+        _ if placed_by_user => Ok(()),
+        LifecycleOwnerKind::SkillsSh => Ok(()),
+        LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::Fork if shared => Ok(()),
+        LifecycleOwnerKind::Copy if shared || deployment.owner_id.is_none() => Ok(()),
+        LifecycleOwnerKind::Copy => {
+            refuse("this copy follows a skill that npx skills installed; remove that skill instead")
+        }
+        _ => refuse("dotagents also manages this copy; take it out of agents.toml first"),
     }
-    if deployment.backing != BackingRelationship::Canonical {
-        return Err(CoreError::new(
-            ErrorCode::Unsupported,
-            "only the copy holding the bytes can be removed, not a link",
-        )
-        .at(&deployment.path));
-    }
-    if !deployment.owner_kind.is_mutable() {
-        return Err(CoreError::new(
-            ErrorCode::Unsupported,
-            "this copy's owner kind does not allow Skill Studio to remove it",
-        )
-        .at(&deployment.path));
-    }
-    Ok(())
 }
 
 /// Checks one target, backs up everything its removal deletes, and records
@@ -910,10 +915,7 @@ fn prepare_removal(
     // Every harness's link, not just Claude Code's - `RemoveRequest` has no
     // `harnesses` field to restrict this to (see `dto::RemoveRequest`), so
     // every link found under the deployment's own tree is dropped.
-    let links: Vec<PathBuf> = crate::ops::find_all_links(&skill, &deployment.path, fs)
-        .into_iter()
-        .map(|d| d.path.clone())
-        .collect();
+    let links = crate::ops::links_into(fs, &skill, &deployment);
     // Each link's own target, read before anything moves, so the inverse
     // below can recreate it verbatim - the CLI kinds' own links target
     // `deployment.path` itself, about to be renamed away or deleted, so
@@ -992,8 +994,15 @@ fn prepare_removal(
     };
 
     // A copy from an agent's own folder goes to the shared folder's quarantine
-    // too: the sweep looks there, and the agent does not.
+    // too: the sweep looks there, and the agent does not. A folder the user put
+    // in a project goes to the home's, so it leaves no new files in their
+    // repository.
     let universal_root = match (&deployment.root.kind, deployment.path.parent()) {
+        _ if deployment.owner_kind.is_placed_by_user() => rt
+            .scope
+            .home
+            .lexical
+            .join(crate::identity::UNIVERSAL_ROOT_RELATIVE),
         (RootKind::Universal, Some(parent)) => parent.to_path_buf(),
         _ => crate::ops_install::scope_root(rt, &deployment.root.scope)
             .join(crate::identity::UNIVERSAL_ROOT_RELATIVE),
@@ -1001,10 +1010,11 @@ fn prepare_removal(
     let quarantine_dir = universal_root.join(crate::doctor::QUARANTINE_DIR_NAME);
 
     let id = rt.ports.ids.next_event_id();
-    let is_quarantined = matches!(
-        deployment.owner_kind,
-        LifecycleOwnerKind::Copy | LifecycleOwnerKind::Fork
-    );
+    let is_quarantined = deployment.owner_kind.is_placed_by_user()
+        || matches!(
+            deployment.owner_kind,
+            LifecycleOwnerKind::Copy | LifecycleOwnerKind::Fork
+        );
     let quarantine_target =
         is_quarantined.then(|| quarantine_dir.join(format!("{}-{}", skill.name.0, id.0)));
 
@@ -1284,7 +1294,7 @@ fn sweep_quarantine_body(
 }
 
 /// The write-and-link step every `remove` call shares, once its journal row
-/// is already recorded: renames the tree into quarantine (`Copy`/`Fork`) or
+/// is already recorded: moves the tree into quarantine (see the module doc) or
 /// checks that the CLI's own `remove` took it (`Dotagents`/`SkillsSh`) FIRST, then removes
 /// every harness's link. The tree op runs first, not last as an earlier
 /// revision had it, so a failed link removal never leaves the tree gone but
@@ -1303,7 +1313,10 @@ fn remove_and_link(
 ) -> Result<(), CoreError> {
     let deployment = &removal.deployment;
     match deployment.owner_kind {
-        LifecycleOwnerKind::Copy | LifecycleOwnerKind::Fork => {
+        LifecycleOwnerKind::Copy
+        | LifecycleOwnerKind::Fork
+        | LifecycleOwnerKind::Manual
+        | LifecycleOwnerKind::InRepo => {
             let quarantine_target = removal.quarantine_target.as_deref().ok_or_else(|| {
                 CoreError::new(ErrorCode::Io, "a quarantined removal always has a target")
             })?;
@@ -1313,10 +1326,8 @@ fn remove_and_link(
                 fs,
                 quarantine_target.parent().unwrap_or(quarantine_target),
             )?;
-            let scoped_from = crate::ports::confine(&rt.scope, fs, &deployment.path)?;
-            let scoped_to = crate::ports::confine(&rt.scope, fs, quarantine_target)?;
-            fs.rename(&session.guard, &scoped_from, &scoped_to)
-                .map_err(|e| CoreError::io(&deployment.path, e))?;
+            // A project can sit on another volume than the home.
+            crate::park_move::move_dir(rt, session, &deployment.path, quarantine_target)?;
             match deployment.owner_kind {
                 LifecycleOwnerKind::Copy => {
                     drop_copy_registry_entry(rt, &session.guard, fs, deployment.id.as_str())?;
@@ -1324,7 +1335,7 @@ fn remove_and_link(
                 LifecycleOwnerKind::Fork => {
                     drop_fork_registry_entry(rt, &session.guard, fs, &removal.skill.0)?;
                 }
-                _ => unreachable!("matched above"),
+                _ => {}
             }
         }
         LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::SkillsSh => {

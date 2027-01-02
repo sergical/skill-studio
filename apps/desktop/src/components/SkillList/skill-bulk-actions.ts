@@ -24,8 +24,8 @@ import {
   pullsExistingFork,
   pullSkillFork,
   skillLifecycleScopes,
-  skillMutableLifecycleScopes,
   skillParkVerb,
+  skillRemovableScopes,
   skillRemovalChoices,
   skillUpdateAvailability,
   isPluginOwnerId,
@@ -104,7 +104,7 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
       return "no update available";
     }
     case "remove": {
-      const scopes = skillMutableLifecycleScopes(skill);
+      const scopes = skillRemovableScopes(skill);
       if (scopes.length === 0) return "no removable copy";
       // Every location must be removable, or "removed" would leave a copy behind.
       return skillRemovalChoices(skill).length === scopes.length ? null : "needs a specific copy";
