@@ -1291,7 +1291,7 @@
           "type": "boolean"
         },
         "handle": {
-          "description": "The `undo` of a write's answer, or of a change in `history`. Without it:\neverything the last command on this computer changed, whoever ran it.",
+          "description": "The `undo` of a write's answer, or of a change in `history`.",
           "type": [
             "string",
             "null"
