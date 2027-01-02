@@ -26,6 +26,9 @@ E2E_PORT=1452 SCREEN_STATES=/tmp/screen-states \
 ```
 
 - With no other setting it renders Home.
+- Always render `five-agents-450`, also when you pick personas with
+  `-g "five-agents-450|no-history"`: it is the shape of the owner's own Mac, and
+  smaller setups hide what breaks with many skills and sessions.
 - `SCREEN_STATES_NAV` reaches another screen: comma-separated names of links,
   buttons or tabs clicked in order after Home loads, matched from the start of
   the name, so `Skills` matches the sidebar's "Skills 34". Examples:
