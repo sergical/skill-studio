@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::discovery_sources::DiscoverySources;
+use crate::project_repo::ProjectRepos;
 
 pub(crate) mod claude_code;
 pub(crate) mod codex;
@@ -188,7 +189,8 @@ pub struct SkillUseHour {
     pub harness: String,
     /// How these uses started.
     pub trigger: SkillTrigger,
-    /// The project directory these uses happened in, if recorded.
+    /// The project directory these uses happened in, if recorded; for a git
+    /// worktree, its repository.
     pub project_path: Option<String>,
     /// Counted uses in this hour for this (harness, trigger, project).
     pub count: u32,
@@ -209,7 +211,8 @@ pub struct SkillInvocationStats {
     pub last_30_days: u32,
     /// The most recent use's timestamp in the last 30 days, RFC 3339.
     pub last_used: Option<String>,
-    /// Use counts by full project path, over the last 30 days only.
+    /// Use counts by full project path, over the last 30 days only. A git
+    /// worktree counts as its repository.
     pub by_project_30_days: BTreeMap<String, u32>,
     /// Per-day use counts, "YYYY-MM-DD" (UTC), over the last 30 days.
     pub by_day: BTreeMap<String, u32>,
@@ -237,6 +240,8 @@ pub struct SkillUseFilter<'a> {
     pub known_skills: &'a BTreeSet<String>,
     /// Per-harness switches; a use whose harness is switched off is dropped.
     pub sources: &'a DiscoverySources,
+    /// The project each recorded folder counts as.
+    pub repos: &'a ProjectRepos,
 }
 
 /// True when `skill` is in `known_skills`, or is a `prefix:base` name whose
@@ -363,7 +368,9 @@ pub fn skill_stats<'a>(
             acc.last_used = Some(use_.at);
         }
         acc.last_30_days += 1;
-        if let Some(project) = &use_.project_path {
+        let recorded = use_.project_path.as_deref();
+        let project = recorded.map(|folder| filter.repos.project_of(folder).to_owned());
+        if let Some(project) = &project {
             *acc.by_project_30_days.entry(project.clone()).or_insert(0) += 1;
         }
         *acc.by_harness_30_days
@@ -377,12 +384,7 @@ pub fn skill_stats<'a>(
         let day = use_.at.format("%Y-%m-%d").to_string();
         *acc.by_day.entry(day).or_insert(0) += 1;
         let hour = (use_.at.timestamp() / 3600) as u32;
-        let key = (
-            hour,
-            use_.harness.clone(),
-            use_.trigger,
-            use_.project_path.clone(),
-        );
+        let key = (hour, use_.harness.clone(), use_.trigger, project);
         *acc.by_hour.entry(key).or_insert(0) += 1;
     }
 
@@ -627,16 +629,6 @@ mod tests {
             .collect()
     }
 
-    fn filter<'a>(
-        known_skills: &'a BTreeSet<String>,
-        sources: &'a DiscoverySources,
-    ) -> SkillUseFilter<'a> {
-        SkillUseFilter {
-            known_skills,
-            sources,
-        }
-    }
-
     #[test]
     fn a_switched_off_harness_is_dropped() {
         let known_skills = known(&["deploy"]);
@@ -651,7 +643,12 @@ mod tests {
             session: None,
             use_session: None,
         };
-        let stats = skill_stats(&[use_], &filter(&known_skills, &sources), Utc::now());
+        let filter = SkillUseFilter {
+            known_skills: &known_skills,
+            sources: &sources,
+            repos: &ProjectRepos::default(),
+        };
+        let stats = skill_stats(&[use_], &filter, Utc::now());
         assert!(stats.is_empty());
     }
 }

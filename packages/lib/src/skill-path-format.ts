@@ -6,6 +6,8 @@
 // can share the same logic.
 // ============================================================================
 
+import type { Deployment } from "./skill-types";
+
 /** `/Users/x/...` or `/home/x/...` -> `/Users/x` or `/home/x`, `null` for anything else. */
 function guessHomeDir(path: string): string | null {
   const match = /^(\/(?:Users|home)\/[^/]+)/.exec(path);
@@ -41,6 +43,40 @@ export function shortProjectPath(path: string): string {
 /** A path's last segment, e.g. for showing a project without its full path. */
 export function basename(path: string): string {
   return path.split("/").pop() ?? path;
+}
+
+type CopyPlace = Pick<Deployment, "project_path" | "project_repo">;
+
+/** The project a copy counts as: its repository when its folder is a git worktree. */
+export function copyProject(copy: CopyPlace) {
+  return copy.project_repo ?? copy.project_path;
+}
+
+/** Whether a copy is in `project`. A repository has the copies in its worktrees too; a worktree
+ * that the user added by hand has its own. */
+export function isCopyInProject(copy: CopyPlace, project: string): boolean {
+  return copy.project_path === project || copy.project_repo === project;
+}
+
+/** Names a copy's project where its folder matters too: "storefront", or
+ * "storefront, worktree t3-1a317df9" for a copy in a worktree. */
+export function copyProjectName(copy: CopyPlace): string | undefined {
+  if (!copy.project_path) return undefined;
+  const folder = basename(copy.project_path);
+  if (!copy.project_repo) return folder;
+  const repo = basename(copy.project_repo);
+  // Codex gives each worktree the repository's own name, in a folder of its own.
+  const worktree = folder === repo ? basename(parentDirectory(copy.project_path)) : folder;
+  return `${repo}, worktree ${worktree}`;
+}
+
+/** `folders` for a change that is saved in the chosen folder: every one by name, then the
+ * worktrees, those of one repository together. */
+export function worktreesLast(folders: readonly string[], repos: Record<string, string> = {}) {
+  const repoOf = (folder: string) => repos[folder] ?? "";
+  return [...folders].sort(
+    (a, b) => repoOf(a).localeCompare(repoOf(b)) || basename(a).localeCompare(basename(b)),
+  );
 }
 
 /**

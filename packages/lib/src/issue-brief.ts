@@ -7,7 +7,7 @@
 // ============================================================================
 
 import type { HealthIssue } from "./skill-health";
-import { homeRelativePath } from "./skill-path-format";
+import { basename, copyProject, homeRelativePath } from "./skill-path-format";
 import type { Deployment } from "./skill-types";
 import { describeSpecViolationImpact } from "./skill-violation-text";
 
@@ -32,11 +32,8 @@ export interface IssueBrief {
  * "Universal folder", "acme-dashboard · Codex". */
 function place(deployment: Deployment): string {
   const agent = deployment.agent === "shared" ? "Universal folder" : deployment.agent;
-  const project =
-    deployment.scope === "project" && deployment.project_path
-      ? deployment.project_path.split("/").filter(Boolean).pop()
-      : undefined;
-  return project ? `${project} · ${agent}` : agent;
+  const project = deployment.scope === "project" ? copyProject(deployment) : undefined;
+  return project ? `${basename(project)} · ${agent}` : agent;
 }
 
 const sentence = (text: string): BriefLine[] => (text ? [{ text }] : []);

@@ -6,11 +6,13 @@
 // folder that vanished instead of dropping it silently.
 // ============================================================================
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::ports::ScopeFs;
+use skill_studio_core::project_repo::worktree_repo;
 use skill_studio_core::tracked_projects::{self, expand_home, TrackedProjects};
 
 /// Where a [`ProjectFolder`] came from - decides which action the row offers.
@@ -37,10 +39,42 @@ pub struct ProjectFolder {
     /// found" instead of being dropped, since a folder the user added by
     /// hand shouldn't disappear from the list without a trace.
     pub missing: bool,
+    /// How many git worktrees of this folder the row stands for.
+    pub worktrees: u32,
     /// `None` for a plain folder; for a `*`-suffixed pattern, how many of
     /// its currently matching folders are in the resolved set. A pattern
     /// gets one row of its own instead of one row per matched folder.
     pub matches: Option<u32>,
+}
+
+/// Gives the worktrees discovery found one row: the one of their repository. A
+/// worktree that the user added by hand keeps its own.
+fn fold_worktrees(fs: &dyn ScopeFs, added: &[PathBuf], rows: &mut Vec<ProjectFolder>) {
+    let mut worktrees: BTreeMap<String, u32> = BTreeMap::new();
+    rows.retain(|row| {
+        let folder = Path::new(&row.path);
+        let found = row.source == ProjectFolderSource::Discovered
+            && !added.iter().any(|path| path == folder);
+        let Some(repo) = found.then(|| worktree_repo(fs, folder)).flatten() else {
+            return true;
+        };
+        *worktrees.entry(repo.display().to_string()).or_default() += 1;
+        false
+    });
+    for (path, count) in worktrees {
+        if let Some(row) = rows.iter_mut().find(|row| row.path == path) {
+            row.worktrees = count;
+        } else {
+            rows.push(ProjectFolder {
+                path,
+                source: ProjectFolderSource::Discovered,
+                missing: false,
+                worktrees: count,
+                matches: None,
+            });
+        }
+    }
+    rows.sort_by(|a, b| a.path.cmp(&b.path));
 }
 
 /// Builds the card's rows from `discovered` (this run's discovery pass) and
@@ -94,10 +128,12 @@ pub fn project_folders(
                 path: root.lexical.to_string_lossy().to_string(),
                 source,
                 missing: false,
+                worktrees: 0,
                 matches: None,
             }
         })
         .collect();
+    fold_worktrees(fs, &tracked.added, &mut rows);
 
     for pm in &pattern_matches {
         let matched = pm
@@ -110,6 +146,7 @@ pub fn project_folders(
             path: pm.pattern.to_string_lossy().to_string(),
             source: ProjectFolderSource::Added,
             missing: !pm.parent_found,
+            worktrees: 0,
             matches: Some(matched),
         });
     }
@@ -124,6 +161,7 @@ pub fn project_folders(
                 path: path.to_string_lossy().to_string(),
                 source: ProjectFolderSource::Added,
                 missing: true,
+                worktrees: 0,
                 matches: None,
             }),
     );

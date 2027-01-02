@@ -1381,7 +1381,22 @@ export interface SkillSnapshot {
    */
   skills_revision: number;
   skills: InstalledSkill[];
+  /**
+   * The projects to show: each folder of `project_folders`, a git worktree as
+   * its repository, once.
+   */
   projects: string[];
+  /**
+   * Every project folder the scan read, each worktree as its own: the
+   * choices for a change that is saved in the chosen folder.
+   */
+  project_folders: string[];
+  /**
+   * The repository of each of `project_folders` that is a git worktree.
+   */
+  project_repos?: {
+    [k: string]: string;
+  };
   invocations: SkillInvocationStats[];
   /**
    * Agents with retained usage records, including uses of skills since removed.
@@ -1655,6 +1670,11 @@ export interface Deployment {
    */
   project_path?: string | null;
   /**
+   * The repository `project_path` is a git worktree of. Lists and counts
+   * name it; a write goes to `project_path`.
+   */
+  project_repo?: string | null;
+  /**
    * Canonical path of this deployment's directory when it differs from
    * `path` - set when any ancestor is a symlink (e.g. a `.claude/skills`
    * root linked to `.agents/skills`), so the frontend can tell "same
@@ -1921,7 +1941,8 @@ export interface SkillInvocationStats {
    */
   last_used: string | null;
   /**
-   * Use counts by full project path, over the last 30 days only.
+   * Use counts by full project path, over the last 30 days only. A git
+   * worktree counts as its repository.
    */
   by_project_30_days: {
     [k: string]: number;
@@ -1980,7 +2001,8 @@ export interface SkillUseHour {
    */
   trigger: "user" | "agent" | "file_read";
   /**
-   * The project directory these uses happened in, if recorded.
+   * The project directory these uses happened in, if recorded; for a git
+   * worktree, its repository.
    */
   project_path: string | null;
   /**
@@ -3100,6 +3122,10 @@ export interface ProjectFolder {
    * hand shouldn't disappear from the list without a trace.
    */
   missing: boolean;
+  /**
+   * How many git worktrees of this folder the row stands for.
+   */
+  worktrees: number;
   /**
    * `None` for a plain folder; for a `*`-suffixed pattern, how many of
    * its currently matching folders are in the resolved set. A pattern

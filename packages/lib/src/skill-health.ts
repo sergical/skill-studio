@@ -14,7 +14,7 @@ import {
   ownDeployments,
   ownSkillsView,
 } from "./skill-plugin-partition";
-import { homeRelativePath } from "./skill-path-format";
+import { copyProjectName, homeRelativePath } from "./skill-path-format";
 import { describeSpecViolations, isUnquotedColonYaml } from "./skill-violation-text";
 import type { Deployment, InstalledSkill } from "./skill-types";
 import { HARNESS_CATALOG } from "./skill-types.generated";
@@ -160,16 +160,14 @@ export function agentsCoveredByDeployment(agent: string): readonly string[] {
 }
 
 /**
- * "Global" or the project directory basename, plus the deployment's agent
+ * "Global" or the project's name, plus the deployment's agent
  * (already a display label, e.g. "Claude Code" or "shared"), so two copies
  * at the same scope but different agents get distinct labels, e.g.
  * "Global · Claude Code", "Global · Universal folder", "webvitals.com · Universal folder".
  */
 export function deploymentLabel(deployment: Deployment): string {
   const scope =
-    deployment.scope === "project" && deployment.project_path
-      ? (deployment.project_path.split("/").filter(Boolean).pop() ?? "Global")
-      : "Global";
+    (deployment.scope === "project" ? copyProjectName(deployment) : undefined) ?? "Global";
   const agent = deployment.agent === "shared" ? "Universal folder" : deployment.agent;
   return `${scope} · ${agent}`;
 }

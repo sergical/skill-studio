@@ -243,11 +243,7 @@ pub fn usage_answer(
             // Filtered before each agent's read limit, so newer sessions
             // elsewhere do not push this project's or agent's out.
             &skill_studio_core::skill_sessions::SessionFilter {
-                // Rebuilt from its parts so `/work/` reads the same folder as `/work`.
-                recorded_project: request
-                    .project
-                    .as_ref()
-                    .map(|project| project.components().collect()),
+                recorded_folders: usage.session_folders(&rt.scope.home.lexical, &filter),
                 agent: request.agent.clone(),
             },
         ) {
@@ -263,11 +259,6 @@ pub fn usage_answer(
                     .sessions
                     .into_iter()
                     .filter(|s| in_window(s.at.as_deref()))
-                    .filter(|s| {
-                        request.project.as_ref().is_none_or(|project| {
-                            s.project_path.as_deref().map(Path::new) == Some(project.as_path())
-                        })
-                    })
                     .filter(|s| request.agent.as_ref().is_none_or(|a| *a == s.harness))
                     .filter(|s| {
                         request.skill.as_ref().is_none_or(|skill| {

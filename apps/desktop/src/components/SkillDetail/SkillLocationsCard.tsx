@@ -36,7 +36,9 @@ import { scopeMarker, scopePresence } from "../../lib/skill-scope-model";
 import type { InstalledSkill } from "@skill-studio/lib";
 
 interface SkillLocationsCardProps {
-  projects?: string[];
+  projectFolders?: string[];
+  /** The repository of each of `projectFolders` that is a git worktree. */
+  projectRepos?: Record<string, string>;
   skill: InstalledSkill;
   /** Opens `SkillCompareDialog` - shown as a "Compare copies" title link only when a copy has drifted. */
   onCompareCopies?: () => void;
@@ -70,7 +72,8 @@ function PendingSpinner() {
  */
 export function SkillLocationsCard({
   skill,
-  projects = [],
+  projectFolders = [],
+  projectRepos = {},
   onCompareCopies,
   page,
 }: SkillLocationsCardProps) {
@@ -181,7 +184,8 @@ export function SkillLocationsCard({
                       <HomeProjectSwitches
                         group={group}
                         groups={groups}
-                        projects={projects}
+                        projectFolders={projectFolders}
+                        projectRepos={projectRepos}
                         exceptions={skill.exceptions ?? []}
                         onAction={actions.run}
                       />

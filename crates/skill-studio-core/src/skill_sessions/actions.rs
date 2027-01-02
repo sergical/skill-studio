@@ -12,8 +12,8 @@ use serde_json::Value;
 
 use super::{
     history_start, listing_scopes, read_claude_sessions, read_codex_sessions, resolve_name,
-    AgentId, CoreError, ListingRequest, OpContext, Operation, ParsedSession, RootScope, Runtime,
-    SkillSessionsRequest, DEFAULT_SESSIONS, MAX_SESSIONS,
+    session_folders, AgentId, CoreError, ListingRequest, OpContext, Operation, ParsedSession,
+    Runtime, SkillSessionsRequest, DEFAULT_SESSIONS, MAX_SESSIONS,
 };
 use crate::skill_uses::{
     codex::{command_from_function_call_args, exec_input_code, exec_input_literals},
@@ -159,10 +159,9 @@ pub fn report_for_agent(
                 ..ListingRequest::default()
             },
         )?;
-        let project = match scopes.last() {
-            Some(RootScope::Project(p)) => Some(p.0.as_path()),
-            _ => None,
-        };
+        let folders = scopes
+            .last()
+            .map_or_else(Vec::new, |scope| session_folders(rt, scope));
         let _guard = rt.ports.history.guard_read_data_folder()?;
         let now = rt.ports.clock.now();
         let since = history_start(now);
@@ -182,14 +181,14 @@ pub fn report_for_agent(
         if selected.is_none_or(|id| id == AgentId::CLAUDE_CODE) {
             report.add(
                 AgentId::CLAUDE_CODE,
-                read_claude_sessions(rt, ctx, project, since, limit, true)?,
+                read_claude_sessions(rt, ctx, &folders, since, limit, true)?,
                 now,
             );
         }
         if selected.is_none_or(|id| id == AgentId::CODEX) {
             report.add(
                 AgentId::CODEX,
-                read_codex_sessions(rt, ctx, project, since, limit, true)?,
+                read_codex_sessions(rt, ctx, &folders, since, limit, true)?,
                 now,
             );
         }

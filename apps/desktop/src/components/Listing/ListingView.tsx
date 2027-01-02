@@ -6,6 +6,7 @@ import {
   agentDisplayName,
   homeRelativePath,
   historyNote,
+  worktreesLast,
 } from "@skill-studio/lib";
 import type {
   HarnessListing,
@@ -627,7 +628,10 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
   }));
   const scopes = [
     { value: GLOBAL, label: "Global" },
-    ...(snapshot?.projects ?? []).map((p) => ({ value: p, label: p })),
+    ...worktreesLast(snapshot?.project_folders ?? [], snapshot?.project_repos).map((p) => ({
+      value: p,
+      label: p,
+    })),
   ];
   const preview = row?.evidence === "preview";
   const manyFolders = row ? folderCounts(listedEntries(row)).length > 1 : false;

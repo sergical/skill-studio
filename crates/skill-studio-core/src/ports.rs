@@ -415,7 +415,7 @@ pub trait ScopeFs: Send + Sync {
         &self,
         _home: &Path,
         _databases: Option<&[PathBuf]>,
-        _project: Option<&Path>,
+        _folders: &[PathBuf],
         _since: DateTime<Utc>,
         _limit: usize,
     ) -> Vec<crate::skill_sessions::ParsedSession> {

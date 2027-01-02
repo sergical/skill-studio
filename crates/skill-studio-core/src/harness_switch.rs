@@ -13,6 +13,7 @@ use crate::dto::{AgentSetting, SkillException};
 use crate::identity::AgentId;
 use crate::opencode_config::{self, pattern_matches, AgentState, Decided, OpencodeRules};
 use crate::ports::{FileFacts, FileKind, ScopeFs};
+use crate::project_repo::{git_top, shared_git_folder};
 use crate::scope::{NormalizedScope, PhysicalRoot};
 
 /// Cap on a harness config file this crate reads, matching the order of
@@ -74,17 +75,9 @@ pub(crate) fn without_mark(text: &[u8]) -> &[u8] {
 /// (measured with 2.1.358). `None` when that is the project's own, or `home`,
 /// where Claude Code does not read it.
 pub(crate) fn claude_shared_file(fs: &dyn ScopeFs, home: &Path, project: &Path) -> Option<PathBuf> {
-    let mut folders = project.ancestors();
-    let top = folders.find(|folder| fs.symlink_metadata(&folder.join(".git")).is_ok())?;
-    let main = || {
-        let read = |file: &Path| fs.read_capped(file, HARNESS_CONFIG_MAX_BYTES).ok();
-        let link = String::from_utf8(read(&top.join(".git"))?).ok()?;
-        let of_worktree = top.join(link.strip_prefix("gitdir:")?.trim());
-        let shared = String::from_utf8(read(&of_worktree.join("commondir"))?).ok()?;
-        let shared = fs.canonicalize(&of_worktree.join(shared.trim())).ok()?;
-        Some(shared.parent()?.to_path_buf())
-    };
-    let main = main().unwrap_or_else(|| top.to_path_buf());
+    let top = git_top(fs, project)?;
+    let shared = shared_git_folder(fs, top);
+    let main = shared.as_deref().and_then(Path::parent).unwrap_or(top);
     (main != project && main != home).then(|| main.join(CLAUDE_LOCAL))
 }
 

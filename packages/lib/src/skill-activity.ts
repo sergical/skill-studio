@@ -28,8 +28,12 @@ export const ALL_ACTIVITY: ActivityFilter = { harness: "all", trigger: "all" };
 /** Labels and menu hints for each `SkillTrigger`, in display order. */
 export const TRIGGERS: { id: SkillTrigger; label: string; hint: string }[] = [
   { id: "user", label: "Typed", hint: "You typed /name" },
-  { id: "agent", label: "Called by the model", hint: "The model called the skill tool" },
-  { id: "file_read", label: "SKILL.md read", hint: "The model opened the skill's SKILL.md" },
+  { id: "agent", label: "Called by the model", hint: "The agent chose it for the task" },
+  {
+    id: "file_read",
+    label: "SKILL.md read",
+    hint: "The agent opened the file itself, without the skill tool",
+  },
 ];
 
 export function triggerLabel(id: SkillTrigger): string {

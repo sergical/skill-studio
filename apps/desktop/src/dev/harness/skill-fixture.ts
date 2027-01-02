@@ -1337,6 +1337,13 @@ export function buildHarnessSnapshot(skillCount = 0): SkillSnapshot {
     skills_revision: 1,
     skills: padSkills(skillCount),
     projects: [HARNESS_PROJECT, ACME_PROJECT, PERSONAL_PROJECT, BACKEND_PROJECT, MOBILE_PROJECT],
+    project_folders: [
+      HARNESS_PROJECT,
+      ACME_PROJECT,
+      PERSONAL_PROJECT,
+      BACKEND_PROJECT,
+      MOBILE_PROJECT,
+    ],
     invocations: [...invocationStatsBySkill.entries()].map(([skill, stats]) => ({
       skill,
       last_24_hours: stats.last_24_hours,

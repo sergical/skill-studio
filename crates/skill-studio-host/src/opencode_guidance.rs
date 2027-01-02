@@ -19,11 +19,12 @@ struct SkillGuidance {
 pub(crate) fn read_opencode_guidance(
     home: &Path,
     databases: Option<&[PathBuf]>,
-    project: Option<&Path>,
+    folders: &[PathBuf],
     since: DateTime<Utc>,
     limit: usize,
 ) -> Vec<ParsedSession> {
     let mut sessions = Vec::new();
+    let wanted = (!folders.is_empty()).then(|| serde_json::json!(folders).to_string());
     let paths = databases.map_or_else(
         || default_opencode_databases(&home.join(OPENCODE_DATA_ROOT)),
         <[_]>::to_vec,
@@ -48,15 +49,15 @@ pub(crate) fn read_opencode_guidance(
         };
         let sql = format!(
             "SELECT s.id, s.directory, s.time_updated, {source}
-             WHERE s.time_updated >= ?1 AND (?2 IS NULL OR s.directory = ?2)
+             WHERE s.time_updated >= ?1
+               AND (?2 IS NULL OR s.directory IN (SELECT value FROM json_each(?2)))
              ORDER BY s.time_updated DESC, s.id"
         );
         let Ok(mut query) = db.prepare(&sql) else {
             continue;
         };
-        let Ok(rows) = query.query_map(
-            rusqlite::params![since.timestamp_millis(), project.and_then(Path::to_str)],
-            |row| {
+        let Ok(rows) =
+            query.query_map(rusqlite::params![since.timestamp_millis(), wanted], |row| {
                 let blob: Option<String> = row.get(4)?;
                 let listing = blob
                     .as_deref()
@@ -84,8 +85,8 @@ pub(crate) fn read_opencode_guidance(
                     listing,
                     ..ParsedSession::default()
                 })
-            },
-        ) else {
+            })
+        else {
             continue;
         };
         sessions.extend(

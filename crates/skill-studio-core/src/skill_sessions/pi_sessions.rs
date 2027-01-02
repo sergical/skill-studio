@@ -1,13 +1,14 @@
 //! pi v3 JSONL on the last saved branch. Only the structured skills field is evidence.
 use super::{
-    jsonl_files, newest, read_lines, subdirs, temporary_dir, ParsedSession, RecordedEntry,
+    in_folders, jsonl_files, newest, read_lines, subdirs, temporary_dir, ParsedSession,
+    RecordedEntry,
 };
 use crate::error::CoreError;
 use crate::ports::{OpContext, Runtime};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Listing = Vec<(String, RecordedEntry)>;
 
@@ -160,7 +161,7 @@ fn read_pi_session(rt: &Runtime, path: &Path) -> Option<ParsedSession> {
 pub(super) fn read_pi_sessions(
     rt: &Runtime,
     ctx: &OpContext,
-    project: Option<&Path>,
+    folders: &[PathBuf],
     since: DateTime<Utc>,
     limit: usize,
 ) -> Result<Vec<ParsedSession>, CoreError> {
@@ -174,9 +175,7 @@ pub(super) fn read_pi_sessions(
         ctx.checkpoint()?;
         if let Some(session) = read_pi_session(rt, &path) {
             let cwd = session.project_path.as_deref();
-            if cwd.is_some_and(|p| temporary_dir(rt, p))
-                || project.is_some_and(|project| cwd.map(Path::new) != Some(project))
-            {
+            if cwd.is_some_and(|p| temporary_dir(rt, p)) || !in_folders(folders, cwd) {
                 continue;
             }
             sessions.push(session);

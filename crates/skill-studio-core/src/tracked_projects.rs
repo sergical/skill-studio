@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ownership::{skill_studio_json_path, OWNERSHIP_LEDGER_MAX_BYTES};
 use crate::ports::{FileKind, ScopeFs};
+use crate::project_repo::worktree_repo;
 use crate::scope::PhysicalRoot;
 
 /// Skill directories (relative to a project root) whose presence marks a
@@ -240,7 +241,8 @@ impl TrackedProjects {
     /// [`ScopeFs::canonicalize`] is dropped as missing. The home is compared
     /// by canonical path when it can be canonicalized, and by the path as
     /// given otherwise - a home that can't be resolved still must not slip
-    /// into the result through a lexical match. The result is sorted and
+    /// into the result through a lexical match. A candidate in a git worktree
+    /// of an excluded repository is excluded with it. The result is sorted and
     /// deduplicated by canonical path; `lexical` keeps the path as the
     /// caller or the file gave it.
     pub fn resolve(
@@ -254,6 +256,10 @@ impl TrackedProjects {
             .iter()
             .filter_map(|p| fs.canonicalize(p).ok())
             .collect();
+        let in_excluded_repo = |folder: &PathBuf| {
+            !excluded.is_empty()
+                && worktree_repo(fs, folder).is_some_and(|repo| excluded.contains(&repo))
+        };
         let home_canonical = fs.canonicalize(home).ok();
         let added_expanded = self.added.iter().flat_map(|added| {
             if is_pattern(added) {
@@ -264,6 +270,7 @@ impl TrackedProjects {
         });
         let mut roots: Vec<PhysicalRoot> = candidates
             .into_iter()
+            .filter(|folder| !in_excluded_repo(folder))
             .chain(added_expanded)
             .filter_map(|lexical| {
                 let canonical = fs.canonicalize(&lexical).ok()?;

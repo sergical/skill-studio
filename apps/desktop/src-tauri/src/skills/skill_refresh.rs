@@ -25,6 +25,7 @@ use notify_debouncer_mini::{new_debouncer_opt, Config as DebounceConfig, Debounc
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
+use skill_studio_core::project_repo::ProjectRepos;
 use skill_studio_core::skill_health::HistoryStatus;
 use skill_studio_core::skill_uses::{InvocationHeatmap, SkillInvocationStats, SkillUseFilter};
 use skill_studio_core::tracked_projects::{self, TrackedProjects};
@@ -108,7 +109,16 @@ pub struct SkillSnapshot {
     #[serde(default)]
     pub skills_revision: u64,
     pub skills: Vec<InstalledSkill>,
+    /// The projects to show: each folder of `project_folders`, a git worktree as
+    /// its repository, once.
     pub projects: Vec<String>,
+    /// Every project folder the scan read, each worktree as its own: the
+    /// choices for a change that is saved in the chosen folder.
+    #[serde(default)]
+    pub project_folders: Vec<String>,
+    /// The repository of each of `project_folders` that is a git worktree.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_repos: BTreeMap<String, String>,
     pub invocations: Vec<SkillInvocationStats>,
     /// Agents with retained usage records, including uses of skills since removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,7 +229,11 @@ impl SkillRefreshState {
         self.snapshot
             .read()
             .ok()
-            .and_then(|snapshot| snapshot.as_ref().map(|snapshot| snapshot.projects.clone()))
+            .and_then(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.project_folders.clone())
+            })
             .map_or_else(
                 || effective_project_paths(home),
                 |projects| Ok(projects.into_iter().map(PathBuf::from).collect()),
@@ -998,9 +1012,11 @@ fn rebuild_watched_snapshot_at(
                 if let Ok(index) = state.invocation_index.try_lock() {
                     if index.can_preview(home, &sources) {
                         let known_skills = built.skills.iter().map(|s| s.name.clone()).collect();
+                        let repos = index.project_repos(home, &built.project_folders);
                         let filter = SkillUseFilter {
                             known_skills: &known_skills,
                             sources: &sources,
+                            repos: &repos,
                         };
                         let (invocations, agents) = index.stats_with_history_at(now, &filter);
                         built.invocations = invocations;
@@ -1301,7 +1317,8 @@ fn reconcile_skill_names_at(
         state.mark_skills_dirty();
         return Ok(());
     };
-    let mut candidates: BTreeSet<PathBuf> = current.projects.iter().map(PathBuf::from).collect();
+    let mut candidates: BTreeSet<PathBuf> =
+        current.project_folders.iter().map(PathBuf::from).collect();
     candidates.extend(affected_projects.iter().cloned());
     let projects = resolve_project_paths(home, candidates);
 
@@ -1432,7 +1449,7 @@ pub(crate) fn rebuild_invocations_at(
     before_indexing: impl FnOnce(),
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (revision, known_skills): (u64, BTreeSet<String>) = {
+    let (revision, folders, known_skills): (u64, Vec<String>, BTreeSet<String>) = {
         let guard = state
             .snapshot
             .read()
@@ -1442,6 +1459,7 @@ pub(crate) fn rebuild_invocations_at(
         };
         (
             snapshot.revision,
+            snapshot.project_folders.clone(),
             snapshot
                 .skills
                 .iter()
@@ -1462,9 +1480,11 @@ pub(crate) fn rebuild_invocations_at(
     // below, so a rebuild that straddles an hour boundary doesn't record the
     // new hour against cutoffs computed for the old one.
     let now = Utc::now();
+    let repos = invocation_index.project_repos(home, &folders);
     let filter = SkillUseFilter {
         known_skills: &known_skills,
         sources: &sources,
+        repos: &repos,
     };
     let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
@@ -1843,9 +1863,9 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                 let prior = (full_check || requested)
                     .then(|| {
                         state.snapshot.read().ok().and_then(|guard| {
-                            guard
-                                .as_ref()
-                                .and_then(|s| serde_json::to_vec(&(&s.skills, &s.projects)).ok())
+                            guard.as_ref().and_then(|s| {
+                                serde_json::to_vec(&(&s.skills, &s.project_folders)).ok()
+                            })
                         })
                     })
                     .flatten();
@@ -1858,7 +1878,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     pending_paths.clear();
                     last_full_check = Instant::now();
                     if let Some(previous) = prior {
-                        if serde_json::to_vec(&(&snapshot.skills, &snapshot.projects))
+                        if serde_json::to_vec(&(&snapshot.skills, &snapshot.project_folders))
                             .is_ok_and(|current| current != previous)
                         {
                             eprintln!("skill refresh: full check found changes missing from the published snapshot");
@@ -2226,7 +2246,7 @@ fn watch_snapshot_folders(home: &Path, state: &SkillRefreshState, watcher: &mut 
         .snapshot
         .read()
         .ok()
-        .and_then(|guard| guard.as_ref().map(|s| s.projects.clone()))
+        .and_then(|guard| guard.as_ref().map(|s| s.project_folders.clone()))
     {
         Some(projects) => projects.into_iter().map(PathBuf::from).collect(),
         None => match effective_project_paths(home) {
@@ -2502,6 +2522,12 @@ fn pulled_since(
     pulled.is_some_and(|pulled| pulled > checked) || (checked_fork && other_version)
 }
 
+/// The repository of each of `folders` that is a git worktree.
+fn project_repos(home: &Path, folders: &[PathBuf]) -> ProjectRepos {
+    let folders = folders.iter().filter_map(|folder| folder.to_str());
+    ProjectRepos::read(&skill_studio_host::RealFs::new(), home, folders)
+}
+
 /// Recompute registry, update, settings file, and invocation fields on freshly
 /// assembled skills. Both full and targeted discovery use this same path.
 /// `pub(crate)` (rather than private) so a `commands.rs` test can rebuild
@@ -2517,6 +2543,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
     plugin_versions: &skill_plugin_update::PluginVersionCache,
     current_owner_ids: &[String],
 ) -> Result<(), String> {
+    let repos = project_repos(home, projects);
     for skill in skills.iter_mut() {
         skill.has_update = false;
         skill.update_owner_ids.clear();
@@ -2528,6 +2555,9 @@ pub(crate) fn apply_skill_snapshot_overlays(
         skill.parked_at = None;
         for deployment in &mut skill.deployments {
             deployment.codex_implicit_invocation = None;
+            let folder = deployment.project_path.as_deref();
+            let repo = folder.and_then(|folder| repos.repo_of(folder));
+            deployment.project_repo = repo.map(str::to_owned);
         }
     }
 
@@ -3273,9 +3303,11 @@ fn build_snapshot_releasing(
         if let Err(error) = index.save(cache_path) {
             eprintln!("skill refresh: failed to save invocation cache: {error}");
         }
+        let repos = index.project_repos(home, &project_paths);
         let filter = SkillUseFilter {
             known_skills: &known_skills,
             sources: &sources,
+            repos: &repos,
         };
         (
             index.stats_with_history_at(now, &filter),
@@ -3292,15 +3324,24 @@ fn build_snapshot_releasing(
     let (invocations, agents_with_history) = stats;
     let invocations_ms = invocations_start.elapsed().as_millis();
     let skill_count = skills.len();
+    let repos = project_repos(home, &project_paths);
+    let project_folders: Vec<String> = project_paths
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let projects: BTreeSet<&str> = project_folders
+        .iter()
+        .map(|folder| repos.project_of(folder))
+        .collect();
+    let projects = projects.into_iter().map(str::to_owned).collect();
 
     let snapshot = SkillSnapshot {
         revision: 0,
         skills_revision: 0,
         skills,
-        projects: project_paths
-            .into_iter()
-            .map(|p| p.to_string_lossy().to_string())
-            .collect(),
+        projects,
+        project_folders,
+        project_repos: repos.into_map(),
         invocations,
         agents_with_history: Some(agents_with_history),
         history_status: report.history_status.clone(),
@@ -3429,7 +3470,7 @@ struct KnownSkills {
 
 impl KnownSkills {
     fn from_snapshot(home: &Path, snapshot: &SkillSnapshot) -> Self {
-        let projects: Vec<PathBuf> = snapshot.projects.iter().map(PathBuf::from).collect();
+        let projects: Vec<PathBuf> = snapshot.project_folders.iter().map(PathBuf::from).collect();
         Self {
             roots: agents::skill_roots(home, &projects)
                 .into_iter()
@@ -3922,6 +3963,8 @@ mod tests {
                 health: Default::default(),
             }],
             projects: Vec::new(),
+            project_folders: Vec::new(),
+            project_repos: Default::default(),
             invocations: Vec::new(),
             agents_with_history: None,
             history_status: Default::default(),

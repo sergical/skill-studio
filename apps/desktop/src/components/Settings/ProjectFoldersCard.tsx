@@ -108,14 +108,17 @@ function joinWithAnd(items: string[]): string {
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** One skill per project path its deployments touch, counted once even when a skill deploys to
- * the same project through more than one harness - matches `SkillsView.tsx`'s own scope match. */
+/** One skill per project its deployments touch: each folder, and the repository of a worktree.
+ * Counted once even when a skill deploys to the same project through more than one harness -
+ * matches `SkillsView.tsx`'s own scope match. */
 function countSkillsByProject(snapshot: SkillSnapshot | undefined): Map<string, number> {
   const counts = new Map<string, number>();
   for (const skill of snapshot?.skills ?? []) {
-    const projectPaths = new Set(
-      skill.deployments.map((d) => d.project_path).filter((path): path is string => Boolean(path)),
-    );
+    const projectPaths = new Set<string>();
+    for (const { project_path, project_repo } of skill.deployments) {
+      if (project_path) projectPaths.add(project_path);
+      if (project_repo) projectPaths.add(project_repo);
+    }
     for (const path of projectPaths) {
       counts.set(path, (counts.get(path) ?? 0) + 1);
     }
@@ -124,7 +127,7 @@ function countSkillsByProject(snapshot: SkillSnapshot | undefined): Map<string, 
 }
 
 /** The row's secondary line: a missing-folder warning, a pattern's match count, or a plain
- * folder's discovered/added label and skill count. Split out of `FolderRow` to keep it a single
+ * folder's skill count, and "Added by you" on the few that were not found in agent history. Split out of `FolderRow` to keep it a single
  * flat branch instead of nested ternaries. */
 function FolderSecondaryText({
   folder,
@@ -160,10 +163,11 @@ function FolderSecondaryText({
   }
   return (
     <>
-      {isDiscovered ? "Found in agent history" : "Added by you"}
-      {" · "}
+      {!isDiscovered && "Added by you · "}
       <span className="tabular-nums">
         {skillCount} {skillCount === 1 ? "skill" : "skills"}
+        {folder.worktrees > 0 &&
+          ` · ${folder.worktrees} ${folder.worktrees === 1 ? "worktree" : "worktrees"}`}
       </span>
     </>
   );
@@ -302,15 +306,17 @@ function FolderList({
       <CollapsiblePanel>
         {addFormOpen && <ProjectFolderAddForm onAdd={onAddTypedPath} onClose={onCloseAddForm} />}
         <ul className="m-0 list-none border-t border-border-subtle p-0">
-          {folders.map((folder) => (
-            <FolderRow
-              key={folder.path}
-              folder={folder}
-              skillCount={skillCounts.get(folder.path) ?? 0}
-              onStopTracking={onStopTracking}
-              onRemove={onRemove}
-            />
-          ))}
+          {[...folders]
+            .sort((a, b) => Number(b.missing) - Number(a.missing))
+            .map((folder) => (
+              <FolderRow
+                key={folder.path}
+                folder={folder}
+                skillCount={skillCounts.get(folder.path) ?? 0}
+                onStopTracking={onStopTracking}
+                onRemove={onRemove}
+              />
+            ))}
         </ul>
       </CollapsiblePanel>
     </Collapsible>

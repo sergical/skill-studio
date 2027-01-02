@@ -206,11 +206,11 @@ impl ScopeFs for RealFs {
         &self,
         home: &Path,
         databases: Option<&[PathBuf]>,
-        project: Option<&Path>,
+        folders: &[PathBuf],
         since: DateTime<Utc>,
         limit: usize,
     ) -> Vec<skill_studio_core::skill_sessions::ParsedSession> {
-        crate::opencode_guidance::read_opencode_guidance(home, databases, project, since, limit)
+        crate::opencode_guidance::read_opencode_guidance(home, databases, folders, since, limit)
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {

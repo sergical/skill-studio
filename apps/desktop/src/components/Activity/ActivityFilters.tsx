@@ -189,6 +189,7 @@ export function ActivityFilters({
           <MenuSeparator />
           {TRIGGERS.map(({ id, label, hint }) => {
             const n = triggerCounts[id] ?? 0;
+            if (n === 0 && id !== trigger) return null;
             return (
               <MenuRadioItem
                 key={id}

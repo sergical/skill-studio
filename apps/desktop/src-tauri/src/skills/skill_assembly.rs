@@ -206,6 +206,7 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
         symlink_is_broken: dto.symlink_is_broken,
         symlink_error: dto.symlink_error.clone(),
         project_path: project_path_from_core(&dto.root),
+        project_repo: None,
         resolved_path: dto
             .resolved_path
             .as_ref()

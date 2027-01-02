@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Duration, Utc};
 use proptest::prelude::*;
 use skill_studio_core::discovery_sources::DiscoverySources;
+use skill_studio_core::project_repo::ProjectRepos;
 use skill_studio_core::skill_uses::{
     skill_heatmap, skill_stats, SkillInvocation, SkillTrigger, SkillUseFilter,
 };
@@ -60,7 +61,8 @@ proptest! {
         let known_skills: BTreeSet<String> = ["review".into(), "deploy".into()].into();
         let mut sources = DiscoverySources::default();
         sources.set("codex", codex_on);
-        let filter = SkillUseFilter { known_skills: &known_skills, sources: &sources };
+        let repos = ProjectRepos::default();
+        let filter = SkillUseFilter { known_skills: &known_skills, sources: &sources, repos: &repos };
         let stats = skill_stats(&uses, &filter, now());
 
         for row in &stats {

@@ -496,6 +496,9 @@ export function installMockTauri(
         path,
         source: addedSet.has(path) ? "added" : "discovered",
         missing: false,
+        worktrees: Object.values(currentSnapshot.project_repos ?? {}).filter(
+          (repo) => repo === path,
+        ).length,
         matches: null,
       });
     }
@@ -503,13 +506,13 @@ export function installMockTauri(
       const matches = currentSnapshot.projects.filter(
         (path) => path.slice(0, path.lastIndexOf("/")) === parent,
       ).length;
-      rows.push({ path: pattern, source: "added", missing: false, matches });
+      rows.push({ path: pattern, source: "added", missing: false, worktrees: 0, matches });
     }
 
     const listedPaths = new Set(rows.map((row) => row.path));
     for (const path of plainAddedSet) {
       if (!listedPaths.has(path))
-        rows.push({ path, source: "added", missing: true, matches: null });
+        rows.push({ path, source: "added", missing: true, worktrees: 0, matches: null });
     }
     return rows;
   }

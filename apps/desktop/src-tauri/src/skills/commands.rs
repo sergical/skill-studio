@@ -416,6 +416,8 @@ mod tests {
                 health: Default::default(),
             }],
             projects: Vec::new(),
+            project_folders: Vec::new(),
+            project_repos: Default::default(),
             invocations: Vec::new(),
             agents_with_history: None,
             history_status: Default::default(),
@@ -1418,7 +1420,8 @@ pub(super) fn build_update_request(
             let home = dirs::home_dir().ok_or_else(|| {
                 ErrorEntry::new(ErrorCode::InvalidScope, "Could not find home directory")
             })?;
-            let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
+            let project_paths: Vec<PathBuf> =
+                snapshot.project_folders.iter().map(Into::into).collect();
             let ledgers = super::skill_ownership::load_ownership_ledgers(&home, &project_paths);
             let entry = skill_lifecycle::dotagents_update_entry(&ledgers, deployment, &skill.name)?;
             // The core's one rule: only a row's own commit pin moves.

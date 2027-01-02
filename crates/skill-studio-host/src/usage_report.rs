@@ -19,6 +19,7 @@ use skill_studio_core::dto::{Completeness, Inventory};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{RootKind, RootScope};
 use skill_studio_core::ops::{OpStatus, Outcome};
+use skill_studio_core::project_repo::live_worktrees;
 use skill_studio_core::skill_health::HistoryStatus;
 use skill_studio_core::skill_uses::{
     history_start, SkillInvocation, SkillTrigger, SkillTriggerCounts, HISTORY_DAYS,
@@ -73,7 +74,7 @@ pub struct SkillUsageRow {
     #[serde(skip_serializing)]
     #[schemars(skip)]
     pub agent_triggers: BTreeMap<String, SkillTriggerCounts>,
-    /// Uses in the window, by the recorded project folder, for the schema 2
+    /// Uses in the window, by project, a worktree as its repository, for the schema 2
     /// `usage` read.
     #[serde(skip_serializing)]
     #[schemars(skip)]
@@ -135,7 +136,8 @@ pub struct SkillUsage {
 pub struct UsageFilter {
     /// Exact recorded harness id, or all harnesses.
     pub harness: Option<String>,
-    /// Exact recorded project paths, or all projects when empty.
+    /// Projects by path, or all when empty. A repository also selects the uses
+    /// in its worktrees; a worktree selects its own.
     pub projects: Vec<PathBuf>,
     /// Start of the window. Replaces `days` before the end when set.
     pub since: Option<DateTime<Utc>>,
@@ -437,6 +439,21 @@ impl SkillUsage {
         )
     }
 
+    /// The folders whose sessions belong to the selected projects: each project,
+    /// and the worktrees that count as it.
+    pub(crate) fn session_folders(&self, home: &Path, selection: &UsageFilter) -> Vec<PathBuf> {
+        let repos = self.index.project_repos(home, &selection.projects);
+        let mut folders = Vec::new();
+        for project in &selection.projects {
+            // Rebuilt from its parts so `/work/` reads the same folder as `/work`.
+            let project: PathBuf = project.components().collect();
+            folders.extend(repos.worktrees_of(&project));
+            folders.extend(live_worktrees(&RealFs::new(), &project));
+            folders.push(project);
+        }
+        folders
+    }
+
     /// Tallies the requested names and records which agents have any observed
     /// use in the retained history, including uses of skills since removed.
     pub(crate) fn history(
@@ -484,6 +501,8 @@ impl SkillUsage {
         observations.sort();
         observations.dedup();
         let history = history_start(now);
+        let known = [&inventory.projects[..], &selection.projects].concat();
+        let repos = self.index.project_repos(home, &known);
         let mut by_skill: BTreeMap<&str, Tally> = installed
             .iter()
             .map(|name| (name.as_str(), Tally::default()))
@@ -496,9 +515,10 @@ impl SkillUsage {
                 harness.as_deref().is_none_or(|id| id == u.harness)
                     && (selection.projects.is_empty()
                         || selection.projects.iter().any(|p| {
-                            u.project_path
-                                .as_deref()
-                                .is_some_and(|recorded| Path::new(recorded) == p)
+                            u.project_path.as_deref().is_some_and(|recorded| {
+                                Path::new(recorded) == p
+                                    || Path::new(repos.project_of(recorded)) == p
+                            })
                         }))
             })
             .collect();
@@ -526,8 +546,9 @@ impl SkillUsage {
             };
             tally.recent += 1;
             *tally.agents.entry(use_.harness.clone()).or_insert(0) += 1;
-            if let Some(project) = &use_.project_path {
-                *tally.projects.entry(project.clone()).or_insert(0) += 1;
+            if let Some(folder) = &use_.project_path {
+                let project = repos.project_of(folder).to_owned();
+                *tally.projects.entry(project).or_insert(0) += 1;
             }
             if let Some(session) = use_.use_session.as_ref().or(use_.session.as_ref()) {
                 tally
@@ -729,6 +750,7 @@ mod tests {
     use skill_studio_core::ops;
     use skill_studio_core::ports::{OpContext, Runtime};
     use skill_studio_core::scope::ProjectSelection;
+    use skill_studio_core::skill_uses::SkillUseFilter;
     use skill_studio_core::RuntimeScope;
     use std::fs;
     use std::sync::Arc;
@@ -814,6 +836,74 @@ mod tests {
             .iter()
             .find(|row| row.skill == skill)
             .expect("every installed skill has a row")
+    }
+
+    /// The owner saw one repository as 40 and more projects, one per agent worktree.
+    #[test]
+    fn uses_in_worktrees_count_for_their_repository_also_after_the_worktree_is_gone() {
+        let fixture = fixture();
+        let home = &fixture.home;
+        let repo = home.join("src/app");
+        let of_worktree = repo.join(".git/worktrees/live");
+        let places = home.join(".t3/worktrees/app");
+        let (live, gone) = (places.join("t3-live"), places.join("t3-gone"));
+        fs::create_dir_all(&of_worktree).unwrap();
+        fs::create_dir_all(&live).unwrap();
+        fs::write(of_worktree.join("commondir"), "../..\n").unwrap();
+        fs::write(
+            of_worktree.join("gitdir"),
+            live.join(".git").display().to_string(),
+        )
+        .unwrap();
+        fs::write(
+            live.join(".git"),
+            format!("gitdir: {}\n", of_worktree.display()),
+        )
+        .unwrap();
+        let transcripts = home.join(".claude/projects/app");
+        fs::create_dir_all(&transcripts).unwrap();
+        // Only worktrees of `lib` used a skill, and all of them are gone.
+        let lib = home.join("src/lib");
+        fs::create_dir_all(lib.join(".git")).unwrap();
+        let of_lib = home.join(".t3/worktrees/lib/t3-old");
+        for (day, folder) in [(1, &repo), (2, &live), (4, &gone), (5, &of_lib)] {
+            let line = claude_skill_line("gamma", &days_ago(day));
+            let line = line.replace("/work", folder.to_str().unwrap());
+            fs::write(
+                transcripts.join(format!("{day}.jsonl")),
+                format!("{line}\n"),
+            )
+            .unwrap();
+        }
+
+        let mut usage = SkillUsage::load_read_only(None);
+        for (project, uses) in [(&repo, 3), (&lib, 1)] {
+            let only = UsageFilter {
+                projects: vec![project.clone()],
+                ..UsageFilter::default()
+            };
+            let report = usage.report_filtered(home, &scan(home), 30, now(), &only);
+            let projects = BTreeMap::from([(project.display().to_string(), uses)]);
+            assert_eq!(row(&report, "gamma").projects, projects);
+        }
+
+        // Activity counts projects from the hourly uses; `scan` adds one in `/work`.
+        let repos = usage.index.project_repos(home, &[&lib]);
+        let filter = SkillUseFilter {
+            known_skills: &BTreeSet::from(["gamma".to_owned()]),
+            sources: &DiscoverySources::default(),
+            repos: &repos,
+        };
+        let activity = usage.index.stats_at(now(), &filter);
+        let projects: BTreeSet<_> = activity[0]
+            .by_hour
+            .iter()
+            .filter_map(|use_| use_.project_path.as_deref().map(Path::new))
+            .collect();
+        assert_eq!(
+            projects,
+            BTreeSet::from([&*lib, &*repo, Path::new("/work")])
+        );
     }
 
     #[test]

@@ -10,6 +10,8 @@
 import {
   FOLDERS_ALSO_READ,
   agentIdFromDeploymentLabel,
+  basename,
+  copyProjectName,
   AGENTS_READING_SHARED_ROOT,
   describeSpecViolations,
   agentDisplayName,
@@ -528,7 +530,7 @@ interface GroupContext {
 function driftReferenceName(reference: Deployment | null, ctx: GroupContext): string {
   if (!reference) return "the other copies";
   const sameScope = scopeKeyOf(reference) === ctx.scopeKey;
-  const where = sameScope ? "" : ` in ${scopeLabelOf(scopeKeyOf(reference))}`;
+  const where = sameScope ? "" : ` in ${scopeLabelOf(scopeKeyOf(reference), reference)}`;
   return reference.agent === "shared"
     ? `the Universal folder${where}`
     : `the ${harnessLabelFromAgent(reference.agent)} copy${where}`;
@@ -652,10 +654,9 @@ function scopeKeyOf(d: Deployment): string {
   return d.scope === "project" && d.project_path ? d.project_path : "";
 }
 
-function scopeLabelOf(key: string): string {
+function scopeLabelOf(key: string, copy: Deployment): string {
   if (key === "") return "Global";
-  const basename = key.split("/").filter(Boolean).pop() ?? key;
-  return `Project · ${basename}`;
+  return `Project · ${copyProjectName(copy) ?? basename(key)}`;
 }
 
 /**
@@ -844,7 +845,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     });
 
     return {
-      label: scopeLabelOf(key),
+      label: scopeLabelOf(key, all[0]),
       isGlobal,
       projectPath: key === "" ? undefined : key,
       shared,
