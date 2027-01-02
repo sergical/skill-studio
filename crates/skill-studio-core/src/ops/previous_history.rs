@@ -1538,7 +1538,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         || row.payload.get("dotagents").is_some()
         || row.inverse.is_some()
         || active.file_name().and_then(|n| n.to_str()) != Some(name)
-        || !original_parent(rt, from, row.ts)
+        || !original_way(rt, from, row.ts)
         || !vacant(from)
         || !original_entry(rt, to, row.ts)
         || !fs
@@ -1577,7 +1577,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
     // second skill in place even when Park would normally migrate it.
     if slot != dir.join(name)
         || !vacant(&dir.join("SKILL.md"))
-        || !original_parent(rt, &marker, row.ts)
+        || !original_way(rt, &marker, row.ts)
     {
         return false;
     }
