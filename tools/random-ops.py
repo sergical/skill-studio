@@ -174,8 +174,7 @@ class Sequence:
                     path = Path(folder) / name
                     key = str(relative / name)
                     inside = str(Path(key).relative_to(top.name))
-                    if inside == ".agents/skill-studio.json" or (
-                            name == ".origin" and "skills-parked" in Path(inside).parts):
+                    if inside == ".agents/skill-studio.json":
                         continue
                     if path.is_symlink():
                         files[key] = f"link to {os.readlink(path)}"

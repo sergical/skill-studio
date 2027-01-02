@@ -8484,14 +8484,9 @@ fn restore_event_body(
         );
         if let Some(marker) = &project_marker {
             let key = marker.parent().unwrap_or(marker);
-            let only_marker = fs.read_dir(key).is_ok_and(|entries| {
-                entries.len() == 1 && entries[0].name == crate::park_layout::PROJECT_ORIGIN_MARKER
-            });
-            let owned_marker = target.project_path.as_ref().is_some_and(|project| {
-                fs.read_capped(marker, 4096)
-                    .is_ok_and(|bytes| bytes == project.to_string_lossy().as_bytes())
-            });
-            if only_marker && owned_marker {
+            let spent = (target.project_path.as_ref())
+                .is_some_and(|project| project_marker_is_spent(fs, marker, project));
+            if spent {
                 removed_copies.push(marker.clone());
                 let recorded = session.store.patch_inverse(
                     &session.guard,
@@ -10282,6 +10277,7 @@ fn unpark_body(
         if let Ok(scoped) = crate::ports::confine(&rt.scope, fs, &marker) {
             let _ = fs.remove_file(&session.guard, &scoped);
         }
+        remove_empty_park_slot(rt, session, parent, origin_scope.project());
     }
     let relinked = (|| {
         for link_path in &links {
@@ -10595,6 +10591,42 @@ fn migrate_legacy_flat_copy(
     };
     let _ = session.store.finish(&session.guard, &id, status, None);
     result
+}
+
+/// Whether `marker` names `project` and its folder holds nothing else: no
+/// copy of that project is parked any more.
+fn project_marker_is_spent(fs: &dyn ScopeFs, marker: &Path, project: &Path) -> bool {
+    marker.parent().is_some_and(|key| {
+        fs.read_dir(key).is_ok_and(|entries| {
+            entries.len() == 1 && entries[0].name == crate::park_layout::PROJECT_ORIGIN_MARKER
+        })
+    }) && fs
+        .read_capped(marker, 4096)
+        .is_ok_and(|bytes| bytes == project.to_string_lossy().as_bytes())
+}
+
+/// Takes away what park made around a copy that left `slot`: the empty slot
+/// and, after a project's last copy, the note that names the project.
+fn remove_empty_park_slot(
+    rt: &Runtime,
+    session: &crate::ports::MutationSession,
+    slot: &Path,
+    project: Option<&Path>,
+) {
+    let parked_root = rt.scope.home.lexical.join(PARKED_ROOT_RELATIVE);
+    // The old flat layout has no slot: its copies sit in the parked root.
+    if slot == parked_root {
+        return;
+    }
+    let notes = slot.join(crate::park_layout::COPY_ORIGIN_DIR);
+    remove_park_scaffolding(rt, session, &[], &[slot.to_path_buf(), notes]);
+    let (Some(project), Some(key)) = (project, slot.parent()) else {
+        return;
+    };
+    let marker = key.join(crate::park_layout::PROJECT_ORIGIN_MARKER);
+    if project_marker_is_spent(rt.ports.fs.as_ref(), &marker, project) {
+        remove_park_scaffolding(rt, session, &[marker], &[key.to_path_buf()]);
+    }
 }
 
 /// Undoes what a failed park created: the markers it wrote, then the
