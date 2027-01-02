@@ -39,7 +39,7 @@ use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 
-use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{FileLease, RealFs, SkillInvocationIndex, SqliteHistoryOpener};
 
 use skill_studio_lib::open_event_store_at;
 use skill_studio_lib::skills::commands::remove_batch_with_runtime;
@@ -55,6 +55,7 @@ use skill_studio_lib::skills::event_store::{
 };
 use skill_studio_lib::skills::skill_dto::{LifecycleTarget, SkillEventDto};
 use skill_studio_lib::skills::skill_park::park_with_runtime;
+use skill_studio_lib::skills::skill_refresh::{build_snapshot, BuildPaths};
 use skill_studio_lib::skills::skill_update_check;
 use skill_studio_lib::skills::test_support::{
     record_legacy_conversion_and_turn_off, record_legacy_independent_copy,
@@ -359,6 +360,60 @@ fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_re
         assert!(lock_has_skill(&home, skill));
     }
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// A parked copy left behind beside the live one keeps the live copy's owner.
+/// The app refused to remove such a skill.
+#[test]
+fn remove_takes_the_live_copy_and_leaves_the_parked_one_and_undo_brings_it_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let data_root = data_root_for(&home);
+    let skill = "alpha";
+    parkable_skill(&home, skill);
+    mark_skills_sh(&home, skill);
+    let rt = runtime_with_fake_spawner(&home, &data_root);
+    let parked = ops::park(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::ParkRequest {
+            deployment_id: resolve_universal_deployment_id(&rt, skill),
+        },
+    )
+    .unwrap()
+    .parked_path;
+    parkable_skill(&home, skill);
+    let live = home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
+    let (live_before, parked_before) = (fingerprint_path(&live), fingerprint_path(&parked));
+    let (cache, updates) = (home.join("uses.json"), home.join("updates.json"));
+    let target = LifecycleTarget {
+        deployment_id: None,
+        owner_id: Some(format!("owner:v1/global/{skill}")),
+    };
+
+    let (results, changed) = remove_batch_with_runtime(&rt, &[target], || {
+        build_snapshot(
+            &home,
+            &mut SkillInvocationIndex::default(),
+            BuildPaths::new(&cache, &updates),
+            chrono::Utc::now(),
+        )
+        .map(|(snapshot, _)| snapshot)
+    })
+    .unwrap();
+
+    assert_eq!(results[0].error, None);
+    assert_eq!(changed, [skill]);
+    assert!(!live.exists() && !lock_has_skill(&home, skill));
+    assert_eq!(fingerprint_path(&parked), parked_before);
+
+    let removed = results[0].event_id.clone().unwrap();
+    let (undone, _) =
+        restore_events_with_runtime(&home, &data_root, &home.join("app_data"), &[removed]).unwrap();
+    assert_eq!(undone[0].error, None);
+    assert_eq!(fingerprint_path(&live), live_before);
+    assert_eq!(fingerprint_path(&parked), parked_before);
+    assert!(home.join(CLAUDE_ROOT_RELATIVE).join(skill).exists() && lock_has_skill(&home, skill));
 }
 
 // ---------------------------------------------------------------------

@@ -73,6 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Undo of a Remove or a Park puts the lock file back exactly as it was, and also works when you added other skills before or after that one. Before, Undo of a dotagents skill could refuse, or move its entry, which showed up in `git diff`.
 - The agent filter on Skills also lists a skill whose link in that agent's folder is broken. It was left out, although its row names the agent.
 - Turning off a skill that is already off succeeds and says so, as turning on does. `skill-studio turn-off` ended with an error before. A repeat needs no `--confirm` when Git tracks the settings file.
+- Remove in the app works for a skill that also has a parked copy left behind. It takes the live copy and leaves the parked one, as `skill-studio remove` does. Before, it was refused with "Copy scope drifted".
 - Messages in the app no longer tell you to "pass force" or to run a `skill-studio` command where the window has a button for it. The CLI and MCP still name the option.
 - Skill Studio works when `~/.agents` is a link into a dotfiles folder. Every change was refused with "File exists".
 - The app, the CLI and the MCP server use the same folders when your shell profile moves them with `XDG_STATE_HOME`, `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, also when the app starts from the Dock. Before, the app could miss skills and changes that the CLI showed. When this gives Activity another history folder, your older changes stay listed, with Undo for most of them.

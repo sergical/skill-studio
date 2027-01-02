@@ -1211,7 +1211,9 @@ export function skillRemovalPreview(
     (deployment) =>
       (target.owner_id
         ? deployment.owner_id === target.owner_id
-        : deployment.id === target.deployment_id) && deployment.backing.kind !== "linked-to",
+        : deployment.id === target.deployment_id) &&
+      deployment.scope !== "parked" &&
+      deployment.backing.kind !== "linked-to",
   );
   const linkedDeployments = managedDeployments.flatMap((folder) => linksRemovedWith(skill, folder));
   const otherLinks: Deployment[] = [];
