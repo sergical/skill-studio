@@ -1220,6 +1220,25 @@ fn finish_update(
             return Err(update_verification_error(&error, &destination, id));
         }
     };
+    if !ledger_changed && tree_hash_after == tree_hash_before {
+        let same_files = (backed_up.iter())
+            .all(|(path, before)| fingerprint_path(fs, path).is_ok_and(|now| now == *before));
+        let same_source = lock_undo.as_ref().is_none_or(|lock| {
+            crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
+                .is_ok_and(|row| lock_source(row) == lock_source(lock.previous.clone()))
+        });
+        // A copy rewrites its files, so there only the contents can tell.
+        let same_links = req.method == InstallMethod::Copy || files_before.are_unchanged(fs);
+        let others_changed = (session.store.get(&id)?.and_then(|row| row.inverse))
+            .is_some_and(|inverse| inverse.get(crate::events::ALSO_CHANGED).is_some());
+        if same_files && same_source && same_links && !others_changed {
+            let _ = session.store.patch_payload(
+                &session.guard,
+                &id,
+                serde_json::json!({ crate::events::UNCHANGED_PAYLOAD_KEY: true }),
+            );
+        }
+    }
     session
         .store
         .finish(&session.guard, &id, EventStatus::Done, post_fingerprint)?;
@@ -1236,6 +1255,20 @@ fn finish_update(
         tree_hash_after,
         ledger_changed,
     })
+}
+
+/// A lock row without what every install writes anew: its dates and the hash.
+fn lock_source(row: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    let mut row = row?;
+    if let Some(fields) = row.as_object_mut() {
+        fields.retain(|key, _| {
+            !matches!(
+                key.as_str(),
+                "installedAt" | "updatedAt" | "skillFolderHash" | "computedHash"
+            )
+        });
+    }
+    Some(row)
 }
 
 fn update_verification_error(error: &CoreError, destination: &Path, event: EventId) -> CoreError {

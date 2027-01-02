@@ -244,6 +244,7 @@ impl FolderSetting {
             skill: skill_name(&self.folder).map(|name| SkillName(name.to_owned())),
             limit: 100,
             after: None,
+            changes_only: false,
         })?;
         let last = rows.iter().find(|row| {
             let path = row

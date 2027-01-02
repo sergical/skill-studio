@@ -19,7 +19,7 @@ use crate::dry_run_fs::{DryRunFs, PathChange};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{
     fingerprint_path, BackupEntry, BackupManifest, EventDraft, EventFilter, EventKind, EventRecord,
-    EventStatus,
+    EventStatus, UNCHANGED_PAYLOAD_KEY,
 };
 use crate::fsops::StageFile;
 use crate::identity::{EventId, Fingerprint};
@@ -417,6 +417,7 @@ impl HistoryStore for DryRunStore {
                 .as_ref()
                 .is_none_or(|skill| row.skill == *skill)
                 && filter.after.as_ref().is_none_or(|after| row.id.0 < after.0)
+                && !(filter.changes_only && row.payload[UNCHANGED_PAYLOAD_KEY] == true)
         });
         rows.reverse();
         rows.truncate(filter.limit as usize);

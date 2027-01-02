@@ -129,6 +129,7 @@ pub fn kept_editor_saves(rt: &Runtime) -> Result<Vec<KeptSave>, CoreError> {
             skill: None,
             limit: u32::MAX,
             after: None,
+            changes_only: false,
         })?;
         pairs.extend(rows.iter().filter_map(|row| {
             crate::events::kept_repair_save(fs, &rt.scope, &row.id.0, &row.payload)

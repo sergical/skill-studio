@@ -105,6 +105,7 @@ fn spent_by(store: &dyn HistoryStore, row: &EventRecord) -> Result<Option<EventI
             skill: Some(row.skill.clone()),
             limit: 200,
             after: after.clone(),
+            changes_only: false,
         })?;
         let full = page.len() == 200;
         // Newest first: the last match before `row` is the move that spent it.
@@ -198,6 +199,7 @@ fn turn_off_split_in(
             skill: Some(row.skill.clone()),
             limit: 50,
             after: Some(cursor.clone()),
+            changes_only: false,
         })?;
         let full = page.len() == 50;
         let Some(last_id) = page.last().map(|older| older.id.clone()) else {

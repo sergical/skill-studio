@@ -85,6 +85,10 @@ impl HistoryOpener for GuardedNoHistoryOpener {
     }
 }
 
+/// Keeps a row out that has [`skill_studio_core::events::UNCHANGED_PAYLOAD_KEY`].
+const CHANGED_SOMETHING: &str = "CASE WHEN json_valid(payload) \
+     THEN json_extract(payload, '$.unchanged') IS NOT 1 ELSE 1 END";
+
 /// Schema for the history database used by desktop, CLI and MCP writers.
 const SCHEMA_SQL: &str = "
 CREATE TABLE IF NOT EXISTS events (
@@ -757,6 +761,10 @@ impl SqliteHistoryStore {
                     args.push(ts.into());
                 }
             }
+            if filter.changes_only {
+                sql.push_str(" AND ");
+                sql.push_str(CHANGED_SOMETHING);
+            }
             if let Some(skill) = &filter.skill {
                 sql.push_str(" AND e.skill=?");
                 args.push(skill.0.clone().into());
@@ -1283,6 +1291,9 @@ impl HistoryStore for SqliteHistoryStore {
         let mut clauses = Vec::new();
         if filter.skill.is_some() {
             clauses.push("skill = ?");
+        }
+        if filter.changes_only {
+            clauses.push(CHANGED_SOMETHING);
         }
         if filter.after.is_some() {
             clauses.push("(ts, rowid) < (SELECT ts, rowid FROM events WHERE id = ?)");
@@ -3237,6 +3248,7 @@ mod tests {
                 skill: None,
                 limit: 2,
                 after: None,
+                changes_only: false,
             })
             .unwrap();
         assert_eq!(
@@ -3253,6 +3265,7 @@ mod tests {
                 skill: None,
                 limit: 2,
                 after: Some(rows[1].id.clone()),
+                changes_only: false,
             })
             .unwrap();
         assert_eq!(
@@ -3375,7 +3388,8 @@ mod tests {
             .list(&EventFilter {
                 skill: None,
                 limit: 10,
-                after: None
+                after: None,
+                changes_only: false,
             })
             .unwrap()
             .is_empty());
@@ -3432,6 +3446,7 @@ mod tests {
                 skill: None,
                 limit: 10,
                 after: None,
+                changes_only: false,
             })
             .unwrap();
         assert_eq!(rows.len(), 1);

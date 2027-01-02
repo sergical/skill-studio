@@ -295,6 +295,10 @@ pub fn active_restore_target<'a>(
 /// [`EventRecord::restore_capability`] then reports no inverse.
 pub const ROLLED_BACK_PAYLOAD_KEY: &str = "rolled_back";
 
+/// Payload key an update sets when it installed the version that was there.
+/// Undo by the row's id still works: it puts the old lock row back.
+pub const UNCHANGED_PAYLOAD_KEY: &str = "unchanged";
+
 /// Why Undo is not offered for a row with [`ROLLED_BACK_PAYLOAD_KEY`].
 pub const CHANGED_NOTHING_REASON: &str = "Nothing was changed, so there is nothing to undo.";
 
@@ -482,6 +486,10 @@ pub struct EventFilter {
     pub limit: u32,
     /// Only rows whose id sorts before this one (older), for paging.
     pub after: Option<EventId>,
+    /// Leave out rows with [`UNCHANGED_PAYLOAD_KEY`]: what a person reads as
+    /// history says only what changed.
+    #[serde(default)]
+    pub changes_only: bool,
 }
 
 /// The date of one file or folder in a backed-up folder.
