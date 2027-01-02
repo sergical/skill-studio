@@ -113,14 +113,14 @@ describe("planBulkAction", () => {
     expect(names(plan.applicable)).toEqual(["unparked"]);
     expect(plan.skipped.map((s) => [s.skill.name, s.reason])).toEqual([
       ["parked", "already parked"],
-      ["from-plugin", "no Global Universal folder"],
+      ["from-plugin", "no global folder to park"],
     ]);
   });
 
   it("offers unpark only for parked skills; fails if unpark applies to a skill that is not parked", () => {
     const plan = planBulkAction([unparked, parked, plugin], { kind: "unpark" });
     expect(names(plan.applicable)).toEqual(["parked"]);
-    expect(plan.skipped.map((s) => s.reason)).toEqual(["not parked", "no Global Universal folder"]);
+    expect(plan.skipped.map((s) => s.reason)).toEqual(["not parked", "no global folder to park"]);
   });
 
   it("skips a plugin skill for invocation because it has no editable file; fails if read-only files count as editable", () => {

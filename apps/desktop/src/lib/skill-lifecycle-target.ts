@@ -1345,14 +1345,9 @@ function parkableDeployment(skill: ParkView): Deployment | undefined {
   );
 }
 
-/**
- * Whether a row or the selection bar has something to move: for Park the Global
- * Universal folder, for Unpark any parked copy.
- */
+/** Whether a row or the selection bar has something to park or unpark. */
 export function skillCanPark(skill: ParkView): boolean {
-  return skill.parked
-    ? parkEveryAgentPlan(skill).targets.length > 0
-    : parkableDeployment(skill) !== undefined;
+  return lifecycleTargetsForPark(skill).length > 0;
 }
 
 /** The park verb a skill offers, or `null` when it has no folder `ops::park` can move. */
@@ -1414,14 +1409,16 @@ export function parkEveryAgentPlan(skill: ParkView): ParkEveryAgentPlan {
 }
 
 /**
- * What a row's or the selection bar's Park or Unpark moves. Park takes the Global Universal
- * folder; Unpark turns the skill on, so it brings back every parked copy.
+ * What a row's or the selection bar's Park or Unpark moves: the same as the skill's page, without
+ * the project folders, because only the page asks about git first.
  */
 export function lifecycleTargetsForPark(skill: ParkView): LifecycleTarget[] {
-  return skill.parked ? parkEveryAgentPlan(skill).targets : [lifecycleTargetForPark(skill)];
+  const { targets, projectFolders } = parkEveryAgentPlan(skill);
+  const asks = new Set(projectFolders.map(({ id }) => id));
+  return targets.filter(({ deployment_id }) => !deployment_id || !asks.has(deployment_id));
 }
 
-/** The Global Universal folder park/unpark may move. Project and Per harness stay independent. */
+/** The Global Universal folder of a fork, live or parked. */
 export function lifecycleTargetForPark(skill: ParkView): LifecycleTarget {
   const canonical = parkableDeployment(skill);
   if (!canonical) {

@@ -26,6 +26,7 @@ import {
   pullsExistingFork,
   pullSkillFork,
   skillLifecycleScopes,
+  isLiveCopy,
   skillParkVerb,
   skillRemovableScopes,
   skillRemovalBlockedReason,
@@ -107,7 +108,7 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
     case "park":
     case "unpark": {
       const verb = skillParkVerb(skill);
-      if (verb === null) return "no Global Universal folder";
+      if (verb === null) return "no global folder to park";
       if (action.kind === "park") return verb === "Park" ? null : "already parked";
       return verb === "Unpark" ? null : "not parked";
     }
@@ -480,6 +481,13 @@ export function bulkActionToast(
   const changed = result.succeeded.length;
   const parts: string[] = [];
   if (plan.skipped.length > 0) parts.push(describeSkipped(plan.skipped));
+  const onInProject =
+    action.kind === "park"
+      ? result.succeeded.filter(({ deployments }) =>
+          deployments.some((at) => at.scope === "project" && isLiveCopy(at)),
+        ).length
+      : 0;
+  if (onInProject > 0) parts.push(`${onInProject} still on in a project`);
   const copies = result.copies;
   const showCopies =
     action.kind === "update" &&
