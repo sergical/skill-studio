@@ -6630,6 +6630,19 @@ enum RestorePlan {
     Restore(BackupContent),
 }
 
+/// [`crate::ports::HistoryStore::backup_dates`] with the folder permissions only.
+pub(crate) fn backup_modes(
+    store: &dyn crate::ports::HistoryStore,
+    backup_dir: &str,
+    relative: &str,
+) -> Result<Vec<crate::events::BackupDate>, CoreError> {
+    let mut saved = store.backup_dates(backup_dir, relative)?;
+    for entry in &mut saved {
+        entry.modified = None;
+    }
+    Ok(saved)
+}
+
 fn read_backup_content(
     store: &dyn crate::ports::HistoryStore,
     target: &crate::events::EventRecord,
@@ -6644,7 +6657,7 @@ fn read_backup_content(
         let installs_again =
             (target.inverse.as_ref()).is_some_and(|inverse| inverse.get("fork_owner").is_some());
         let dates = if installs_again {
-            Vec::new()
+            backup_modes(store, backup_dir, &entry.relative)?
         } else {
             store.backup_dates(backup_dir, &entry.relative)?
         };
@@ -6721,8 +6734,10 @@ pub(crate) fn restore_write_dir(
     restore_write_dir_dated(rt, guard, path, files, &[])
 }
 
-/// [`restore_write_dir`] that gives the files and folders their old `dates`.
-fn restore_write_dir_dated(
+/// [`restore_write_dir`] that gives the files and folders their old `dates`,
+/// and the folders their old permissions. Without `dates`, the new folder takes
+/// the permissions of the one it replaces.
+pub(crate) fn restore_write_dir_dated(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     path: &Path,
@@ -6754,21 +6769,43 @@ fn restore_write_dir_dated(
     )
     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
 
-    let staged = fsops::stage_files(&root, &plan, files)
+    let top_mode = match dates
+        .iter()
+        .find(|entry| entry.relative.as_os_str().is_empty())
+    {
+        Some(top) => top.dir_mode,
+        None => fsops::dir_mode(fs, path),
+    };
+    let stage = match top_mode {
+        Some(_) => fsops::stage_private_files,
+        None => fsops::stage_files,
+    };
+    let staged = stage(&root, &plan, files)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
     // A folder with no file in it is not in `files`. Its date can be the only
     // sign that its file was deleted, so it comes back too, parents first.
-    for folder in dates.iter().rev().filter(|entry| entry.is_dir) {
+    for folder in dates.iter().rev().filter(|entry| entry.dir_mode.is_some()) {
         let path = staged.path().join(&folder.relative);
         if fs.symlink_metadata(&path).is_err() {
             (root.writer().fsops_create_dir(&path)).map_err(|error| CoreError::io(&path, error))?;
         }
     }
+    let set_mode = |path: &Path, mode| {
+        (root.writer().fsops_set_dir_mode(path, mode)).map_err(|error| CoreError::io(path, error))
+    };
+    if let (true, Some(mode)) = (dates.is_empty(), top_mode) {
+        set_mode(staged.path(), mode)?;
+    }
+    // What a folder holds comes before the folder, so the top one opens last.
     for entry in dates {
+        let path = staged.path().join(&entry.relative);
+        if let Some(mode) = entry.dir_mode {
+            set_mode(&path, mode)?;
+        }
         // Best effort, as in the backup: the contents matter more.
-        let _ = root
-            .writer()
-            .fsops_set_modified(&staged.path().join(&entry.relative), entry.modified);
+        if let Some(modified) = entry.modified {
+            let _ = root.writer().fsops_set_modified(&path, modified);
+        }
     }
     // Same directory the doctor prune and check sweep, not a
     // restore-specific name - see `ops_update`'s module doc for the same

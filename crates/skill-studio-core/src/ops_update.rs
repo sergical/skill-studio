@@ -375,7 +375,7 @@ pub(crate) fn replace_folder<T>(
     let root = Root::open(fs.as_ref(), parent.to_path_buf())
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     let plan_id = PlanId(rt.ports.ids.next_event_id().0);
-    let (plan, stage) = fsops::RecordedStage::begin(
+    let (plan, mut stage) = fsops::RecordedStage::begin(
         &root,
         &journal,
         guard,
@@ -384,10 +384,16 @@ pub(crate) fn replace_folder<T>(
         format!("update {}", name.display()),
     )
     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
+    let mode = fsops::dir_mode(fs.as_ref(), &parent.join(name));
+    stage.private = mode.is_some();
     let staged = stage
         .files(contents)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     let result = before_swap(staged.path(), plan.id())?;
+    if let Some(mode) = mode {
+        (root.writer().fsops_set_dir_mode(staged.path(), mode))
+            .map_err(|e| CoreError::io(staged.path(), e))?;
+    }
     fsops::swap(&root, &plan, name, &staged, quarantine_dir)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     plan.finish(PlanStatus::Done)

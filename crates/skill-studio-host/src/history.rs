@@ -2152,11 +2152,11 @@ fn backup_dates_into(fs: &dyn ScopeFs, root: &Path, relative: &Path, out: &mut V
             backup_dates_into(fs, root, &relative.join(&entry.name), out);
         }
     }
-    if let (FileKind::Dir | FileKind::File, Some(modified)) = (facts.kind, facts.modified) {
+    if let FileKind::Dir | FileKind::File = facts.kind {
         out.push(BackupDate {
             relative: relative.to_path_buf(),
-            is_dir: facts.kind == FileKind::Dir,
-            modified,
+            dir_mode: facts.mode.filter(|_| facts.kind == FileKind::Dir),
+            modified: facts.modified,
         });
     }
 }
@@ -2377,6 +2377,10 @@ fn copy_recursive(fs: &dyn ScopeFs, src: &Path, dest: &Path) -> std::io::Result<
         FileKind::Symlink => fs.fsops_symlink(&fs.read_link(src)?, dest)?,
         FileKind::Dir => {
             create_backup_folder(fs, dest)?;
+            // Before the files, so a private folder is never open to others.
+            if let Some(mode) = facts.mode {
+                fs.fsops_set_dir_mode(dest, mode)?;
+            }
             for entry in fs.read_dir(src)? {
                 copy_recursive(fs, &src.join(&entry.name), &dest.join(&entry.name))?;
             }

@@ -578,6 +578,13 @@ pub trait ScopeFs: Send + Sync {
         bytes: &[u8],
         mode: u32,
     ) -> std::io::Result<()>;
+    /// Gives a folder exactly the `mode` permission bits. The owner keeps full
+    /// access, or nothing could be written in the folder or delete it later.
+    /// The default keeps no permissions, for an in-memory fake.
+    fn fsops_set_dir_mode(&self, path: &Path, mode: u32) -> std::io::Result<()> {
+        let _ = (path, mode);
+        Ok(())
+    }
     /// Sets the modification date of a file or folder. Undo gives a folder its
     /// old dates back, because a file newer than its install counts as a local
     /// edit. The default keeps no dates, for an in-memory fake.

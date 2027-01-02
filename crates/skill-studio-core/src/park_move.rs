@@ -255,13 +255,21 @@ fn copy_tree(
     let leaf = to.strip_prefix(parent).unwrap_or(to);
     root.create_dirs(leaf)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(to))?;
+    // Before the files, so a private folder is never open to others.
+    let set_mode = |dir: &Path, mode: Option<u32>| match mode {
+        Some(mode) => root.writer().fsops_set_dir_mode(dir, mode),
+        None => Ok(()),
+    };
+    set_mode(to, crate::fsops::dir_mode(fs, from)).map_err(|e| CoreError::io(to, e))?;
     for entry in tree {
         let source = from.join(&entry.relative);
         let dest = root
             .confine(&leaf.join(&entry.relative))
             .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(to))?;
         let written = if entry.kind == FileKind::Dir {
-            root.writer().fsops_create_dir(&dest)
+            root.writer()
+                .fsops_create_dir(&dest)
+                .and_then(|()| set_mode(&dest, entry.mode))
         } else {
             let bytes = fs
                 .read_capped(&source, COPY_FILE_MAX_BYTES)

@@ -472,6 +472,44 @@ fn undo_of_remove_keeps_file_dates_or_an_untouched_skill_counts_as_edited() {
     assert!(!edited());
 }
 
+/// Kind 6, permissions that must not widen: only the owner could open this
+/// skill's folders, so nobody else may after a Remove and its Undo.
+#[test]
+fn undo_of_remove_keeps_a_private_folder_private_or_others_on_the_computer_can_read_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let skill = home.path().join(".agents/skills/private-notes");
+    std::fs::create_dir_all(skill.join("notes/empty")).unwrap();
+    let text = "---\nname: private-notes\ndescription: Test.\n---\nBody\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    std::fs::write(skill.join("notes/one.md"), "One\n").unwrap();
+    let folders = [("", 0o700), ("notes", 0o750), ("notes/empty", 0o700)];
+    for (folder, mode) in folders {
+        let only_owner = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(skill.join(folder), only_owner).unwrap();
+    }
+    let lock = serde_json::json!({"version": 3, "skills": {"private-notes": {
+        "source": "acme/team", "sourceType": "github",
+        "sourceUrl": "https://github.com/acme/team.git",
+        "skillPath": "skills/private-notes/SKILL.md", "skillFolderHash": "1".repeat(40),
+        "installedAt": "2026-12-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z",
+    }}});
+    std::fs::write(
+        home.path().join(".agents/.skill-lock.json"),
+        lock.to_string(),
+    )
+    .unwrap();
+    let removed = cli(home.path(), &["remove", "private-notes"]);
+    assert_eq!(removed["status"], "ok", "{removed}");
+    assert!(!skill.exists());
+    let undone = cli(home.path(), &["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    for (folder, mode) in folders {
+        let now = skill.join(folder).metadata().unwrap().permissions().mode();
+        assert_eq!(now & 0o777, mode, "{folder}");
+    }
+}
+
 #[test]
 fn cli_history_and_dotagents_remove_undo_restore_exact_saved_entries_or_erase_a_later_skill() {
     for later in [false, true] {

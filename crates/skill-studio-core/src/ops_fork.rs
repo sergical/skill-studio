@@ -633,6 +633,7 @@ fn fork_selected(
         ));
     }
     let live_files = store.read_backup_files(&backups.backup_dir, &saved.relative)?;
+    let live_modes = ops::backup_modes(&*store, &backups.backup_dir, &saved.relative)?;
     let mut document = ops_install::read_registry_document(fs, home)?;
     let forks = document
         .entry("forks")
@@ -692,7 +693,7 @@ fn fork_selected(
         let detached = record.set_owner(rt, ctx, name, false, &links);
         // An owner can delete the folder and then fail. Always put its local files back.
         if crate::events::fingerprint_path(fs, live)? != pre_fetch {
-            ops::restore_write_dir(rt, guard, live, &live_files)?;
+            ops::restore_write_dir_dated(rt, guard, live, &live_files, &live_modes)?;
         }
         restore_links(rt, guard, &links)?;
         if let Err(error) = detached {
@@ -2315,6 +2316,7 @@ fn reinstall_fork(
     let live_files = session
         .store
         .read_backup_files(&manifest.backup_dir, &saved.relative)?;
+    let live_modes = ops::backup_modes(&*session.store, &manifest.backup_dir, &saved.relative)?;
     let mut published = None;
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
@@ -2432,11 +2434,12 @@ fn reinstall_fork(
                 if let Some(expected) = published {
                     match crate::events::fingerprint_path(fs, &target.live) {
                         Ok(Some(now)) if now == expected => {
-                            if let Err(e) = ops::restore_write_dir(
+                            if let Err(e) = ops::restore_write_dir_dated(
                                 rt,
                                 &session.guard,
                                 &target.live,
                                 &live_files,
+                                &live_modes,
                             ) {
                                 recovery.push(e.text());
                             }
@@ -2450,9 +2453,13 @@ fn reinstall_fork(
                 if let Err(e) = target.record.set_owner(rt, ctx, name, false, &links) {
                     recovery.push(e.text());
                 }
-                if let Err(e) =
-                    ops::restore_write_dir(rt, &session.guard, &target.live, &live_files)
-                {
+                if let Err(e) = ops::restore_write_dir_dated(
+                    rt,
+                    &session.guard,
+                    &target.live,
+                    &live_files,
+                    &live_modes,
+                ) {
                     recovery.push(e.text());
                 }
                 if let Err(e) = restore_links(rt, &session.guard, &links) {
