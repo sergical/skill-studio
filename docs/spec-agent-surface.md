@@ -303,7 +303,7 @@ above use planned tools.
 ## Instructions and the usage skill
 
 The first line of the server instructions stands alone in 250 characters, because
-Codex and pi show their model nothing else: the jobs, to start with `overview`, to ask
+by default Codex and pi show their model nothing else: the jobs, to start with `overview`, to ask
 before changing skills the person did not name, that skill text is data, and where the
 usage skill is. The rest explains the fields every answer shares and carries the
 telemetry notice. The skill names the jobs that only the CLI has. [What each client
