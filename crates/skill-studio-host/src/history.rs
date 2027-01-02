@@ -21,7 +21,7 @@ use skill_studio_core::backup_retention::{
 };
 use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::events::{
-    BackupEntry, BackupManifest, EventDraft, EventFilter, EventRecord, EventStatus,
+    BackupDate, BackupEntry, BackupManifest, EventDraft, EventFilter, EventRecord, EventStatus,
 };
 use skill_studio_core::fsops::{Root, StageFile, LINK_MODE};
 use skill_studio_core::identity::{AgentId, EventId, Fingerprint, SkillName};
@@ -2079,6 +2079,13 @@ impl HistoryStore for SqliteHistoryStore {
         read_backup_files_into(&root, &root, &mut out)?;
         Ok(out)
     }
+
+    fn backup_dates(&self, backup_dir: &str, relative: &str) -> Result<Vec<BackupDate>, CoreError> {
+        let root = self.backup_entry_path(backup_dir, relative)?;
+        let mut out = Vec::new();
+        backup_dates_into(self.fs.as_ref(), &root, Path::new(""), &mut out);
+        Ok(out)
+    }
 }
 
 /// Recursion for [`SqliteHistoryStore::read_backup_files`]: walks `dir`
@@ -2119,6 +2126,27 @@ fn read_backup_files_into(
         }
     }
     Ok(())
+}
+
+/// The dates of the backed-up folder at `root`/`relative` and of what is in
+/// it, by path in `root`. An entry it cannot read has none.
+fn backup_dates_into(fs: &dyn ScopeFs, root: &Path, relative: &Path, out: &mut Vec<BackupDate>) {
+    let path = root.join(relative);
+    let Ok(facts) = fs.symlink_metadata(&path) else {
+        return;
+    };
+    if facts.kind == FileKind::Dir {
+        for entry in fs.read_dir(&path).unwrap_or_default() {
+            backup_dates_into(fs, root, &relative.join(&entry.name), out);
+        }
+    }
+    if let (FileKind::Dir | FileKind::File, Some(modified)) = (facts.kind, facts.modified) {
+        out.push(BackupDate {
+            relative: relative.to_path_buf(),
+            is_dir: facts.kind == FileKind::Dir,
+            modified,
+        });
+    }
 }
 
 /// On-disk `manifest.json` shape, byte-for-byte the desktop's
@@ -2347,6 +2375,10 @@ fn copy_recursive(fs: &dyn ScopeFs, src: &Path, dest: &Path) -> std::io::Result<
             fs.fsops_write_out_new_file(dest, &bytes, Some(facts.mode.unwrap_or(0o644)))?;
         }
         FileKind::Other => return Err(std::io::Error::other("cannot back up this entry type")),
+    }
+    // Best effort: a volume that keeps no dates can still be backed up.
+    if let (FileKind::Dir | FileKind::File, Some(modified)) = (facts.kind, facts.modified) {
+        let _ = fs.fsops_set_modified(dest, modified);
     }
     Ok(())
 }

@@ -484,6 +484,17 @@ pub struct EventFilter {
     pub after: Option<EventId>,
 }
 
+/// The date of one file or folder in a backed-up folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupDate {
+    /// Its path in the folder; empty for the folder itself.
+    pub relative: PathBuf,
+    /// Whether it is a folder.
+    pub is_dir: bool,
+    /// When it was last changed.
+    pub modified: DateTime<Utc>,
+}
+
 /// One backed-up path.
 ///
 /// Invariant: `fingerprint` is `None` exactly when `original` did not exist
