@@ -1844,8 +1844,8 @@ mod tests {
 
         assert!(event.server_name.is_none(), "server_name must be redacted");
         assert_eq!(
-            event.user,
-            Some(user_without_location()),
+            serde_json::to_value(&event.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} }),
             "user must be redacted"
         );
         assert!(event.request.is_none(), "request must be redacted");
@@ -1960,7 +1960,10 @@ mod tests {
         let redacted = redact_event(event, Surface::Desktop);
 
         assert!(redacted.server_name.is_none());
-        assert_eq!(redacted.user, Some(user_without_location()));
+        assert_eq!(
+            serde_json::to_value(&redacted.user).expect("user serializes"),
+            serde_json::json!({ "geo": {} })
+        );
         assert!(redacted.request.is_none());
         assert!(redacted.breadcrumbs.is_empty());
         assert!(redacted.extra.is_empty());
