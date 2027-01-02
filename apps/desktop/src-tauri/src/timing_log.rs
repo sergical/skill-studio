@@ -352,8 +352,9 @@ pub(crate) async fn time_core_command_with_steps<T: Send + 'static>(
     time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, f).await
 }
 
-/// [`time_core_command_blocking`] for a read that must also run when startup
-/// recovery stopped, such as naming the files recovery could not settle.
+/// [`time_core_command_blocking`] for work that must also run when startup
+/// recovery stopped, such as naming the files recovery could not settle, or
+/// the install a command has already accepted.
 pub(crate) async fn time_command_after_recovery_attempt<T: Send + 'static>(
     app: &AppHandle,
     trace: IpcTrace,

@@ -765,7 +765,7 @@ fn spawn_operation(app: AppHandle, state: AddSkillOperationState, operation_id: 
     let trace = crate::timing_log::IpcTrace::current();
     tauri::async_runtime::spawn(async move {
         let worker = app.clone();
-        let _ = crate::timing_log::time_core_command_blocking(
+        let _ = crate::timing_log::time_command_after_recovery_attempt(
             &app,
             trace,
             "run_add_skill_operation",
