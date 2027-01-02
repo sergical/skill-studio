@@ -40,7 +40,7 @@ STEPS_PER_SEED = 10
 LOCK_FILES = {".agents/.skill-lock.json", "skills-lock.json"}
 LOCK_TIMES = {"installedAt", "updatedAt"}
 # Skill Studio's own records and recovery copies, kept beside the skills. Its
-# settings file and the `.origin` note of a parked project are skipped below.
+# settings file is skipped below.
 OWN_FOLDERS = {"skill-studio-journal", ".skill-studio-quarantine"}
 # A command may say no: the name is taken, or it fits more than one copy. Any
 # other failure, such as a crash or an answer that is not JSON, breaks a run.
@@ -154,7 +154,8 @@ class Sequence:
 
     def snapshot(self):
         """Every file a person would call theirs or their tools': not Skill
-        Studio's own history, not npm's cache, and no empty folder."""
+        Studio's own history, not npm's cache, and no empty folder outside
+        the parked ones."""
         files = {}
         skill_roots = set(self.skill_roots().values())
         for top in (self.home, self.project):
@@ -168,14 +169,13 @@ class Sequence:
                     path = Path(folder) / name
                     if path.is_symlink():
                         files[str(relative / name)] = f"link to {os.readlink(path)}"
-                    elif Path(folder) in skill_roots:
+                    elif Path(folder) in skill_roots or "skills-parked" in path.parts:
                         files[str(relative / name)] = "folder"
                 for name in names:
                     path = Path(folder) / name
                     key = str(relative / name)
                     inside = str(Path(key).relative_to(top.name))
-                    if inside == ".agents/skill-studio.json" or (
-                            name == ".origin" and "skills-parked" in Path(inside).parts):
+                    if inside == ".agents/skill-studio.json":
                         continue
                     if path.is_symlink():
                         files[key] = f"link to {os.readlink(path)}"
