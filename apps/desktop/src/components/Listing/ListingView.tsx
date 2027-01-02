@@ -300,7 +300,7 @@ function EntryRow({
         <span className="text-caption text-text-tertiary"> ({entry.hidden_reason})</span>
       )}
       {entry.invocation_mismatch && (
-        <TooltipControl content={entry.invocation_mismatch}>
+        <TooltipControl content="Manual-only in Claude Code, but Codex lists it: Codex has a setting of its own. Set the skill to Manual on its page to change both.">
           <span className="text-caption text-destructive-text"> (manual-only in Claude Code)</span>
         </TooltipControl>
       )}
