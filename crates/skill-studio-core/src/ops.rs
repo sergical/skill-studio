@@ -9071,10 +9071,7 @@ fn run_batch<T: Outcome>(
         rt,
         ctx,
         operation,
-        || {
-            let ids = resolve_batch_names(rt, ctx, names, operation == Operation::Unpark)?;
-            Ok(names.iter().cloned().zip(ids).collect())
-        },
+        || resolve_batch_names(rt, ctx, names, operation == Operation::Unpark),
         run,
     )
 }
@@ -9260,9 +9257,9 @@ pub(crate) fn resolve_batch_targets(
     for target in targets {
         let target = target.trim();
         let resolved = (|| {
-            let (skill, id) = match inventory.skills.iter().find(|s| s.name.0 == target) {
+            let (skill, ids) = match inventory.skills.iter().find(|s| s.name.0 == target) {
                 Some(skill) => {
-                    let id = resolve_scanned_batch_target(rt, &history, skill, action).map_err(|error| {
+                    let ids = resolve_scanned_batch_copies(rt, &history, skill, action).map_err(|error| {
                         if error.code != ErrorCode::AmbiguousTarget {
                             return error;
                         }
@@ -9277,13 +9274,13 @@ pub(crate) fn resolve_batch_targets(
                             serde_json::json!({ "name": target }),
                         ))
                     })?;
-                    (skill, id)
+                    (skill, ids)
                 }
                 None if is_copy(target) => {
                     match crate::agent::copy_ref::resolve_copy(&inventory, target) {
                         Ok((skill, copy)) => {
                             check_batch_copy(rt, &history, skill, copy, action)?;
-                            (skill, copy.id.clone())
+                            (skill, vec![copy.id.clone()])
                         }
                         // A full id the scan no longer finds can name a copy
                         // that a park moved. Park looks it up in history, so a
@@ -9305,23 +9302,26 @@ pub(crate) fn resolve_batch_targets(
                                     format!("{target} names a copy that this call already names."),
                                 ));
                             }
-                            return Ok((name, id));
+                            return Ok(vec![(name, id)]);
                         }
                         Err(error) => return Err(error),
                     }
                 }
                 None => return Err(every.missing(rt, ctx, target)),
             };
-            if !seen.insert(id.clone()) {
+            if !ids.iter().all(|id| seen.insert(id.clone())) {
                 return Err(CoreError::new(
                     ErrorCode::InvalidRequest,
                     format!("{target} names a copy that this call already names."),
                 ));
             }
-            Ok((skill.name.clone(), id))
+            Ok(ids
+                .into_iter()
+                .map(|id| (skill.name.clone(), id))
+                .collect::<Vec<_>>())
         })();
         match resolved {
-            Ok(pair) => found.push(pair),
+            Ok(copies) => found.extend(copies),
             Err(error) => errors.push((target.to_owned(), error)),
         }
     }
@@ -9383,12 +9383,13 @@ fn batch_error(rt: &Runtime, mut errors: Vec<(String, CoreError)>, items: usize)
 }
 
 /// Resolve names and check the destinations before a park or unpark batch.
-pub fn resolve_batch_names(
+/// A name stands for one copy to park, and for every parked copy to unpark.
+fn resolve_batch_names(
     rt: &Runtime,
     ctx: &OpContext,
     names: &[SkillName],
     unpark: bool,
-) -> Result<Vec<DeploymentId>, CoreError> {
+) -> Result<Vec<(SkillName, DeploymentId)>, CoreError> {
     if names.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
@@ -9405,7 +9406,7 @@ pub fn resolve_batch_names(
             ..Default::default()
         },
     )?;
-    let mut ids = Vec::new();
+    let mut found = Vec::new();
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let action = if unpark {
@@ -9428,15 +9429,15 @@ pub fn resolve_batch_names(
                 .iter()
                 .find(|s| s.name == *name)
                 .ok_or_else(|| every.missing(rt, ctx, &name.0))?;
-            resolve_scanned_batch_target(rt, &history, skill, action)
+            resolve_scanned_batch_copies(rt, &history, skill, action)
         })();
         match resolved {
-            Ok(id) => ids.push(id),
+            Ok(ids) => found.extend(ids.into_iter().map(|id| (name.clone(), id))),
             Err(error) => errors.push((name, error)),
         }
     }
     if errors.is_empty() {
-        return Ok(ids);
+        return Ok(found);
     }
     let errors = errors
         .into_iter()
@@ -9483,12 +9484,13 @@ impl BatchHistory {
 }
 
 /// Checks a name against the scanned copies and the current destination before any move.
-pub(crate) fn resolve_scanned_batch_target(
+/// Park and its advice need one copy. Unpark turns a skill on, so it takes every parked copy.
+pub(crate) fn resolve_scanned_batch_copies(
     rt: &Runtime,
     history: &BatchHistory,
     skill: &InstalledSkillDto,
     action: BatchAction,
-) -> Result<DeploymentId, CoreError> {
+) -> Result<Vec<DeploymentId>, CoreError> {
     let name = &skill.name;
     let copies: Vec<_> = if action == BatchAction::Unpark {
         skill
@@ -9499,15 +9501,14 @@ pub(crate) fn resolve_scanned_batch_target(
     } else {
         skill.park_candidates(action == BatchAction::Park)
     };
-    let deployment = match copies.as_slice() {
+    match copies.as_slice() {
         [] => {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
                 format!("No copy of {name} can be changed. Park needs an installed folder and unpark needs a parked copy."),
             ))
         }
-        [only] => *only,
-        several => {
+        several if several.len() > 1 && action != BatchAction::Unpark => {
             let mut message =
                 format!("More than one copy of {name} can be changed. Pass one of these ids:");
             for copy in several {
@@ -9518,9 +9519,15 @@ pub(crate) fn resolve_scanned_batch_target(
             }
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
-    };
-    check_batch_copy(rt, history, skill, deployment, action)?;
-    Ok(deployment.id.clone())
+        _ => {}
+    }
+    copies
+        .into_iter()
+        .map(|copy| {
+            check_batch_copy(rt, history, skill, copy, action)?;
+            Ok(copy.id.clone())
+        })
+        .collect()
 }
 
 /// Checks one chosen copy and its destination before a park or unpark

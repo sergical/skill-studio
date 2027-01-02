@@ -592,7 +592,7 @@ export function installMockTauri(
   }
 
   /** Reverses `parkCopies`. A target may name the parked folder or the folder it was before. A
-   * fixture skill parked before the harness started returns to the Universal folder it came from. */
+   * fixture skill parked before the harness started returns to the folder it came from. */
   function unparkCopies(item: InstalledSkill, targetIds: Set<string>): InstalledSkill {
     const deployments = item.deployments.flatMap((entry) => {
       if (entry.scope !== "parked") return [entry];
@@ -601,11 +601,17 @@ export function installMockTauri(
       if (!named) return [entry];
       parkedFrom.delete(entry.id);
       const back = before ?? [
-        deployment({
-          agent: "shared",
-          scope: "global",
-          path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
-        }),
+        entry.parked_origin?.kind === "claude-code"
+          ? deployment({
+              agent: "Claude Code",
+              scope: "global",
+              path: `${HARNESS_HOME}/.claude/skills/${item.name}`,
+            })
+          : deployment({
+              agent: "shared",
+              scope: "global",
+              path: `${HARNESS_HOME}/.agents/skills/${item.name}`,
+            }),
       ];
       const folder = back.find((each) => each.backing.kind !== "linked-to");
       if (folder) moveSkillMd(entry.path, folder.path);

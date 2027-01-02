@@ -1306,11 +1306,9 @@ export function skillRemovalDescription(preview: SkillRemovalPreview): string {
 type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked" | "health">>;
 
 /**
- * The folder the header Park or Unpark moves. Park takes the live Global
- * Universal copy; Unpark takes only the Global Universal parked copy. A skill
- * with other copies parked (an agent folder, a project) has no header toggle,
- * and neither does one with a parked copy left behind beside a live copy: the
- * Locations card is where to act.
+ * The skill's Global Universal folder: the live copy, or its parked copy once the
+ * whole skill is parked. None when a parked copy is left behind beside a live
+ * copy: the Locations card is where to act.
  */
 function parkableDeployment(skill: ParkView): Deployment | undefined {
   if (leftBehindPairs(skill).length > 0) return undefined;
@@ -1331,9 +1329,14 @@ function parkableDeployment(skill: ParkView): Deployment | undefined {
   );
 }
 
-/** Whether park/unpark has a folder to move - `ops::park` in the core refuses every other skill. */
+/**
+ * Whether a row or the selection bar has something to move: for Park the Global
+ * Universal folder, for Unpark any parked copy.
+ */
 export function skillCanPark(skill: ParkView): boolean {
-  return parkableDeployment(skill) !== undefined;
+  return skill.parked
+    ? parkEveryAgentPlan(skill).targets.length > 0
+    : parkableDeployment(skill) !== undefined;
 }
 
 /** The park verb a skill offers, or `null` when it has no folder `ops::park` can move. */
@@ -1392,6 +1395,14 @@ export function parkEveryAgentPlan(skill: ParkView): ParkEveryAgentPlan {
     targets: folders.map((deployment) => ({ deployment_id: deployment.id })),
     projectFolders: folders.filter((deployment) => deployment.scope === "project"),
   };
+}
+
+/**
+ * What a row's or the selection bar's Park or Unpark moves. Park takes the Global Universal
+ * folder; Unpark turns the skill on, so it brings back every parked copy.
+ */
+export function lifecycleTargetsForPark(skill: ParkView): LifecycleTarget[] {
+  return skill.parked ? parkEveryAgentPlan(skill).targets : [lifecycleTargetForPark(skill)];
 }
 
 /** The Global Universal folder park/unpark may move. Project and Per harness stay independent. */

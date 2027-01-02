@@ -79,7 +79,7 @@ export function useSkillBulkActions(
     const store = useAppStore.getState();
     const held = new Set(store.holdSkills(moves.map(({ skill }) => skill.name)));
     const freeMoves = moves.filter(({ skill }) => held.has(skill.name));
-    const free = freeMoves.map(({ skill }) => skill);
+    const free = [...new Set(freeMoves.map(({ skill }) => skill))];
     if (free.length === 0) return;
     void undoMoves(freeMoves)
       .catch((error) => failedRun(free, invokeErrorMessage(error)))

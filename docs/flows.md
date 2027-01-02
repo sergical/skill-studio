@@ -104,7 +104,8 @@ same row.
 | Undo split update                             | Activity Undo                                                                                       | `restore_skill_event`                                                                                                            |                                                                                                                                                               | Unavailable                               | Unavailable                                                  | Gap: CLI/MCP restore known events but do not expose the split-copy source update that creates this row.                                                  | Unavailable                                                            | Unavailable                                                            |
 
 The core checks every name before the first move. Each item keeps its event id
-and git warnings. Use `unpark a b` to turn parked skills on again.
+and git warnings. Use `unpark a b` to turn parked skills on again:
+a name stands for every parked copy of that skill.
 
 ## Timing
 

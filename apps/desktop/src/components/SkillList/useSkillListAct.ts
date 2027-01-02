@@ -12,7 +12,8 @@
 import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
-import { lifecycleTargetForPark } from "../../lib/skill-lifecycle-target";
+import { invokeErrorMessage } from "../../lib/skill-command-error";
+import { failedRun, runBatchAction, undoMoves } from "./skill-bulk-run";
 import type { InstalledSkill, Toast } from "@skill-studio/lib";
 
 /** The two IPC calls `reportFixOutcome` makes, as a real interface rather
@@ -110,48 +111,44 @@ async function parkWithUndo(
   skill: InstalledSkill,
   addToast: (toast: Omit<Toast, "id">) => string,
 ): Promise<boolean> {
-  const target = lifecycleTargetForPark(skill);
-  const { parkSkill, unparkSkill, restoreSkillEvent } = useAppStore.getState();
   const reverse: ParkVerb = verb === "Park" ? "Unpark" : "Park";
-  let eventId: string | null | undefined;
-  try {
-    const outcome = await (verb === "Park" ? parkSkill(target) : unparkSkill(target));
-    eventId = outcome.event_id;
-  } catch (err) {
+  const { failed, undoable } = await runBatchAction({ kind: verb === "Park" ? "park" : "unpark" }, [
+    skill,
+  ]).catch((error) => ({ ...failedRun([skill], invokeErrorMessage(error)), undoable: [] }));
+  const error = failed[0]?.error;
+  if (error !== undefined && undoable.length === 0) {
     addToast({
       type: "error",
       title: verb === "Park" ? "Couldn't park skill" : "Couldn't unpark skill",
-      message: err instanceof Error ? err.message : "Unknown error",
+      message: error,
     });
     return false;
   }
-  const toast: Omit<Toast, "id"> = {
-    type: "success",
-    title: `${pastTenseOf(verb)} ${skill.name}`,
-  };
+  const toast: Omit<Toast, "id"> =
+    error === undefined
+      ? { type: "success", title: `${pastTenseOf(verb)} ${skill.name}` }
+      : { type: "warning", title: `Some copies of ${skill.name} stay parked`, message: error };
   // A copy that was already parked wrote no event, so there is nothing to undo.
-  if (!eventId) {
+  if (undoable.length === 0) {
     addToast(toast);
     return true;
   }
-  const undoneEvent = eventId;
   addToast({
     ...toast,
     action: {
       label: "Undo",
       onClick: () => {
         void actInPlace([skill.name], pastTenseOf(reverse) ?? reverse, async () => {
-          try {
-            await restoreSkillEvent(undoneEvent, false);
-          } catch (err) {
-            addToast({
-              type: "error",
-              title: `Couldn't undo for ${skill.name}`,
-              message: err instanceof Error ? err.message : "Unknown error",
-            });
-            return false;
-          }
-          return true;
+          const undone = await undoMoves(undoable).catch((error) =>
+            failedRun([skill], invokeErrorMessage(error)),
+          );
+          if (undone.failed.length === 0) return true;
+          addToast({
+            type: "error",
+            title: `Couldn't undo for ${skill.name}`,
+            message: undone.failed[0].error,
+          });
+          return false;
         }).then((ok) => {
           // Undone, the skill is back where it was, so its row has nothing left to say.
           if (ok) useAppStore.getState().releaseSkills([skill.name]);
@@ -159,7 +156,7 @@ async function parkWithUndo(
       },
     },
   });
-  return true;
+  return error === undefined;
 }
 
 export function useSkillListAct(

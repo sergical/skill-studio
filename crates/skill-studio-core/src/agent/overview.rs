@@ -386,7 +386,7 @@ pub fn build_overview(
             row.blockers.push("read_only_scope".into());
         }
         if row.blockers.is_empty() {
-            if let Err(error) = crate::ops::resolve_scanned_batch_target(
+            if let Err(error) = crate::ops::resolve_scanned_batch_copies(
                 rt,
                 &history,
                 f.skill,

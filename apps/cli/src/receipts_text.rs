@@ -222,14 +222,36 @@ pub(super) fn unparked(outcome: &UnparkOutcome, view: &View<'_>) -> Receipt {
     )
 }
 
-pub(super) fn unparked_batch(outcome: &BatchUnparkOutcome, _view: &View<'_>) -> Receipt {
-    let names: Vec<String> = outcome
+pub(super) fn unparked_batch(outcome: &BatchUnparkOutcome, view: &View<'_>) -> Receipt {
+    let mut names: Vec<String> = outcome
         .items
         .iter()
         .map(|item| folder_name(&item.restored_path))
         .collect();
-    let mut text = named("Unparked", &names);
-    text.push_str(&not_tried(outcome.failure.as_ref(), &outcome.not_tried));
+    names.dedup();
+    // A batch that stopped between two copies of one skill turned on only some of them.
+    let stopped_at = outcome.failure.as_ref().map(|failure| &failure.skill.0);
+    let (partly, whole): (Vec<_>, Vec<_>) = names
+        .iter()
+        .cloned()
+        .partition(|name| stopped_at == Some(name));
+    let mut text = named("Unparked", &whole);
+    for name in &partly {
+        let _ = writeln!(text, "Unparked only some copies of {name}.");
+    }
+    if names.len() == 1 {
+        for item in &outcome.items {
+            let _ = writeln!(text, "  {}", shown(&item.restored_path, view));
+        }
+    }
+    let failure = outcome.failure.as_ref().filter(|_| partly.is_empty());
+    let left: Vec<SkillName> = outcome
+        .not_tried
+        .iter()
+        .filter(|name| !partly.contains(&name.0))
+        .cloned()
+        .collect();
+    text.push_str(&not_tried(failure, &left));
     let newest = outcome.items.last().map(|item| item.event_id.clone());
     Receipt {
         text,
