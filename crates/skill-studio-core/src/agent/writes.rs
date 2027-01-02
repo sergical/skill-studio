@@ -1109,7 +1109,10 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         for id in &ids {
             let named = match store.get(id)? {
                 Some(row) => vec![row],
-                None => ops::command_rows(rt, store.as_ref(), id)?,
+                None => ops::changes_of_command(rt, store.as_ref(), id)?
+                    .into_iter()
+                    .map(|(row, _)| row)
+                    .collect(),
             };
             if named.is_empty() {
                 errors.push(CoreError::new(

@@ -6923,23 +6923,36 @@ fn rows_of_command_id(
     Ok((!rows.is_empty()).then_some(rows))
 }
 
-/// The changes `command` made that Undo can reverse, newest first. When all
-/// of them are undone already, those, so that a repeat says so. Left out are
-/// rows Skill Studio added on its own, the parts another row's Undo covers,
-/// changes that did not happen, and an Undo that has no way back.
-pub(crate) fn command_rows(
+/// The changes `command` made that Undo can still reverse, newest first, or
+/// when all of them are undone already, those, so that a repeat says so.
+fn command_rows(
     rt: &Runtime,
     store: &dyn crate::ports::HistoryStore,
     command: &EventId,
 ) -> Result<Vec<crate::events::EventRecord>, CoreError> {
+    let (left, undone): (Vec<_>, Vec<_>) = changes_of_command(rt, store, command)?
+        .into_iter()
+        .partition(|(_, undone)| !undone);
+    let rows = if left.is_empty() { undone } else { left };
+    Ok(rows.into_iter().map(|(row, _)| row).collect())
+}
+
+/// The changes `command` made, newest first, each with whether it is undone
+/// already. Left out are rows Skill Studio added on its own, the parts
+/// another row's Undo covers, changes that did not happen, and an Undo that
+/// has no way back.
+pub(crate) fn changes_of_command(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    command: &EventId,
+) -> Result<Vec<(crate::events::EventRecord, bool)>, CoreError> {
     use crate::dto::RestoreCapability;
     use crate::events::{EventKind, EventStatus, RowGroup};
     let rows = store.group(RowGroup::Command, command)?;
-    let mut left = Vec::new();
-    let mut undone = Vec::new();
+    let mut changes = Vec::new();
     for row in rows {
         if row.kind() == Some(EventKind::Remove) && undone_with_batch(rt, store, &row) {
-            left.push(row);
+            changes.push((row, false));
             continue;
         }
         let one = std::slice::from_ref(&row);
@@ -6949,9 +6962,9 @@ pub(crate) fn command_rows(
             Some(
                 RestoreCapability::Yes | RestoreCapability::BackupExpired { reverted_by: None },
             ) => {
-                left.push(row);
+                changes.push((row, false));
             }
-            Some(RestoreCapability::Reverted { .. }) => undone.push(row),
+            Some(RestoreCapability::Reverted { .. }) => changes.push((row, true)),
             // Undo of the whole command then says that this part stays.
             Some(RestoreCapability::NoInverse)
                 if row.status == EventStatus::Done
@@ -6959,12 +6972,12 @@ pub(crate) fn command_rows(
                         kind.is_automatic() || matches!(kind, EventKind::Park | EventKind::Restore)
                     }) =>
             {
-                left.push(row);
+                changes.push((row, false));
             }
             _ => {}
         }
     }
-    Ok(if left.is_empty() { undone } else { left })
+    Ok(changes)
 }
 
 /// The body of one `restore_event`, inside the caller's operation.
