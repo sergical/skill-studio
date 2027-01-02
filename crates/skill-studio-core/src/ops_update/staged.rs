@@ -180,15 +180,18 @@ pub(super) fn run(
             },
         )?;
         // Keep the user's invocation choice before comparing files. An
-        // unchanged skill must not advance its dotagents lock or pin.
+        // unchanged skill must not advance its lock row or pin.
         Ok(items
             .iter()
             .map(|(req, ready)| {
+                let staged = |folder: &Path| staged_folder(rt, &req.scope, &cwd, folder);
+                let kept = ready.settings.keep(rt, ctx, session, Some(&staged));
+                // For skills.sh the same call on the live files below reports it.
                 if ready.dotagents.is_some() {
-                    let dir = staged_folder(rt, &req.scope, &cwd, &ready.destination)?;
-                    ready.settings.keep(rt, ctx, session, Some(&dir))?;
+                    kept
+                } else {
+                    Ok(())
                 }
-                Ok(())
             })
             .collect())
     })();
@@ -267,11 +270,11 @@ fn publish(
             return Err(io("the installer did not leave a usable lock entry").at(lock));
         }
     }
-    let mut same = false;
+    let mut same = !ready.backup_targets.is_empty();
     let mut replacements = Vec::new();
     for folder in &ready.backup_targets {
         let real = staged_folder(rt, &req.scope, cwd, folder)?;
-        if ready.dotagents.is_some() {
+        if same {
             let hash = crate::tree_hash::tree_hash_ignoring_junk(fs, &real)?;
             same = crate::tree_hash::tree_hash_ignoring_junk(fs, folder)? == hash;
         }
@@ -312,6 +315,10 @@ fn publish(
         }
         row.expected = row.previous.clone();
     }
+    let same_row = (ready.lock_undo.as_ref())
+        .is_none_or(|row| without_dates(row.previous.as_ref()) == without_dates(next.as_ref()));
+    // dotagents records more than this row, so its plan decides below.
+    same &= same_row || ready.dotagents.is_some();
     let mut writes = Vec::new();
     if let Some(plan) = &mut ready.dotagents {
         writes = plan.prepare(
@@ -321,20 +328,22 @@ fn publish(
             cwd,
             same.then_some(ready.destination.as_path()),
         )?;
-        if same {
-            if writes.is_empty() {
-                check(&ready.destination)?;
-                store.patch_payload(
-                    guard,
-                    &ready.id,
-                    serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
-                )?;
-                return Ok(());
-            }
-            // Only the recorded revision or source changed. Keep the exact
-            // live folder, including ignored files and local permissions.
-            replacements.clear();
+    }
+    if same {
+        if writes.is_empty() {
+            check(&ready.destination)?;
+            // The dates in the lock row stay too: with new ones, Undo of the
+            // change before this update would find a row it did not write.
+            store.patch_payload(
+                guard,
+                &ready.id,
+                serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+            )?;
+            return Ok(());
         }
+        // Only the recorded revision or source changed. Keep the exact
+        // live folder, including ignored files and local permissions.
+        replacements.clear();
     }
     let mut record = |path: &Path| -> Result<(), CoreError> {
         if let Some(dotagents) = &ready.dotagents {
@@ -413,6 +422,15 @@ fn publish(
         }
     }
     Ok(())
+}
+
+/// A lock row without the dates that every install writes anew.
+fn without_dates(row: Option<&serde_json::Value>) -> Option<serde_json::Value> {
+    let mut row = row?.clone();
+    if let Some(fields) = row.as_object_mut() {
+        fields.retain(|key, _| key != "installedAt" && key != "updatedAt");
+    }
+    Some(row)
 }
 
 pub(super) struct Exchange {

@@ -85,9 +85,10 @@ impl HistoryOpener for GuardedNoHistoryOpener {
     }
 }
 
-/// Keeps a row out that has [`skill_studio_core::events::UNCHANGED_PAYLOAD_KEY`].
-const CHANGED_SOMETHING: &str = "CASE WHEN json_valid(payload) \
-     THEN json_extract(payload, '$.unchanged') IS NOT 1 ELSE 1 END";
+/// Keeps a row out that succeeded and has
+/// [`skill_studio_core::events::ROLLED_BACK_PAYLOAD_KEY`].
+const CHANGED_SOMETHING: &str = "CASE WHEN status = 'done' AND json_valid(payload) \
+     THEN json_extract(payload, '$.rolled_back') IS NOT 1 ELSE 1 END";
 
 /// Schema for the history database used by desktop, CLI and MCP writers.
 const SCHEMA_SQL: &str = "

@@ -109,6 +109,9 @@ struct FolderSetting {
 /// The settings in the folders an update replaces, read before it runs.
 pub(crate) struct SettingsBeforeUpdate(Vec<FolderSetting>);
 
+/// Where an update holds the new files of a live folder before it replaces it.
+pub(crate) type StagedFolder<'a> = dyn Fn(&Path) -> Result<PathBuf, CoreError> + 'a;
+
 fn skill_name(folder: &Path) -> Option<&str> {
     folder.file_name()?.to_str()
 }
@@ -177,12 +180,13 @@ impl SettingsBeforeUpdate {
         rt: &Runtime,
         ctx: &OpContext,
         session: &MutationSession,
-        staged_folder: Option<&Path>,
+        staged_folder: Option<&StagedFolder<'_>>,
     ) -> Result<(), CoreError> {
         let mut result = Ok(());
         for before in &self.0 {
             let fs = rt.ports.fs.as_ref();
-            let Ok(dir) = fs.canonicalize(staged_folder.unwrap_or(&before.folder)) else {
+            let folder = staged_folder.map_or(Ok(before.folder.clone()), |at| at(&before.folder));
+            let Ok(Ok(dir)) = folder.map(|folder| fs.canonicalize(&folder)) else {
                 continue;
             };
             let writes = plan_setting_writes(fs, &dir, before.policy);

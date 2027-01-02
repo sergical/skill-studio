@@ -1616,7 +1616,7 @@ fn update_by_scope(
                 let step = &mut steps[indexes[index]];
                 step.state = match result {
                     Ok(done) if done.unchanged() => {
-                        if owners[indexes[index]].method != InstallMethod::Dotagents {
+                        if !done.wrote_nothing {
                             step.unchanged_by = Some(done.event_id.clone());
                         }
                         PackStepState::Skipped {
