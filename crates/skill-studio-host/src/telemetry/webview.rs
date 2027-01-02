@@ -41,6 +41,8 @@ pub struct WebviewBundle {
     code_names: HashSet<Box<str>>,
     #[serde(default)]
     debug_ids: HashMap<Box<str>, Box<str>>,
+    #[serde(skip)]
+    command_paths: &'static [&'static str],
 }
 
 impl WebviewBundle {
@@ -50,6 +52,23 @@ impl WebviewBundle {
     /// An unreadable file gives an empty bundle, which drops every name.
     pub fn from_json(bytes: &[u8]) -> Self {
         serde_json::from_slice(bytes).unwrap_or_default()
+    }
+
+    /// Names the Tauri commands the app registers, each by its Rust path. An `ipc` timing keeps
+    /// its name only when the path of one of them ends in it.
+    #[must_use]
+    pub fn with_commands(mut self, command_paths: &'static [&'static str]) -> Self {
+        self.command_paths = command_paths;
+        self
+    }
+
+    fn command_name(&self, value: Option<&Value>) -> Option<Value> {
+        let name = value?.as_str()?;
+        self.command_paths
+            .iter()
+            .filter_map(|path| path.rsplit(':').next())
+            .any(|command| command.trim() == name)
+            .then(|| name.into())
     }
 
     fn has(&self, name: &str) -> bool {
@@ -326,7 +345,7 @@ fn scrub_screen_activity(kind: &str, payload: &Value, stamp: &Stamp<'_>) -> Opti
 
 fn scrub_span_container(payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
     if payload.get("version").and_then(Value::as_u64) != Some(2) {
-        return scrub_span(payload);
+        return scrub_span(payload, stamp.bundle);
     }
     let items: Vec<Value> = payload
         .get("items")?
@@ -365,9 +384,17 @@ fn scrub_streamed_span(span: &Value, stamp: &Stamp<'_>) -> Option<Value> {
         .collect();
     let op = untyped.get("sentry.op").and_then(Value::as_str);
     let name = if op == Some("ipc") {
-        Some(command_name(span.get("name")).unwrap_or_else(|| "ipc.unknown".into()))
+        Some(
+            stamp
+                .bundle
+                .command_name(span.get("name"))
+                .unwrap_or_else(|| "ipc.unknown".into()),
+        )
     } else {
-        Some(view_name(span.get("name")))
+        // The timings of a page load have no screen name; their kind says what was timed.
+        known_view_name(span.get("name"))
+            .or_else(|| span_op(untyped.get("sentry.op")))
+            .or_else(|| Some("view.unknown".into()))
     };
     put(&mut out, "name", name);
     let data = scrub_span_data(Some(&Value::Object(untyped)));
@@ -429,6 +456,17 @@ fn span_op(value: Option<&Value>) -> Option<Value> {
             "ui.interaction.hover",
             "ui.webvital.lcp",
             "ui.webvital.cls",
+            "browser.cache",
+            "browser.connect",
+            "browser.dns",
+            "browser.dom_content_loaded_event",
+            "browser.load_event",
+            "browser.paint",
+            "browser.redirect",
+            "browser.request",
+            "browser.response",
+            "browser.tls_ssl",
+            "browser.unload_event",
         ],
     )
 }
@@ -463,95 +501,6 @@ fn span_status(value: Option<&Value>) -> Option<Value> {
         ],
     )
 }
-
-fn command_name(value: Option<&Value>) -> Option<Value> {
-    allowed(value, COMMAND_NAMES)
-}
-
-const COMMAND_NAMES: &[&str] = &[
-    "add_skill",
-    "app_version",
-    "apply_skill_frontmatter_repair",
-    "cancel_add_skill_operation",
-    "cancel_update_all",
-    "check_for_update",
-    "check_skill_updates_now",
-    "confirm_add_skill_trust",
-    "data_folder_status",
-    "detect_harnesses",
-    "discard_skill_copy",
-    "fix_skill",
-    "fork_skill",
-    "get_add_method_defaults",
-    "get_add_skill_operation",
-    "get_background_status",
-    "get_discovery_sources",
-    "get_editor_choices",
-    "get_harnesses_choice",
-    "get_install_counts",
-    "get_installed_skills",
-    "get_popular_skills",
-    "get_skill_details",
-    "get_skill_snapshot",
-    "get_telemetry_enabled",
-    "get_tracked_projects",
-    "get_update_status",
-    "get_webview_telemetry",
-    "import_tracked_projects",
-    "install_update",
-    "list_github_skills",
-    "list_project_folders",
-    "list_skill_events",
-    "make_skill_independent_copy",
-    "materialize_harness_root",
-    "materialize_harness_root_then_disable",
-    "open_conflict_paths",
-    "open_skill_path",
-    "park_check",
-    "park_skill",
-    "park_skills",
-    "preview_skill_frontmatter_repair",
-    "pull_fork_upstream",
-    "read_installed_skill_md",
-    "register_skill_projects",
-    "remove_skill",
-    "remove_skill_project",
-    "remove_skills",
-    "repair_skill_link",
-    "request_skill_rescan",
-    "rescan_skills_now",
-    "restore_moved_deployment",
-    "restore_skill_event",
-    "save_harnesses_choice",
-    "save_usage_notice_shown",
-    "scan_skills",
-    "search_skills",
-    "send_webview_envelope",
-    "set_discovery_source",
-    "set_harness_enabled",
-    "set_plugin_enabled",
-    "set_preferred_editor",
-    "set_skills_invocation",
-    "set_telemetry_enabled",
-    "skill_local_edits",
-    "split_skill",
-    "split_skill_targets",
-    "start_add_skill_operation",
-    "start_add_skills_operation",
-    "turn_off_check",
-    "turn_off_for_agent",
-    "unfork_skill",
-    "uninstall_plugin",
-    "unlist_parked_dotagents",
-    "unpark_skill",
-    "unpark_skills",
-    "unregister_skill_project",
-    "update_all_skills",
-    "update_plugin",
-    "update_skill",
-    "usage_notice_due",
-    "write_installed_skill_md_if_unchanged",
-];
 
 fn hex_id(value: Option<&Value>, len: usize) -> Option<Value> {
     let raw = value?.as_str()?;
@@ -611,6 +560,10 @@ const MECHANISM_TYPES: &[&str] = &[
 
 /// Keeps only `view.<name>`, the names the webview gives its screens.
 fn view_name(value: Option<&Value>) -> Value {
+    known_view_name(value).unwrap_or_else(|| "view.unknown".into())
+}
+
+fn known_view_name(value: Option<&Value>) -> Option<Value> {
     value
         .and_then(Value::as_str)
         .filter(|raw| {
@@ -619,6 +572,9 @@ fn view_name(value: Option<&Value>) -> Value {
                 "view.home"
                     | "view.skills"
                     | "view.plugins"
+                    | "view.packs"
+                    | "view.listing"
+                    | "view.sessions"
                     | "view.activity"
                     | "view.learn"
                     | "view.settings"
@@ -626,7 +582,7 @@ fn view_name(value: Option<&Value>) -> Value {
                     | "view.unknown"
             )
         })
-        .map_or_else(|| "view.unknown".into(), |raw| raw.to_string().into())
+        .map(Into::into)
 }
 
 fn put(out: &mut Map<String, Value>, key: &str, value: Option<Value>) {
@@ -896,7 +852,7 @@ fn scrub_transaction(payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
             spans
                 .iter()
                 .take(MAX_SPANS)
-                .filter_map(scrub_span)
+                .filter_map(|span| scrub_span(span, stamp.bundle))
                 .collect()
         })
         .unwrap_or_default();
@@ -912,7 +868,7 @@ fn scrub_transaction(payload: &Value, stamp: &Stamp<'_>) -> Option<Value> {
 
 /// A span keeps its ids, timing, op, status, and origin. Its description
 /// is kept only for an `ipc` span, where it is the Tauri command name.
-fn scrub_span(span: &Value) -> Option<Value> {
+fn scrub_span(span: &Value, bundle: &WebviewBundle) -> Option<Value> {
     let mut out = Map::new();
     out.insert("span_id".into(), hex_id(span.get("span_id"), 16)?);
     out.insert("trace_id".into(), hex_id(span.get("trace_id"), 32)?);
@@ -938,7 +894,7 @@ fn scrub_span(span: &Value) -> Option<Value> {
         put(
             &mut out,
             "description",
-            command_name(span.get("description")),
+            bundle.command_name(span.get("description")),
         );
     }
     put(&mut out, "op", op);
@@ -1092,7 +1048,10 @@ mod tests {
             "9.9.9",
             consent.clone(),
             Arc::new(FixedTransportFactory(recording.clone())),
-            Box::new(|| WebviewBundle::from_json(APP_BUNDLE.as_bytes())),
+            Box::new(|| {
+                WebviewBundle::from_json(APP_BUNDLE.as_bytes())
+                    .with_commands(&["skills::scan::scan_skills"])
+            }),
         );
         (telemetry, recording)
     }

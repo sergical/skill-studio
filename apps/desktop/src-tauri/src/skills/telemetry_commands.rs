@@ -44,6 +44,7 @@ pub fn read_webview_bundle<R: tauri::Runtime>(assets: &tauri::AssetResolver<R>) 
         .get(WebviewBundle::FILE.into())
         .map(|asset| WebviewBundle::from_json(&asset.bytes))
         .unwrap_or_default()
+        .with_commands(crate::COMMAND_PATHS)
 }
 
 /// The saved switch when the user has chosen, or `None` when the key is
