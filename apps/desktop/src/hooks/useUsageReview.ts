@@ -2,22 +2,14 @@ import { unusedSkills } from "@skill-studio/lib";
 import type { SkillCompare, SkillSnapshot } from "@skill-studio/lib";
 import { useUsageCompare } from "./useStoreReports";
 
-const groups = {
-  park: "park",
-  make_visible: "description",
-  manual_only: "settings",
-  turn_off: "settings",
-  keep: "keep",
-  not_enough_evidence: "wait",
-} as const satisfies Record<SkillCompare["advice"], string>;
-
-export type ReviewGroup = (typeof groups)[keyof typeof groups] | "action" | "all";
+/** `action`: unused skills with a suggestion. `rest`: unused skills that need nothing. */
+export type ReviewGroup = "action" | "rest" | "all";
 
 export function inReview(group: ReviewGroup, answer: SkillCompare | undefined) {
   if (group === "all") return true;
-  if (!answer) return false;
-  const kind = groups[answer.advice];
-  return group === "action" ? kind !== "keep" && kind !== "wait" : group === kind;
+  const suggests =
+    answer !== undefined && answer.advice !== "keep" && answer.advice !== "not_enough_evidence";
+  return suggests === (group === "action");
 }
 
 // Home and Skills must invalidate the same cached comparison after a change to readers,

@@ -173,7 +173,7 @@ describe("applySkillListFilter", () => {
     expect(dotagentsResult.map((s) => s.name)).toEqual(["mixed"]);
   });
 
-  it("each attention category keeps the skills Home lists under it, and a skill in two shows in both", () => {
+  it("each attention category keeps the skills Home counts in it, and a broken skill with an update is only broken", () => {
     const skills = [
       fixtureSkill({
         name: "broken-and-stale",
@@ -188,7 +188,7 @@ describe("applySkillListFilter", () => {
       applySkillListFilter(skills, { scope: "all", attention, query: "" }).map((s) => s.name);
     expect(names("broken")).toEqual(["broken-and-stale"]);
     expect(names("warning")).toEqual([]);
-    expect(names("update")).toEqual(["broken-and-stale", "stale"]);
+    expect(names("update")).toEqual(["stale"]);
     expect(names("any")).toEqual(["broken-and-stale", "stale"]);
   });
 

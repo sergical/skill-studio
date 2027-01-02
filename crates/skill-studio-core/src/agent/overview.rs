@@ -2,9 +2,10 @@
 //! attention, and up to 10 candidates per job (unused, duplicate, broken),
 //! each with what the agent needs to act and the call that acts on them.
 //!
-//! The counts are Home's (`homeCounts` in
+//! The counts follow Home's (`homeCounts` in
 //! `apps/desktop/src/components/Home/home-asks.ts`): own skills only,
-//! parked skills left out, a skill counted once.
+//! parked skills left out, a skill counted once in each group. Home counts it
+//! only in the worst group it is in.
 //!
 //! `skill_lists` counts, per agent, the skills its home skill list cuts;
 //! the host adds it from the listing estimate. `updates` starts as the

@@ -35,7 +35,8 @@ function names(list: string[]): string {
   return rest > 0 ? `${shown.join(", ")} and ${formatCount(rest)} more` : shown.join(", ");
 }
 
-/** The skill names behind each Home count. */
+/** The skill names behind each Home count. Broken, warnings and updates share no name: a skill is
+ * in the most serious one, as on Skills. */
 export interface HomeCounts {
   broken: string[];
   warnings: string[];
@@ -43,7 +44,8 @@ export interface HomeCounts {
   unused: string[];
   /** Skills, also in `broken` or `warnings`, with a script that hides the code it runs. */
   hiddenCode: string[];
-  /** Skills, also in `warnings`, whose source is on the list of sources reported for malware. */
+  /** Skills, also in `broken` or `warnings`, whose source is on the list of sources reported for
+   * malware. */
   reportedSource: string[];
   /** What is wrong with a broken, warnings or updates skill, by name: its most serious issue in
    * a few words, or that an update is available. */
@@ -65,18 +67,23 @@ export function homeCounts(
   const { broken, warnings } = attentionGroups(liveIssues);
   // One skill with two broken links still counts once, as on Skills.
   const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
-  const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
+  const allUpdates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
   const why: Record<string, IssueBrief> = {};
   // Safety first: a skill can be broken for one agent and still run hidden code in another.
   const hidden = warnings.filter((issue) => issue.kind === "hidden-code");
   const reported = warnings.filter((issue) => issue.kind === "reported-source");
   for (const issue of [...hidden, ...reported, ...broken, ...warnings])
     why[issue.skill.name] ??= issueBrief(issue);
-  for (const skill of updates) why[skill.name] ??= updateBrief();
+  for (const skill of allUpdates) why[skill.name] ??= updateBrief();
+  const brokenNames = new Set(skillNames(broken));
+  const withWarnings = new Set(skillNames(warnings).filter((name) => !brokenNames.has(name)));
+  const updates = allUpdates.flatMap(({ name }) =>
+    brokenNames.has(name) || withWarnings.has(name) ? [] : [name],
+  );
   return {
-    broken: skillNames(broken),
-    warnings: skillNames(warnings),
-    updates: updates.map((skill) => skill.name),
+    broken: [...brokenNames],
+    warnings: [...withWarnings],
+    updates,
     unused: unusedSkills(live, snapshot, agents).map((skill) => skill.name),
     hiddenCode: skillNames(hidden),
     reportedSource: skillNames(reported),
@@ -96,7 +103,7 @@ export interface HomeNeed {
 /** The Skills filter that lists every skill `homeNeeds` names. */
 export const NEEDS_FILTER: Partial<SkillListFilter> = { attention: "any" };
 
-/** The skills behind the broken, warnings and updates counts, in that order, each once. Skills
+/** The skills behind the broken, warnings and updates counts, in that order. Skills
  * with a safety warning come before all others, because Home shows only the first rows.
  * Built from the counts' own names, so a count and its rows cannot disagree. */
 export function homeNeeds(counts: HomeCounts): HomeNeed[] {
@@ -105,13 +112,8 @@ export function homeNeeds(counts: HomeCounts): HomeNeed[] {
     ["warning", counts.warnings],
     ["update", counts.updates],
   ];
-  const seen = new Set<string>();
   const needs = groups.flatMap(([category, list]) =>
-    list.flatMap((name) => {
-      if (seen.has(name)) return [];
-      seen.add(name);
-      return [{ category, name, why: counts.why[name] ?? { text: "", more: [] } }];
-    }),
+    list.map((name) => ({ category, name, why: counts.why[name] ?? { text: "", more: [] } })),
   );
   const unsafe = (need: HomeNeed) =>
     counts.hiddenCode.includes(need.name) || counts.reportedSource.includes(need.name);
@@ -119,13 +121,13 @@ export function homeNeeds(counts: HomeCounts): HomeNeed[] {
 }
 
 export interface HomeTask {
-  id: "broken" | "warnings" | "updates" | "unused" | `cut:${string}`;
+  id: "broken" | "warnings" | "updates" | "review" | `cut:${string}`;
   /** The prompt line, an instruction that starts with a verb. */
   line: string;
 }
 
 export interface HomeCount {
-  id: "broken" | "warnings" | "updates" | "unused";
+  id: "broken" | "warnings" | "updates";
   count: number;
   word: string;
   tone: "error" | "warning" | "neutral";
@@ -194,11 +196,16 @@ function flaggedIn(list: string[], flagged: string[]): string[] {
   return list.filter((name) => flagged.some((f) => name === f || name.endsWith(`:${f}`)));
 }
 
-/** The prompt lines and the counts, most harmful first. */
-export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
+/** The prompt lines and the counts, most harmful first. `review` are the unused skills the usage
+ * review has a suggestion for; the other unused skills need nothing, so no line names them. */
+export function homeAsks(
+  counts: Omit<HomeCounts, "why">,
+  agents: HomeAgent[],
+  review: readonly string[] = [],
+) {
   const tasks: HomeTask[] = [];
   const chips: HomeCount[] = [];
-  const { broken, warnings, updates, unused, hiddenCode, reportedSource } = counts;
+  const { broken, warnings, updates, hiddenCode, reportedSource } = counts;
   const addTask = (id: HomeTask["id"], line: string, covers: string[]) =>
     tasks.push({
       id,
@@ -250,19 +257,13 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
     const line = cutLine(agent);
     if (line) addTask(`cut:${agent.id}`, line, cutSkills(agent));
   }
-  if (unused.length) {
+  if (review.length) {
+    const covers = [...review];
     addTask(
-      "unused",
-      `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). Compare usage across all agents in Skill Studio. Explain which skills to keep, which settings or descriptions to check and where evidence is missing. Only suggest parking skills marked Park. Wait for my approval before making changes.`,
-      unused,
+      "review",
+      `Review the ${plural(covers.length, "unused skill")} that Skill Studio has a suggestion for: ${names(covers)}. Compare usage across all agents in Skill Studio and explain each suggestion. Only suggest parking skills marked Park. Wait for my approval before making changes.`,
+      covers,
     );
-    chips.push({
-      id: "unused",
-      count: unused.length,
-      word: "unused",
-      tone: "neutral",
-      filter: { usage: "unused-30d" },
-    });
   }
   return { tasks, chips };
 }

@@ -1,6 +1,6 @@
 // ============================================================================
-// UpdateAllButton - "Update all" in the Skills list's Updates group header.
-// While it runs, the group's rows stay put: the one being updated spins, the
+// UpdateAllButton - "Update all" on Home's card and in the Skills list's
+// Updates group header. While it runs, the group's rows stay put: the one being updated spins, the
 // rest wait, and each done row says "Updated" until the list is laid out
 // again. The same button then says Stop.
 // ============================================================================
@@ -13,9 +13,10 @@ import { UpdateOverwritesEditsDialog } from "../SkillDetail/UpdateOverwritesEdit
 interface UpdateAllButtonProps {
   /** The skills that still have an update: what Update all runs on. */
   updates: readonly InstalledSkill[];
+  size?: "xs" | "sm";
 }
 
-export function UpdateAllButton({ updates }: UpdateAllButtonProps) {
+export function UpdateAllButton({ updates, size = "xs" }: UpdateAllButtonProps) {
   const { activeBatch, isCheckingEdits, start, stop, editsPrompt } = useUpdateAll(updates);
   const progress = activeBatch?.progress ?? null;
   const isStopping = activeBatch?.isStopping ?? false;
@@ -24,7 +25,7 @@ export function UpdateAllButton({ updates }: UpdateAllButtonProps) {
     <>
       <Button
         variant="outline"
-        size="xs"
+        size={size}
         busy={isCheckingEdits || isStopping ? true : undefined}
         disabled={!activeBatch && updates.length === 0}
         onClick={(e) => {

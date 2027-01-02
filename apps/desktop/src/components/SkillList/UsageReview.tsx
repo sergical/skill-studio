@@ -35,11 +35,7 @@ interface UsageReviewProps {
 const PAGE_SIZE = 10;
 const headings = {
   action: "to review",
-  park: "worth parking",
-  description: "with descriptions to check",
-  settings: "with settings to check",
-  keep: "to keep",
-  wait: "with limited evidence",
+  rest: "that need no action",
   all: "in this review",
 };
 
