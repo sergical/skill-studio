@@ -1113,6 +1113,9 @@ export function installMockTauri(
     });
   }
 
+  /** False for a persona's own history: its rows offer Undo, and a click says that it failed. */
+  const hasSavedState = (eventId: string) => inverses.has(eventId) || movedCopies.has(eventId);
+
   /** Puts back what `event` took out, in memory; the caller publishes it once. */
   function restoreInMemory(event: SkillEvent): SkillEvent {
     const inverse = inverses.get(event.id);
@@ -1807,10 +1810,10 @@ export function installMockTauri(
             : [];
         case "session_actions": {
           const { sessions } = z.object({ sessions: z.number() }).parse(payload.request);
-          return (setup.sessionActions ?? mockSessionActions)(
-            z.string().parse(payload.harness),
-            sessions,
-          );
+          const harness = z.string().parse(payload.harness);
+          return setup.sessionActions
+            ? setup.sessionActions(currentSnapshot, harness, sessions)
+            : mockSessionActions(harness, sessions);
         }
         case "skill_sessions":
           return setup.sessions
@@ -2184,7 +2187,8 @@ export function installMockTauri(
             .map((id) =>
               moveResult(() => {
                 const event = events.find((each) => each.id === id);
-                if (!event?.restorable) throw new Error(`harness: event ${id} cannot be restored`);
+                if (!event?.restorable || !hasSavedState(id))
+                  throw new Error(`harness: event ${id} cannot be restored`);
                 if (event.kind === "remove") {
                   const batch = removalBatches.get(id) ?? [event];
                   for (const each of [...batch].reverse()) {
@@ -2620,7 +2624,8 @@ export function installMockTauri(
             if (receipt?.kind === "restore" && receipt.status === "done" && !receipt.reverted_by)
               return restoreOutcome(event, receipt.id, null, true);
           }
-          if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
+          if (!event?.restorable || !hasSavedState(eventId))
+            throw new Error(`harness: event ${eventId} cannot be restored`);
           if (event.kind === "park" || event.kind === "unpark") {
             const ids = movedCopies.get(event.id) ?? new Set();
             const item = currentSnapshot.skills.find((each) => each.name === event.skill);

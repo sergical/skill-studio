@@ -368,8 +368,8 @@ Before you write code for an issue:
    `told:owner` label takes the place of the question. `gate risk` adds it for
    a new outside package, the merge rules and the server's settings, and the
    review adds it for a weaker check. Add it yourself (`gh pr edit --add-label told:owner`) when
-   the PR changes what users see or do, and put the before and after
-   screenshot in the description.
+   the PR changes what users see or do. Its description shows the before and
+   after: for a screen, the pictures from 3.
 
    **The owner reads the list at the release, and it needs no reply.** The
    release question carries what merged without them since the last release:

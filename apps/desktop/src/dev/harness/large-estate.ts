@@ -91,19 +91,20 @@ const JOBS = [
   "workflow-for-monorepos",
   "explainer",
 ];
+/** No GitHub account has these names. */
 const SOURCES = [
-  "northwind/agent-skills",
-  "harborline/skills",
-  "lumen-labs/engineering-skills",
-  "papertrail/design-skills",
-  "oakfield/frontend-skills",
-  "tidewater/platform-skills",
-  "brightside/writing-skills",
-  "quarry/security-skills",
-  "fieldnote/video-skills",
-  "juniper/mobile-skills",
-  "cinder/data-skills",
-  "meadow/release-skills",
+  "northwind-sample/agent-skills",
+  "harborline-sample/skills",
+  "lumen-labs-sample/engineering-skills",
+  "papertrail-sample/design-skills",
+  "oakfield-sample/frontend-skills",
+  "tidewater-sample/platform-skills",
+  "brightside-sample/writing-skills",
+  "quarry-sample/security-skills",
+  "fieldnote-sample/video-skills",
+  "juniper-sample/mobile-skills",
+  "cinder-sample/data-skills",
+  "meadow-sample/release-skills",
 ];
 const DESCRIPTIONS = [
   (area: string, job: string) => `Use when you work on ${area}: ${job} steps, in order.`,
@@ -286,6 +287,7 @@ function pluginSkill(index: number): InstalledSkill {
   return skill({
     name,
     source: "harborline-plugins",
+    source_url: null,
     source_type: "plugin",
     source_kind: "plugin",
     description: `${JOBS[index]} from the ${plugin} plugin.`,
@@ -310,9 +312,11 @@ function pluginSkill(index: number): InstalledSkill {
 
 function parkedSkill(index: number, now: number): InstalledSkill {
   const name = `${AREAS[index * 2]}-archive-${JOBS[index]}`;
+  const source = SOURCES[index % SOURCES.length];
   return skill({
     name,
-    source: SOURCES[index % SOURCES.length],
+    source,
+    source_url: `https://github.com/${source}`,
     description: DESCRIPTIONS[index % DESCRIPTIONS.length](AREAS[index * 2], JOBS[index]),
     parked: true,
     parked_at: iso(now - (index * 3 + 1) * DAY_MS),
@@ -346,7 +350,6 @@ function largeInvocations(skills: InstalledSkill[], now: number): SkillSnapshot[
     for (let use = 0; use < uses; use++) {
       const mixed = use * 37 + rank * 11;
       const hour = nowHour - (mixed % 30) * 24 - (mixed % 11);
-      if (nowHour - hour >= 30 * 24) continue;
       // `use / 30` moves one agent on after each round of days, so every agent has recent uses.
       const harness = AGENT_SHARE[(use * 7 + Math.floor(use / 30) + rank * 3) % AGENT_SHARE.length];
       const project_path =
@@ -380,6 +383,19 @@ function largeInvocations(skills: InstalledSkill[], now: number): SkillSnapshot[
       by_hour,
     };
   });
+}
+
+/** The skills `harness` used in the last `hours`, the latest use first. */
+function usedWithin(snapshot: SkillSnapshot, harness: string, hours: number) {
+  const since = Math.floor(Date.parse(snapshot.scanned_at) / HOUR_MS) - hours;
+  return snapshot.invocations
+    .flatMap(({ skill: name, by_hour }) => {
+      const rows = by_hour.filter((row) => row.harness === harness && row.hour > since);
+      if (rows.length === 0) return [];
+      const uses = rows.reduce((sum, row) => sum + row.count, 0);
+      return [{ skill: name, uses, last: rows[0].hour }];
+    })
+    .sort((a, b) => b.last - a.last);
 }
 
 /** The persona's snapshot. `outdated` gives a skill an update, as the other personas do. */
@@ -429,7 +445,7 @@ export const LARGE_ESTATE_STATUS: BackgroundStatus = {
       last_started_at: iso(Date.now() - 190_000),
       last_finished_at: iso(Date.now() - 120_000),
       last_error:
-        "tidewater/platform-skills: gh: HTTP 403: API rate limit exceeded; cinder/data-skills: HTTP 404; juniper/mobile-skills: lookup timed out after 20s",
+        "tidewater-sample/platform-skills: gh: HTTP 403: API rate limit exceeded; cinder-sample/data-skills: HTTP 404; juniper-sample/mobile-skills: lookup timed out after 20s",
     },
   ],
 };
@@ -488,10 +504,11 @@ const TASKS = [
 
 function largeSessions(
   harness: string,
-  skills: InstalledSkill[],
+  snapshot: SkillSnapshot,
   count: number,
   minutesApart: number,
 ): SessionSummary[] {
+  const skills = snapshot.skills.filter((item) => !item.parked);
   const now = Date.now();
   const codex = harness === "codex";
   const saved = harness === "opencode" || harness === "pi";
@@ -502,8 +519,12 @@ function largeSessions(
     description_index: codex ? null : 0,
     locator: saved ? item.deployments[0].path : undefined,
   }));
+  // Only uses that Home also counts, so the two screens agree.
+  const recent = usedWithin(snapshot, harness, Math.ceil((count * minutesApart) / 60));
+  const used = recent.flatMap((row) => listed.filter((item) => item.name === row.skill));
   return Array.from({ length: count }, (_, index) => {
-    const uses = !saved && index % 14 === 3 ? listed.slice(index % 40, (index % 40) + 1) : [];
+    const turn = Math.floor(index / 14);
+    const uses = !saved && index % 14 === 3 ? used.slice(turn, turn + 1) : [];
     const missed = !saved && index % 33 === 8 ? listed.slice(index % 60, (index % 60) + 1) : [];
     return {
       harness,
@@ -540,7 +561,6 @@ function largeSessions(
 
 /** The newest `limit` sessions of each agent, nearly all in worktrees and without a skill use. */
 export function largeEstateSessions(snapshot: SkillSnapshot, limit: number): SkillSessionsReport {
-  const skills = snapshot.skills.filter((item) => !item.parked);
   const plans: [string, number, number, AgentSessions["records"], string][] = [
     [
       "claude-code",
@@ -582,7 +602,7 @@ export function largeEstateSessions(snapshot: SkillSnapshot, limit: number): Ski
   const agents: AgentSessions[] = [];
   const rollups: SkillSessionRollup[] = [];
   for (const [harness, count, minutes, records, note] of plans) {
-    const own = largeSessions(harness, skills, count, minutes);
+    const own = largeSessions(harness, snapshot, count, minutes);
     sessions.push(...own);
     agents.push({
       harness,
@@ -633,14 +653,26 @@ export function largeEstateSessions(snapshot: SkillSnapshot, limit: number): Ski
 }
 
 /** PRs and pushes of a busy week: many sessions, few with a skill before them. */
-export function largeEstateActions(harness: string, limit: number): SessionActionReport {
-  const skills = ["pull-request-writer", "security-review-checklist", "browser-test-debugging"];
+export function largeEstateActions(
+  snapshot: SkillSnapshot,
+  harness: string,
+  limit: number,
+): SessionActionReport {
+  const skills = usedWithin(snapshot, harness, 7 * 24)
+    .sort((a, b) => b.uses - a.uses)
+    .slice(0, 3);
   const attempts = Array.from({ length: 86 }, (_, index) => ({
     harness,
     session: Math.floor(index / 2) + 1,
     action: index % 2 === 0 ? ("push" as const) : ("pr_create" as const),
     status: index % 9 === 4 ? ("unknown" as const) : ("confirmed" as const),
-    skills_before: index % 8 === 0 ? skills.slice(0, 1 + (index % 3)) : [],
+    // Never more sessions with a skill than Home counts uses of it.
+    skills_before:
+      index % 8 === 0
+        ? skills
+            .slice(0, 1 + (index % 3))
+            .flatMap((row) => (index / 8 < row.uses ? [row.skill] : []))
+        : [],
   }));
   const tally = (action: "push" | "pr_create") => {
     const counts: Record<string, number> = {};

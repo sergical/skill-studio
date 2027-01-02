@@ -45,7 +45,7 @@ export interface Persona {
   history?: (snapshot: SkillSnapshot) => SkillEvent[];
   /** The newest `limit` sessions of each agent, in place of the three the mock has. */
   sessions?: (snapshot: SkillSnapshot, limit: number) => SkillSessionsReport;
-  sessionActions?: (harness: string, limit: number) => SessionActionReport;
+  sessionActions?: (snapshot: SkillSnapshot, harness: string, limit: number) => SessionActionReport;
   /** The comparison's answer for the unused skills. */
   compareUnused?: (unused: string[], used: string[]) => Map<string, SkillCompare>;
 }
