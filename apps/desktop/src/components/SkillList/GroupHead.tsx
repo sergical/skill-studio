@@ -38,7 +38,7 @@ function ColumnNames({
   const narrowOnly = (isShown: boolean) => !isShown && "max-[1180px]:hidden";
   return (
     <>
-      <span className={cn(narrowOnly(!isNoteLong))}>{hasRows && "Where"}</span>
+      <span className={cn(narrowOnly(!isNoteLong))}>{hasRows && "Project"}</span>
       <span className={cn(narrowOnly(reason === null && !isNoteLong))}>{hasRows && "Agents"}</span>
       <span className={cn("whitespace-nowrap", narrowOnly(reason !== null))}>
         {reason ? hasRows && reason : note}

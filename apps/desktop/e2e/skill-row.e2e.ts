@@ -228,7 +228,7 @@ test("opening a skill from Skills filtered to Claude Code shows the plugin copy 
   await expect(page.getByText("Claude Code plugin · docs · v1.0.0")).toBeVisible();
 });
 
-test("a skill installed only globally shows Global in Where, and a project install shows its project", async ({
+test("a skill installed only globally is announced as Global, and a project install shows its project", async ({
   page,
 }) => {
   await openFilteredSkills(page, "Skills", "pdf-processing");
@@ -237,7 +237,5 @@ test("a skill installed only globally shows Global in Where, and a project insta
 
   await openFilteredSkills(page, "Skills", "sdk-migration");
   await expect(skillRow(page, "sdk-migration").getByText("acme-dashboard")).toBeVisible();
-  await expect(
-    skillRow(page, "sdk-migration").getByRole("img", { name: "Global", exact: true }),
-  ).toHaveCount(0);
+  await expect(skillRow(page, "sdk-migration").getByText("Global", { exact: true })).toHaveCount(0);
 });

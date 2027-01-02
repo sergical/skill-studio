@@ -30,6 +30,8 @@ export interface RowState {
   label: string;
   /** The row's reason, short enough for its column; `null` when the group's name says it all. */
   note: string | null;
+  /** The reason under a fold line that says the problem: what tells this row from the next. */
+  foldNote: string | null;
   /** What the reason leaves out, one line each, for its tooltip. */
   more: string[];
   /** The row's one button, run by `useSkillListAct`. */
@@ -61,24 +63,26 @@ export function rowState(
   attention: SkillAttention | undefined,
 ): RowState | null {
   if (attention?.issue) {
-    const { what, text, more } = issueBrief(attention.issue);
+    const { what, text, which, more } = issueBrief(attention.issue);
     return {
       kind: attention.category,
       label: ATTENTION_ROW_LABEL[attention.category],
       note: what,
+      foldNote: which ?? null,
       more: [text, ...more.map((line) => line.text)],
       action: issueAction(attention.issue),
     };
   }
   if (attention) {
     const label = ATTENTION_ROW_LABEL.update;
-    return { kind: "update", label, note: null, more: [], action: "Update" };
+    return { kind: "update", label, note: null, foldNote: null, more: [], action: "Update" };
   }
   if (!skill.parked) return null;
   return {
     kind: "parked",
     label: "Parked",
     note: parkedSince(skill.parked_at),
+    foldNote: null,
     more: [],
     action: "Unpark",
   };

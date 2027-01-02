@@ -119,7 +119,7 @@ export function SkillListRow({
         />
       </div>
       <div role="gridcell" className="flex min-w-0">
-        <ReasonCell state={state} />
+        <ReasonCell state={state} isInFold={section !== group} />
       </div>
       <div role="gridcell" className="text-right">
         <RowMetric skill={skill} uses={uses} sizeSort={sizeSort} />

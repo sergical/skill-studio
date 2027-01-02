@@ -27,14 +27,20 @@ export interface IssueBrief {
   what: string;
   /** `what` and where: "Copy differs · OpenCode". */
   text: string;
+  /** What tells one skill from the next under `ISSUE_KIND_TITLE`, where `what` is said already:
+   * "OpenCode copy". */
+  which?: string;
   /** What the text leaves out: a path from the home folder, or what the problem causes. */
   more: BriefLine[];
 }
 
+const agentFolder = (deployment: Deployment): string =>
+  deployment.agent === "shared" ? "Universal folder" : deployment.agent;
+
 /** Where a copy is, without the "Global" every global copy shares: "OpenCode",
  * "Universal folder", "acme-dashboard · Codex". */
 function place(deployment: Deployment): string {
-  const agent = deployment.agent === "shared" ? "Universal folder" : deployment.agent;
+  const agent = agentFolder(deployment);
   const project =
     deployment.scope === "project" && deployment.project_path
       ? deployment.project_path.split("/").filter(Boolean).pop()
@@ -89,9 +95,12 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
       const drifting = issue.problems.flatMap((problem) => copy(problem.copy) ?? []);
       const reference = copy(issue.problems[0]?.other_copy);
       const more = sentence(reference ? `Compared with the copy in ${place(reference)}` : "");
-      return drifting.length === 1
-        ? brief("Copy differs", more, place(drifting[0]))
-        : brief(`${drifting.length} copies differ`, more);
+      if (drifting.length !== 1) {
+        const what = `${drifting.length} copies differ`;
+        return { ...brief(what, more), which: what };
+      }
+      const which = `${agentFolder(drifting[0])} copy`;
+      return { ...brief("Copy differs", more, place(drifting[0])), which };
     }
     case "linked-root": {
       const agent = issue.harnessLabel ?? "An agent";
