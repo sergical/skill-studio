@@ -54,4 +54,4 @@ Each change answers with an `undo` handle. Pass it to the `undo` tool to reverse
 
 ## Preview a change
 
-Remove, park, unpark, turn off, turn on, set mode, fix, split, update, set a review date, undo and the pack changes take `dry_run: true`. Skill Studio then answers what the change would do and changes nothing, not even history. Most previews also list the files the change would add, remove or move. Previews of an update or a pack change report the planned work and do not always list files. Ask your agent for a dry run before a large or unfamiliar change.
+Remove, park, unpark, turn off, turn on, set mode, fix, split, update, set a review date, undo and the pack changes take `dry_run: true`. Skill Studio then answers what the change would do and changes nothing, not even history. Most previews also list the files the change would add, remove or move. Previews of an update or a pack change report the planned work and do not always list files. Your agent changes the skills you name at once. For skills it chose itself, as in "tidy up my skills", it is told to show you a dry run and wait for your yes.

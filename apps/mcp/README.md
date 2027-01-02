@@ -164,6 +164,8 @@ tools keep the schema 1 envelope until later slices replace them.
   `where`, `copies` and `dependents`, and `left_out` counts the rest;
   `detail: "full"` or `skill` shows them all. Duplicate rows identify
   extra copies visible to the same agent; those with `blockers` come last.
+  `unused.call` and `duplicate.call` carry `dry_run: true`: the agent shows the result and repeats the
+  call without it once the person agrees.
   `duplicate.call` parks the listed extra copies by ref, and every agent keeps
   the skill through another copy. It leaves out copies in a Git repo, copies
   with their own edits (`content_differs`), a copy that is the only one some

@@ -426,7 +426,7 @@ fn run_write_tool<R: WriteOptions>(
 impl SkillStudioServer {
     #[tool(
         title = "Skills overview",
-        description = "Start here. Overview of agent skills: counts (skills, used/unused in 30d, parked, per agent), attention (broken, warnings, updates: each skill once if any copy is behind source via gh, even if Home refuses it; excludes plugins), and up to 10 candidates per job (unused, duplicate, broken). Show suggested park call first. Inspect with skill.",
+        description = "Start here. Overview of agent skills: counts (skills, used/unused in 30d, parked, per agent), attention (broken, warnings, updates: each skill once if any copy is behind source via gh, even if Home refuses it; excludes plugins), and up to 10 candidates per job (unused, duplicate, broken). Suggested calls are previews: show the result and ask. Inspect with skill.",
         annotations(read_only_hint = true, open_world_hint = true),
         output_schema = output_schema::<OverviewAnswer>(),
         meta = always_load_meta()
@@ -738,7 +738,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Remove skills",
-        description = "Remove skills, also ones the user wrote or copied in by hand. If it refuses an extra copy, use the fix in the error. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
+        description = "Remove skills, also ones the user wrote or copied in by hand. If it refuses an extra copy, use the fix in the error. The installer may also delete agent folders and links. If the person didn't name them, call with dry_run: true and ask. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemoveSkillsRequest>(),
         output_schema = batch_schema(&["where", "warnings"])
@@ -762,7 +762,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Remove a pack",
-        description = "Remove up to 100 skills from one pack across home and tracked repos unless project_path limits it. Skips local edits, forks, plugins and npm packages. Preview affected folders and links with dry_run. One undo handle restores all changes.",
+        description = "Remove up to 100 skills from one pack across home and tracked repos unless project_path limits it. Skips local edits, forks, plugins and npm packages. If the person didn't name it, call with dry_run: true and ask. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemovePackRequest>(),
         output_schema = batch_schema(&["where", "warnings", "skipped", "skipped_total"])
@@ -786,7 +786,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Park skills",
-        description = "Park skills: moves them into Skill Studio's parked folder. A skill name parks it for every agent. When a skill has several copies, pass a copy ref from skill: only that copy moves. With refs from overview's duplicate.call, every agent keeps the skill. Up to 100, all checked before any moves. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Park skills: moves them into Skill Studio's parked folder. A skill name parks it for every agent. When a skill has several copies, pass a copy ref from skill: only that copy moves. With refs from overview's duplicate.call, every agent keeps the skill. Up to 100, all checked before any moves. Answer: what changed, from where to where, and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
@@ -858,7 +858,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Set skill mode",
-        description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Set skills to manual (they start only when named) or auto (the model may also start them). Every copy, or with agent only the copy that agent reads; refuses when other agents read that copy too. Up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SetModeRequest>(),
         output_schema = write_schema(&["where", "mode"])
@@ -882,7 +882,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Fix skills",
-        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Takes up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Fix skills: repairs what Skill Studio can repair (a SKILL.md header it can rewrite safely) and names every problem it cannot fix, and why. Up to 100 skill names or copy refs, or all: true for every Broken and Warning skill. Answer: what changed, what is left and why, and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<FixRequest>(),
         output_schema = write_schema(&["where", "fixed", "left"])
@@ -906,7 +906,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Split shared skills",
-        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Takes up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Split skills: replaces each skill's shared folder copy with a real copy for every agent that reads it, so each agent's copy can change on its own. No agent loses the skill; to turn it off for one agent, use turn_off. After a split, npx skills update updates none of these copies. Up to 100 skill names or shared copy refs. Answer: the copy each agent got and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SplitSkillsRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
@@ -966,7 +966,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Install skills",
-        description = "Give skill and source (default skills_sh), method copy with skill and files, or pack with optional skills. Up to 100 new skills. Packs always add a shared copy. Use dry_run to check paths and readers first. One undo handle. Repeat project_path for Undo and Redo.",
+        description = "Give skill and source (default skills_sh), method copy with skill and files, or pack with optional skills. Up to 100 new skills. Packs always add a shared copy. If the person didn't name it, or an agent they left out would read it, call with dry_run: true and ask. One undo handle. Repeat project_path for Undo and Redo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = install_input_schema(),
         output_schema = batch_schema(&["where", "warnings", "unchanged"])
@@ -1016,7 +1016,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Update skills",
-        description = "Update skills to their source's latest, with the tool that installed them: skills by name, the skills of one pack (its source, as packs shows it), or all with a newer version. Skips skills with local edits unless overwrite_edits, and plugin skills, whose own update command it names. Answer: what changed, how many were up to date, what it skipped and why, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Update skills to their source's latest, with the tool that installed them: skills by name, the skills of one pack (its source, as packs shows it), or all with a newer version. Skips skills with local edits unless overwrite_edits, and plugin skills, whose own update command it names. Answer: what changed, how many were up to date, what it skipped and why, and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UpdateSkillsRequest>(),
         output_schema = write_schema(&["where", "warnings", "skipped", "skipped_total", "up_to_date"])
@@ -1072,7 +1072,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Unpark skills",
-        description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Takes up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call; undo parks them again. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Unpark skills: brings parked skills back for every agent, where each was parked from. Up to 100 skill names, or parked copy refs from skill. Checks every one before moving any. Answer: what changed and one undo handle for the whole call. If the person didn't name them, call with dry_run: true and ask.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])
