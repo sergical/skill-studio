@@ -489,15 +489,15 @@ pub struct EventFilter {
     pub changes_only: bool,
 }
 
-/// The date of one file or folder in a backed-up folder.
+/// The date of one file or folder in a backed-up folder, and a folder's permissions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupDate {
     /// Its path in the folder; empty for the folder itself.
     pub relative: PathBuf,
-    /// Whether it is a folder.
-    pub is_dir: bool,
-    /// When it was last changed.
-    pub modified: DateTime<Utc>,
+    /// A folder's permission bits; `None` for a file, whose own are in its `StageFile`.
+    pub dir_mode: Option<u32>,
+    /// When it was last changed; `None` when the new copy keeps its own date.
+    pub modified: Option<DateTime<Utc>>,
 }
 
 /// One backed-up path.

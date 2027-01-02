@@ -2095,7 +2095,8 @@ impl HistoryStore for SqliteHistoryStore {
     fn backup_dates(&self, backup_dir: &str, relative: &str) -> Result<Vec<BackupDate>, CoreError> {
         let root = self.backup_entry_path(backup_dir, relative)?;
         let mut out = Vec::new();
-        backup_dates_into(self.fs.as_ref(), &root, Path::new(""), &mut out);
+        backup_dates_into(self.fs.as_ref(), &root, Path::new(""), &mut out)
+            .map_err(|error| CoreError::io(&root, error))?;
         Ok(out)
     }
 }
@@ -2141,24 +2142,29 @@ fn read_backup_files_into(
 }
 
 /// The dates of the backed-up folder at `root`/`relative` and of what is in
-/// it, by path in `root`. An entry it cannot read has none.
-fn backup_dates_into(fs: &dyn ScopeFs, root: &Path, relative: &Path, out: &mut Vec<BackupDate>) {
+/// it, by path in `root`. Without a folder's permissions, a restore could open
+/// a private folder to others, so an entry it cannot read is an error.
+fn backup_dates_into(
+    fs: &dyn ScopeFs,
+    root: &Path,
+    relative: &Path,
+    out: &mut Vec<BackupDate>,
+) -> std::io::Result<()> {
     let path = root.join(relative);
-    let Ok(facts) = fs.symlink_metadata(&path) else {
-        return;
-    };
+    let facts = fs.symlink_metadata(&path)?;
     if facts.kind == FileKind::Dir {
-        for entry in fs.read_dir(&path).unwrap_or_default() {
-            backup_dates_into(fs, root, &relative.join(&entry.name), out);
+        for entry in fs.read_dir(&path)? {
+            backup_dates_into(fs, root, &relative.join(&entry.name), out)?;
         }
     }
-    if let (FileKind::Dir | FileKind::File, Some(modified)) = (facts.kind, facts.modified) {
+    if let FileKind::Dir | FileKind::File = facts.kind {
         out.push(BackupDate {
             relative: relative.to_path_buf(),
-            is_dir: facts.kind == FileKind::Dir,
-            modified,
+            dir_mode: facts.mode.filter(|_| facts.kind == FileKind::Dir),
+            modified: facts.modified,
         });
     }
+    Ok(())
 }
 
 /// On-disk `manifest.json` shape, byte-for-byte the desktop's
@@ -2377,6 +2383,10 @@ fn copy_recursive(fs: &dyn ScopeFs, src: &Path, dest: &Path) -> std::io::Result<
         FileKind::Symlink => fs.fsops_symlink(&fs.read_link(src)?, dest)?,
         FileKind::Dir => {
             create_backup_folder(fs, dest)?;
+            // Before the files, so a private folder is never open to others.
+            if let Some(mode) = facts.mode {
+                fs.fsops_set_dir_mode(dest, mode)?;
+            }
             for entry in fs.read_dir(src)? {
                 copy_recursive(fs, &src.join(&entry.name), &dest.join(&entry.name))?;
             }

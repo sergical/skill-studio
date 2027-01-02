@@ -385,11 +385,26 @@ pub fn stage_files(
     RecordedStage::add(root, plan)?.files(contents)
 }
 
+/// [`stage_files`] in a folder that only the owner can open, so nobody else
+/// can read a private file while it is put back. The caller gives the folder
+/// its own permissions before the swap.
+pub(crate) fn stage_private_files(
+    root: &Root,
+    plan: &PlanWriter<'_>,
+    contents: &[StageFile],
+) -> Result<Staged, FsOpsError> {
+    let mut stage = RecordedStage::add(root, plan)?;
+    stage.private = true;
+    stage.files(contents)
+}
+
 /// A temporary path whose cleanup is already durable. Opening a plan
 /// with its first stage avoids writing and syncing an empty plan first.
 pub(crate) struct RecordedStage<'r> {
     root: &'r Root<'r>,
     path: PathBuf,
+    /// Only the owner can open the folder while it is filled.
+    private: bool,
 }
 
 impl<'r> RecordedStage<'r> {
@@ -404,7 +419,11 @@ impl<'r> RecordedStage<'r> {
     fn add(root: &'r Root<'r>, plan: &PlanWriter<'_>) -> Result<Self, FsOpsError> {
         let path = Self::path(root)?;
         plan.record_stage(&path).map_err(FsOpsError::Journal)?;
-        Ok(Self { root, path })
+        Ok(Self {
+            root,
+            path,
+            private: false,
+        })
     }
 
     pub(crate) fn begin<'a>(
@@ -426,7 +445,12 @@ impl<'r> RecordedStage<'r> {
             path.clone(),
         )
         .map_err(FsOpsError::Journal)?;
-        Ok((plan, Self { root, path }))
+        let stage = Self {
+            root,
+            path,
+            private: false,
+        };
+        Ok((plan, stage))
     }
 
     pub(crate) fn files(self, files: &[StageFile]) -> Result<Staged, FsOpsError> {
@@ -454,6 +478,7 @@ fn stage_entries<'c>(
     RecordedStage {
         root,
         path: tmp_path,
+        private,
     }: RecordedStage<'_>,
     durable: bool,
     contents: impl Iterator<Item = (&'c Path, &'c [u8], Option<u32>)>,
@@ -461,6 +486,11 @@ fn stage_entries<'c>(
     root.writer()
         .fsops_create_dir(&tmp_path)
         .fs_err(&tmp_path)?;
+    if private {
+        root.writer()
+            .fsops_set_dir_mode(&tmp_path, 0o700)
+            .fs_err(&tmp_path)?;
+    }
 
     let mut created_dirs = vec![tmp_path.clone()];
     for (relative, bytes, mode) in contents {

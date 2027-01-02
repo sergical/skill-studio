@@ -6643,11 +6643,12 @@ fn read_backup_content(
         // pass as not edited.
         let installs_again =
             (target.inverse.as_ref()).is_some_and(|inverse| inverse.get("fork_owner").is_some());
-        let dates = if installs_again {
-            Vec::new()
-        } else {
-            store.backup_dates(backup_dir, &entry.relative)?
-        };
+        let mut dates = store.backup_dates(backup_dir, &entry.relative)?;
+        if installs_again {
+            for entry in &mut dates {
+                entry.modified = None;
+            }
+        }
         Ok(BackupContent::Dir(files, dates))
     } else {
         store
@@ -6721,7 +6722,8 @@ pub(crate) fn restore_write_dir(
     restore_write_dir_dated(rt, guard, path, files, &[])
 }
 
-/// [`restore_write_dir`] that gives the files and folders their old `dates`.
+/// [`restore_write_dir`] that gives the files and folders their old `dates`,
+/// and the folders their old permissions.
 fn restore_write_dir_dated(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -6754,21 +6756,32 @@ fn restore_write_dir_dated(
     )
     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
 
-    let staged = fsops::stage_files(&root, &plan, files)
+    let stage = if dates.iter().any(|entry| entry.dir_mode.is_some()) {
+        fsops::stage_private_files
+    } else {
+        fsops::stage_files
+    };
+    let staged = stage(&root, &plan, files)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
     // A folder with no file in it is not in `files`. Its date can be the only
     // sign that its file was deleted, so it comes back too, parents first.
-    for folder in dates.iter().rev().filter(|entry| entry.is_dir) {
+    for folder in dates.iter().rev().filter(|entry| entry.dir_mode.is_some()) {
         let path = staged.path().join(&folder.relative);
         if fs.symlink_metadata(&path).is_err() {
             (root.writer().fsops_create_dir(&path)).map_err(|error| CoreError::io(&path, error))?;
         }
     }
+    // What a folder holds comes before the folder, so the top one opens last.
     for entry in dates {
+        let path = staged.path().join(&entry.relative);
+        if let Some(mode) = entry.dir_mode {
+            (root.writer().fsops_set_dir_mode(&path, mode))
+                .map_err(|error| CoreError::io(&path, error))?;
+        }
         // Best effort, as in the backup: the contents matter more.
-        let _ = root
-            .writer()
-            .fsops_set_modified(&staged.path().join(&entry.relative), entry.modified);
+        if let Some(modified) = entry.modified {
+            let _ = root.writer().fsops_set_modified(&path, modified);
+        }
     }
     // Same directory the doctor prune and check sweep, not a
     // restore-specific name - see `ops_update`'s module doc for the same

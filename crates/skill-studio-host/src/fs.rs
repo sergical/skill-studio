@@ -457,6 +457,10 @@ impl ScopeFs for RealFs {
         file.set_permissions(fs::Permissions::from_mode(mode))
     }
 
+    fn fsops_set_dir_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o777 | 0o700))
+    }
+
     fn fsops_set_modified(&self, path: &Path, modified: DateTime<Utc>) -> io::Result<()> {
         fs::File::open(path)?.set_modified(modified.into())
     }
@@ -911,6 +915,10 @@ impl ScopeFs for BoundFs {
         file.write_all(bytes)?;
         // The umask already masked the create mode above.
         file.set_permissions(cap_std::fs::Permissions::from_mode(mode))
+    }
+    fn fsops_set_dir_mode(&self, path: &Path, mode: u32) -> io::Result<()> {
+        let mode = cap_std::fs::Permissions::from_mode(mode & 0o777 | 0o700);
+        self.dir.set_permissions(self.relative(path)?, mode)
     }
     fn fsops_set_modified(&self, path: &Path, modified: DateTime<Utc>) -> io::Result<()> {
         let file = self.dir.open(self.relative(path)?)?.into_std();
