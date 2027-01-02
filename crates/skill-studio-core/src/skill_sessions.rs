@@ -420,6 +420,7 @@ pub fn skill_sessions_filtered(
             .iter()
             .filter_map(|s| s.project_path.as_deref());
         let known = rt.scope.projects.iter().map(|project| &project.lexical);
+        let known = known.chain(&folders);
         let recorded = recorded.chain(known.filter_map(|folder| folder.to_str()));
         let repos = ProjectRepos::read(rt.ports.fs.as_ref(), &rt.scope.home.lexical, recorded);
         for session in &mut all_sessions {
