@@ -11,6 +11,7 @@
 import { HARNESS_CATALOG } from "./skill-types.generated";
 import { ownDeployments } from "./skill-plugin-partition";
 import type { AgentId, Deployment, InstalledSkill } from "./skill-types";
+import { agentsThatSkip } from "./skill-violation-text";
 
 /** First-class agents that read the shared `.agents/skills` root natively. */
 export const AGENTS_READING_SHARED_ROOT: readonly AgentId[] = HARNESS_CATALOG.filter(
@@ -171,8 +172,7 @@ export function folderOwnerReadBy(skill: InstalledSkill, reader: AgentId): Agent
  * (`folderOwnerReadBy` names that agent), or "none". This is effective
  * visibility only - it says nothing about whether the agent's *own*
  * deployment is a healthy link; a broken own deployment with a healthy
- * shared fallback still reports "shared" here. `cellForAgent` layers that
- * local-link health back on for the matrix.
+ * shared fallback still reports "shared" here.
  */
 export function skillVisibleToAgent(
   skill: InstalledSkill,
@@ -208,6 +208,15 @@ export function skillReadByAgent(
   const visible = skillVisibleToAgent(skill, agent);
   if (visible !== "none") return visible;
   return readsThroughPlugin(skill, agent) ? "plugin" : "none";
+}
+
+/** `skill` without the copies `agent` skips because of their header, so a row whose reason says
+ * that an agent skips the skill does not show that agent as reading it. */
+export function withoutSkippedCopies(skill: InstalledSkill, agent: AgentId): InstalledSkill {
+  const isSkipped = (copy: Deployment) =>
+    copy.spec_violations.some((violation) => agentsThatSkip(violation).includes(agent));
+  if (!skill.deployments.some(isSkipped)) return skill;
+  return { ...skill, deployments: skill.deployments.filter((copy) => !isSkipped(copy)) };
 }
 
 /** Every agent's display label, in the order lists and menus show them. */

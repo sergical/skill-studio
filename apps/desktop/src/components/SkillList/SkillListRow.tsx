@@ -10,12 +10,13 @@ import type { InstalledSkill, SkillListFilterScope } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
 import { HarnessStack } from "./HarnessStack";
 import { RowFixButton } from "./RowFixButton";
-import { NoteCell, RowMetric, SkillNameCell, SlotCell } from "./SkillRowCells";
-import { ROW_CLASS, SKILL_ROW_GRID, selectedRowClass } from "./skill-row-format";
+import { ReasonCell, RowMetric, SkillNameCell, SlotCell } from "./SkillRowCells";
+import { NARROW_HIDES, ROW_CLASS, SKILL_ROW_GRID, selectedRowClass } from "./skill-row-format";
 import { SkillLocationCell } from "./SkillLocationCell";
 import { rowClickOpensSkill } from "./skill-row-click";
-import { DEFAULT_HARNESS_LIST, rowNote, whereFacts } from "./skill-row-state";
-import type { RowState } from "./skill-row-state";
+import { DEFAULT_HARNESS_LIST, whereFacts } from "./skill-row-state";
+import type { RowGroup, RowState } from "./skill-row-state";
+import type { SectionId } from "../../lib/skill-list-model";
 
 interface SkillListRowProps {
   skill: InstalledSkill;
@@ -26,6 +27,9 @@ interface SkillListRowProps {
   index: number;
   /** The virtualizer's absolute positioning within the row's group container. */
   style: CSSProperties;
+  group: RowGroup;
+  /** The group or fold the row closes with, on ArrowLeft. */
+  section: SectionId;
   state: RowState | null;
   /** Uses in the last 30 days, 0 when none were recorded. */
   uses: number;
@@ -51,6 +55,8 @@ export function SkillListRow({
   scope,
   index,
   style,
+  group,
+  section,
   state,
   uses,
   sizeSort,
@@ -65,12 +71,12 @@ export function SkillListRow({
   busy: batchBusy,
 }: SkillListRowProps) {
   const scopedSkill = skillForCoverageScope(skill, scope);
-  const note = rowNote(state);
   const busy = useAppStore((s) => s.rowActs.get(skill.name) === null);
   return (
     <div
       ref={rowRef}
       role="row"
+      data-group={section}
       aria-rowindex={index + 1}
       aria-selected={checked}
       aria-busy={busy}
@@ -78,7 +84,7 @@ export function SkillListRow({
       style={style}
       // `scroll-mt-7` (28px, `HEADER_HEIGHT`) keeps a row scrolled to by `scrollIntoView` from
       // surfacing under its group's sticky header.
-      className={`${ROW_CLASS} ${SKILL_ROW_GRID} scroll-mt-7 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2 ${selectedRowClass(
+      className={`${ROW_CLASS} ${SKILL_ROW_GRID} ${NARROW_HIDES[group]} scroll-mt-7 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2 ${selectedRowClass(
         isOpenSkill,
       )} ${skill.parked ? "text-text-tertiary" : ""}`}
       onClick={(e) => {
@@ -100,25 +106,26 @@ export function SkillListRow({
           }}
         />
       </div>
-      <div role="gridcell" className="contents">
+      <div role="gridcell" className="flex min-w-0">
         <SkillNameCell skill={skill} />
       </div>
-      <div role="gridcell" className="contents">
+      <div role="gridcell" className="flex min-w-0">
         <SkillLocationCell locations={whereFacts(scopedSkill, DEFAULT_HARNESS_LIST).locations} />
       </div>
-      <div role="gridcell" className="contents">
-        <HarnessStack
-          skill={skillForCoverageScope(readerSkill ?? skill, scope)}
-          harnessList={DEFAULT_HARNESS_LIST}
-        />
+      <div role="gridcell" className="flex min-w-0">
+        {/* No agent reads a parked skill, which its group says already. */}
+        {group !== "parked" && (
+          <HarnessStack
+            skill={skillForCoverageScope(readerSkill ?? skill, scope)}
+            harnessList={DEFAULT_HARNESS_LIST}
+          />
+        )}
       </div>
-      <div role="gridcell" className="contents">
-        <NoteCell
-          skill={skill}
-          note={note}
-          fullNote={state ? [state.label, state.detail].filter(Boolean).join("\n") : undefined}
-          metric={<RowMetric skill={skill} uses={uses} sizeSort={sizeSort} />}
-        />
+      <div role="gridcell" className="flex min-w-0">
+        <ReasonCell state={state} isInFold={section !== group} />
+      </div>
+      <div role="gridcell" className="text-right">
+        <RowMetric skill={skill} uses={uses} sizeSort={sizeSort} />
       </div>
       <div role="gridcell" className="flex min-w-0 justify-end">
         <RowFixButton skill={skill} label={state?.action ?? null} onAct={onAct} busy={batchBusy} />

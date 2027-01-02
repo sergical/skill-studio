@@ -8,226 +8,87 @@ import {
   AGENT_LABELS,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
+  ATTENTION_ROW_LABEL,
   attentionCategoryOf,
-  copiesThatDiffer,
-  describeSpecViolations,
-  headerProblemMessages,
-  hiddenCodeScripts,
-  missingSkillMessages,
-  homePathWarning,
-  reportedSourceWarning,
+  issueBrief,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
 import type {
   AgentId,
   AttentionCategory,
-  AttentionFilter,
   Deployment,
-  HealthIssueKind,
+  HealthIssue,
   InstalledSkill,
   SkillAttention,
 } from "@skill-studio/lib";
-import { buildScopeGroups, skillRollup } from "../SkillDetail/skill-location-status";
 import { harnessIdFromLabel } from "../ui/HarnessIcon";
 
-export type RowLevel = "error" | "warning" | "info" | "muted";
-/** Which ladder rung produced the state; picks the glyph in SkillRowCells. `"issue"` is a Home
- * dashboard issue standing in for a group's severity - the shared Skills list never produces it. */
-type RowKind = "violation" | "rollup" | "update" | "parked" | "issue";
-
-/** Short row-glyph label per `HealthIssueKind` - `HEALTH_ISSUE_KIND_LABEL`'s phrases read as
- * "N skills that fail to load", too long for a row's tooltip title. */
-const ISSUE_ROW_LABEL = {
-  "spec-violation": "Spec violation",
-  "spec-warning": "Spec warning",
-  "broken-symlink": "Broken link",
-  "parked-but-reinstalled": "Parked copy left behind",
-  duplicate: "Copies differ",
-  "linked-root": "Linked root",
-  "lock-only": "Lock entry only",
-  "hidden-code": "Hidden code",
-  "reported-source": "Reported source",
-  "missing-skill": "Missing skill",
-  "home-path": "Check path",
-} as const satisfies Record<HealthIssueKind, string>;
-
+/** What a row says about its skill: why it is in its group, and the one button that helps. */
 export interface RowState {
-  kind: RowKind;
-  level: RowLevel;
+  kind: AttentionCategory | "parked";
+  /** The state in words, for a screen reader: "Warning". */
   label: string;
-  detail: string | null;
-  /** The row's one fix, named on its Fix button and run by `useSkillListAct`. */
+  /** The row's reason, short enough for its column; `null` when the group's name says it all. */
+  note: string | null;
+  /** The reason under a fold line that says the problem: what tells this row from the next. */
+  foldNote: string | null;
+  /** What the reason leaves out, one line each, for its tooltip. */
+  more: string[];
+  /** The row's one button, run by `useSkillListAct`. */
   action: string | null;
 }
 
-/** "Parked · Aug 25, 2026" / "Parked" — copied from InstalledSkillHeader's chip. */
-function parkedChipLabel(parkedAt: string | null | undefined): string {
-  if (!parkedAt) return "Parked";
-  const date = new Date(parkedAt);
-  if (Number.isNaN(date.getTime())) return "Parked";
-  return `Parked · ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+/** The button of a row whose fix is on the skill's page. */
+export const OPEN_ACTION = "Open";
+
+/** What the row's button does about `issue`: the repair itself where one exists, else the page
+ * that explains it. `null` for a parked copy left behind: `RowFixButton` offers its choice. */
+function issueAction(issue: HealthIssue): string | null {
+  if (issue.problems.some(({ message }) => isUnquotedColonYaml(message))) return "Fix";
+  if (issue.kind === "duplicate") return "Compare";
+  return issue.kind === "parked-but-reinstalled" ? null : OPEN_ACTION;
 }
 
-/** The one thing this row most needs to say, in ladder order: a script that hides its code or a
- * source reported for malware (the two problems about safety), then blocking spec
- * violation, then an unquoted colon in the YAML (most agents still load it, Fix quotes it),
- * then the folder rollup, then an update or parked.
- * `null` when the skill is unremarkable. */
-export function rowState(skill: InstalledSkill): RowState | null {
-  const unsafe = safetyRowState(skill);
-  if (unsafe) return unsafe;
-  const blocking = headerProblemMessages(skill, "broken");
-  if (blocking.length > 0) {
-    return {
-      kind: "violation",
-      level: "error",
-      label: "Blocking spec violation",
-      detail: describeSpecViolations(blocking),
-      action: "Fix",
-    };
-  }
-  const colonYaml = headerProblemMessages(skill, "warning").filter(isUnquotedColonYaml);
-  if (colonYaml.length > 0) {
-    return {
-      kind: "violation",
-      level: "warning",
-      label: ISSUE_ROW_LABEL["spec-warning"],
-      detail: describeSpecViolations(colonYaml),
-      action: "Fix",
-    };
-  }
-
-  const rollup = skillRollup(skill, buildScopeGroups(skill));
-  const [head, second] = rollup.tip.split("\n");
-  // The tooltip's first line introduces a list ("1 broken link inside:"); the row shows it as a phrase.
-  const first = head.replace(/( inside)?:$/, "");
-  if (rollup.level === "error") {
-    return {
-      kind: "rollup",
-      level: "error",
-      label: first,
-      detail: second ?? null,
-      // Every error fix lives on the skill's page, which the row click already opens.
-      action: null,
-    };
-  }
-  if (rollup.level === "warning") {
-    const hasDrift = copiesThatDiffer(skill).drifting.length > 0;
-    return {
-      kind: "rollup",
-      level: "warning",
-      label: first,
-      detail: second ?? null,
-      action: hasDrift ? "Compare" : null,
-    };
-  }
-
-  const missing = missingSkillMessages(skill);
-  if (missing.length > 0) {
-    return {
-      kind: "violation",
-      level: "warning",
-      label: ISSUE_ROW_LABEL["missing-skill"],
-      detail:
-        missing.length === 1 ? missing[0] : `Needs ${missing.length} skills that are not installed`,
-      // The fix is to install the skill it names, or to change the line: both are on its page.
-      action: null,
-    };
-  }
-
-  const pathWarning = homePathWarning(skill);
-  if (pathWarning) {
-    return {
-      kind: "violation",
-      level: "warning",
-      label: ISSUE_ROW_LABEL["home-path"],
-      detail: pathWarning,
-      action: null,
-    };
-  }
-
-  const update = updateRowState(skill);
-  if (update) return update;
-  if (skill.parked) {
-    return {
-      kind: "parked",
-      level: "muted",
-      label: parkedChipLabel(skill.parked_at),
-      detail: null,
-      action: "Unpark",
-    };
-  }
-  return null;
+/** "Aug 25, 2026", or `null` when the day is not known. */
+function parkedSince(parkedAt: string | null | undefined): string | null {
+  const date = new Date(parkedAt ?? Number.NaN);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** "Global · Claude Code: Broken link." -> "Claude Code"; "Global: SKILL.md: ..." -> "SKILL.md: ...".
- * The scope prefix repeats the row's Where column, so the note keeps only the agent, or the
- * condition itself when no single agent owns it. */
-function detailWithoutScope(detail: string): string {
-  const split = detail.indexOf(": ");
-  if (split === -1) return detail;
-  const where = detail.slice(0, split).split(" · ");
-  const scopeParts = where[0] === "Project" ? 2 : 1;
-  if (where[0] !== "Global" && where[0] !== "Project") return detail;
-  const agent = where.slice(scopeParts).join(" · ");
-  return agent || detail.slice(split + 2);
-}
-
-/** The Skills row's note: only what the group header, the Where column and the fix button do
- * not already say. A spec violation shows its reason, a folder issue its count and the agent it
- * hits, an update nothing (the group and the button say it), a parked skill the day it parked. */
-export function rowNote(state: RowState | null): string | undefined {
-  if (!state) return undefined;
-  switch (state.kind) {
-    case "violation":
-      return state.detail ?? state.label;
-    case "rollup":
-      return state.detail ? `${state.label} · ${detailWithoutScope(state.detail)}` : state.label;
-    case "update":
-      return undefined;
-    case "parked": {
-      const day = state.label.replace(/^Parked( · )?/, "");
-      return day ? `Since ${day}` : undefined;
-    }
-    case "issue":
-      return state.label;
-  }
-}
-
-/** The safety rung on its own, so the Updates group shows it too: an update must not be the
- * only thing the row offers for a skill that may be malicious. */
-export function safetyRowState(skill: InstalledSkill): RowState | null {
-  const [hidden] = hiddenCodeScripts(skill);
-  if (hidden) {
+/** The state of `skill`, from its entry in `attentionBySkill`, so a row, its group and Home name
+ * the same problem. `null` when the skill needs nothing. */
+export function rowState(
+  skill: InstalledSkill,
+  attention: SkillAttention | undefined,
+): RowState | null {
+  if (attention?.issue) {
+    const { what, text, which, more } = issueBrief(attention.issue);
     return {
-      kind: "violation",
-      level: "warning",
-      label: ISSUE_ROW_LABEL["hidden-code"],
-      detail: `Do not run ${hidden.script}: it hides its code`,
-      // What to do depends on where the skill came from, which its page shows.
-      action: null,
+      kind: attention.category,
+      label: ATTENTION_ROW_LABEL[attention.category],
+      note: what,
+      foldNote: which ?? what,
+      // The lines on two copies name both places, so `text` would say one of them twice.
+      more: [
+        ...(attention.issue.kind === "duplicate" ? [] : [text]),
+        ...more.map((line) => line.text),
+      ],
+      action: issueAction(attention.issue),
     };
   }
-  if (!reportedSourceWarning(skill)) return null;
+  if (attention) {
+    const label = ATTENTION_ROW_LABEL.update;
+    return { kind: "update", label, note: null, foldNote: null, more: [], action: "Update" };
+  }
+  if (!skill.parked) return null;
   return {
-    kind: "violation",
-    level: "warning",
-    label: ISSUE_ROW_LABEL["reported-source"],
-    detail: "Source reported for malware",
-    action: null,
-  };
-}
-
-/** The "Update available" rung on its own, so the Updates group can show it without running the
- * rest of `rowState`'s ladder (a spec violation or rollup issue would otherwise outrank it). */
-export function updateRowState(skill: InstalledSkill): RowState | null {
-  if (skill.update_owner_ids.length === 0) return null;
-  return {
-    kind: "update",
-    level: "info",
-    label: "Update available",
-    detail: null,
-    action: "Update",
+    kind: "parked",
+    label: "Parked",
+    note: parkedSince(skill.parked_at),
+    foldNote: null,
+    more: [],
+    action: "Unpark",
   };
 }
 
@@ -423,20 +284,16 @@ export type RowGroup = AttentionCategory | "healthy" | "parked";
 /** Every state group, in display order. */
 export const ROW_GROUP_ORDER: readonly RowGroup[] = [...ATTENTION_ORDER, "healthy", "parked"];
 
-/** Each state group's header label - the Skills table's and the command palette's. */
+/** Each state group's name in the command palette and the Skills table. The rest of the skills
+ * are not called healthy: some are read by no agent. */
 export const ROW_GROUP_LABEL = {
   ...ATTENTION_LABEL,
-  healthy: "Healthy",
+  healthy: "All other skills",
   parked: "Parked",
 } satisfies Record<RowGroup, string>;
 
-/** Which group a row sorts into: the attention category Home lists the skill under (the one
- * `filter` picked, else its most serious), then a quiet "parked" fact, else healthy.
- * `attention` is the skill's entry from `attentionBySkill`. */
-export function rowGroup(
-  skill: InstalledSkill,
-  attention: SkillAttention | undefined,
-  filter?: AttentionFilter,
-): RowGroup {
-  return attentionCategoryOf(attention, filter) ?? (skill.parked ? "parked" : "healthy");
+/** Which group a row sorts into: its one attention category, then a quiet "parked" fact, else
+ * healthy. `attention` is the skill's entry from `attentionBySkill`. */
+export function rowGroup(skill: InstalledSkill, attention: SkillAttention | undefined): RowGroup {
+  return attentionCategoryOf(attention) ?? (skill.parked ? "parked" : "healthy");
 }

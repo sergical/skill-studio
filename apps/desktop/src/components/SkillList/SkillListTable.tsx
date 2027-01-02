@@ -5,14 +5,11 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
-import type {
-  AttentionFilter,
-  InstalledSkill,
-  SkillAttention,
-  SkillListFilterScope,
-} from "@skill-studio/lib";
-import { groupSkillRows } from "../../lib/skill-list-model";
+import type { InstalledSkill, SkillAttention, SkillListFilterScope } from "@skill-studio/lib";
+import { groupSkillRows, listItems } from "../../lib/skill-list-model";
+import type { ListItem, SectionId } from "../../lib/skill-list-model";
 import { useHeldLayout } from "../../lib/held-layout";
 import type { SortMode } from "../../lib/skill-list-sort";
 import { useActiveUpdateAll } from "../../hooks/skillBatchUpdates";
@@ -27,7 +24,8 @@ import { UpdateAllButton } from "./UpdateAllButton";
 import { useSkillListAct } from "./useSkillListAct";
 import { useSkillListScrollMargin } from "./useSkillListScrollMargin";
 import { useSkillListSelection } from "./useSkillListSelection";
-import { ROW_GROUP_LABEL, ROW_GROUP_ORDER } from "./skill-row-state";
+import { sortRows } from "./skill-row-format";
+import { OPEN_ACTION, ROW_GROUP_LABEL, ROW_GROUP_ORDER, rowState } from "./skill-row-state";
 import type { RowGroup } from "./skill-row-state";
 
 const skillName = (skill: InstalledSkill) => skill.name;
@@ -40,59 +38,29 @@ const ROW_HEIGHT = 32;
 /** Overscan past the visible range, in items. */
 const OVERSCAN = 8;
 
-/** One row of the flat, virtualized item list built from the state-group buckets: a
- * group's header, then (only while the group is open) one entry per skill in it. `index` is the
- * row's position in the grouped `rows` array - what `aria-rowindex` and shift-click use - which
- * stays stable even for a skill inside a collapsed group. */
-export type ListItem =
-  | { kind: "header"; group: RowGroup }
-  | { kind: "row"; group: RowGroup; skill: InstalledSkill; index: number };
+const itemHeight = (item: ListItem) => (item.kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT);
 
-/** A group's offset and total size in `ListItem[]`'s flat coordinate space - see
- * `buildListItems`. */
-type GroupMeta = Record<RowGroup, { start: number; height: number }>;
-
-/** `buildListItems`'s result: the flat item list plus each group's placement in it. */
-interface ListItems {
-  items: ListItem[];
-  groupMeta: GroupMeta;
+/** Where each group starts in the list and how tall it is, to size its container. */
+function groupExtents(items: readonly ListItem[]) {
+  const extents = new Map<RowGroup, { start: number; height: number }>();
+  let start = 0;
+  for (const item of items) {
+    const extent = extents.get(item.group) ?? { start, height: 0 };
+    extents.set(item.group, { ...extent, height: extent.height + itemHeight(item) });
+    start += itemHeight(item);
+  }
+  return extents;
 }
 
-/** Builds the flat `ListItem` list `useListVirtualizer` measures, plus each group's
- * `start`/`height` in that same flat coordinate space, for positioning its rows and sizing its
- * container. Pulled out of the component so its loop doesn't count against its control-flow
- * complexity. */
-function buildListItems(
-  buckets: Readonly<Record<RowGroup, readonly InstalledSkill[]>>,
-  collapsedGroups: Set<RowGroup>,
-): ListItems {
-  const items: ListItem[] = [];
-  // SAFETY: every group below is set exactly once, before the caller reads it.
-  const groupMeta = {
-    broken: { start: 0, height: 0 },
-    warning: { start: 0, height: 0 },
-    update: { start: 0, height: 0 },
-    healthy: { start: 0, height: 0 },
-    parked: { start: 0, height: 0 },
-  } satisfies GroupMeta;
-  let cumulativeSize = 0;
-  let rowIndex = 0;
-  for (const group of ROW_GROUP_ORDER) {
-    const groupSkills = buckets[group];
-    if (groupSkills.length === 0) continue;
-    const open = !collapsedGroups.has(group);
-    const height = HEADER_HEIGHT + (open ? groupSkills.length * ROW_HEIGHT : 0);
-    groupMeta[group] = { start: cumulativeSize, height };
-    items.push({ kind: "header", group });
-    if (open) {
-      groupSkills.forEach((skill, i) =>
-        items.push({ kind: "row", group, skill, index: rowIndex + i }),
-      );
-    }
-    rowIndex += groupSkills.length;
-    cumulativeSize += height;
-  }
-  return { items, groupMeta };
+/** "+ 14 in Warnings": the skills Update all reaches that are listed in a worse group. */
+function updatesElsewhere(
+  updates: readonly InstalledSkill[],
+  attention: ReadonlyMap<string, SkillAttention>,
+): string[] {
+  return (["broken", "warning"] as const).flatMap((category) => {
+    const count = updates.filter(({ name }) => attention.get(name)?.category === category).length;
+    return count > 0 ? [`+ ${count} in ${ROW_GROUP_LABEL[category]}`] : [];
+  });
 }
 
 interface SkillListTableProps {
@@ -102,8 +70,11 @@ interface SkillListTableProps {
   usesBySkill: ReadonlyMap<string, number>;
   /** `attentionBySkill` over `skills`: which of Broken, Warnings and Updates each skill is in. */
   attention: ReadonlyMap<string, SkillAttention>;
-  /** The filter's attention pick, so every row shows under the category the user picked. */
-  attentionFilter?: AttentionFilter;
+  /** The skills Update all runs on: every one in the list's scope that has an update, also those
+   * listed under Broken or Warnings. */
+  updates: InstalledSkill[];
+  /** The list is narrowed by a search or one category, so it starts with every row in view. */
+  isNarrowed: boolean;
   /** Sort order - the Sort select lives in `SkillListFilterBar`; the search box there narrows `skills` before it reaches this table. It applies inside each state group, not across the whole list. */
   sort: SortMode;
   onSelectSkill: (name: string, deploymentPath?: string) => void;
@@ -136,7 +107,7 @@ interface SkillListTableProps {
 
 /**
  * A grid of skill rows split into sticky-headed state groups (Broken,
- * Warnings, Updates, Healthy, Parked), most serious first. Checking a row's slot selects it - no separate
+ * Warnings, Updates, all others, Parked), most serious first. Checking a row's slot selects it - no separate
  * selection mode - and the selection bar shows once anything is checked.
  */
 export function SkillListTable({
@@ -144,7 +115,8 @@ export function SkillListTable({
   skills,
   usesBySkill,
   attention,
-  attentionFilter,
+  updates,
+  isNarrowed,
   sort,
   onSelectSkill,
   selectedSkillName: selectedSkillNameProp,
@@ -161,7 +133,8 @@ export function SkillListTable({
   const selectedSkillName = selectedSkillNameProp ?? null;
   const initialCursorSkillName = initialCursorSkillNameProp ?? null;
   const hasAnySkills = hasAnySkillsProp ?? true;
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<RowGroup>>(() => new Set());
+  /** The groups and folds the person opened or closed. */
+  const [choices, setChoices] = useState<ReadonlyMap<SectionId, boolean>>(() => new Map());
   /** The roving cursor's key, mirrored here so the virtualizer's `rangeExtractor` (a plain
    * callback, not part of render) can always keep that row's item in range without depending on
    * `useRowCursor`'s return value before it exists. */
@@ -171,20 +144,13 @@ export function SkillListTable({
    * stays put when the copy the row opens changes with a rescan. */
   const rowPath = (skill: InstalledSkill): string | undefined => skill.deployments[0]?.path;
 
-  const grouped = groupSkillRows(skills, sort, usesBySkill, attention, attentionFilter);
-  const { statesBySkill } = grouped;
-  const buckets = useHeldLayout(
-    grouped.buckets,
-    skillName,
-    skillName,
-    `${sort}\n${resetKey}`,
-    latestSkill,
-  );
+  const grouped = groupSkillRows(skills, sort, usesBySkill, attention);
+  const buckets = useHeldLayout(grouped, skillName, skillName, `${sort}\n${resetKey}`, latestSkill);
   const rows = ROW_GROUP_ORDER.flatMap((group) => buckets[group]);
-  /** Row keys `useRowCursor` navigates, in rendered order - a collapsed group's rows drop out. */
-  const visibleKeys = ROW_GROUP_ORDER.flatMap((group) =>
-    collapsedGroups.has(group) ? [] : buckets[group].map((skill) => skill.name),
-  );
+  const items = listItems(buckets, attention, choices, isNarrowed, updates.length > 0);
+  const extents = groupExtents(items);
+  /** Row keys `useRowCursor` navigates, in rendered order - a closed group's rows drop out. */
+  const visibleKeys = items.flatMap((item) => (item.kind === "row" ? [item.skill.name] : []));
 
   const { selectedPaths, selectSkills, clearSkillSelection, handleRowCheckboxClick } =
     useSkillListSelection(rows, rowPath);
@@ -195,14 +161,10 @@ export function SkillListTable({
   const { scrollElement, scrollMargin, setGridElement } = useSkillListScrollMargin();
   const updateAll = useActiveUpdateAll();
 
-  /** The flat item list the virtualizer measures, and each group's offset/size in that same
-   * coordinate space - see `buildListItems`. */
-  const { items, groupMeta } = buildListItems(buckets, collapsedGroups);
-
   const { virtualizer, virtualItems } = useListVirtualizer({
     count: items.length,
     getScrollElement: () => scrollElement,
-    estimateSize: (index) => (items[index].kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT),
+    estimateSize: (index) => itemHeight(items[index]),
     overscan: OVERSCAN,
     scrollMargin,
     // Keeps a row scrolled to (Home/End, j/k past the rendered range) from surfacing under its
@@ -212,16 +174,18 @@ export function SkillListTable({
     // on it - `cursorKeyRef` (not `useRowCursor`'s return) since this callback outlives any one
     // render and `useRowCursor` itself isn't in scope yet at this point.
     rangeExtractor: (range) => {
-      const base = defaultRangeExtractor(range);
-      const cursorKeyValue = cursorKeyRef.current;
-      const cursorIndex =
-        cursorKeyValue === null
-          ? -1
-          : items.findIndex((item) => item.kind === "row" && item.skill.name === cursorKeyValue);
-      if (cursorIndex === -1 || base.includes(cursorIndex)) return base;
-      return [...base, cursorIndex].sort((a, b) => a - b);
+      // Every fold line too: ArrowLeft in a fold closes it and moves focus to its line.
+      const kept = items.flatMap((item, index) =>
+        item.kind === "fold" || (item.kind === "row" && item.skill.name === cursorKeyRef.current)
+          ? [index]
+          : [],
+      );
+      return [...new Set([...defaultRangeExtractor(range), ...kept])].sort((a, b) => a - b);
     },
   });
+
+  const setOpen = (section: SectionId, isOpen: boolean) =>
+    setChoices((prev) => new Map(prev).set(section, isOpen));
 
   // Destructured (rather than kept as one `cursor` object) so each JSX use below is a plain
   // identifier, not a member access - oxlint's `react(refs)` check otherwise treats every property
@@ -264,20 +228,11 @@ export function SkillListTable({
     onEscape: () => {
       if (selectedPaths.size > 0) clearSkillSelection();
     },
-    onCollapseGroup: (groupId) =>
-      setCollapsedGroups((prev) =>
-        // SAFETY: `groupId` only ever comes from this file's own `data-group` attributes, which
-        // are always one of the `RowGroup` values.
-        new Set(prev).add(groupId as RowGroup),
-      ),
-    onExpandGroup: (groupId) =>
-      setCollapsedGroups((prev) => {
-        const next = new Set(prev);
-        // SAFETY: `groupId` only ever comes from this file's own `data-group` attributes, which
-        // are always one of the `RowGroup` values.
-        next.delete(groupId as RowGroup);
-        return next;
-      }),
+    // SAFETY: a group id only ever comes from this list's own `data-group` attributes, which are
+    // always a `SectionId`.
+    onCollapseGroup: (id) => setOpen(id as SectionId, false),
+    // SAFETY: the same as for `onCollapseGroup`.
+    onExpandGroup: (id) => setOpen(id as SectionId, true),
   });
   useRowCursorWindowEntry(active, focusCursor);
 
@@ -294,22 +249,12 @@ export function SkillListTable({
     setGridElement(el);
   }
 
-  function toggleGroup(group: RowGroup) {
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev);
-      if (next.has(group)) next.delete(group);
-      else next.add(group);
-      return next;
-    });
-  }
-
-  /** One skill row - `index` is its position in the grouped `rows` array, for shift-click and
-   * `aria-rowindex`; `useRowCursor` (via `skill.name`) drives the roving `tabIndex` instead.
-   * `top` is the virtualizer's offset within the row's group container. */
-  function renderRow(skill: InstalledSkill, index: number, top: number, group: RowGroup) {
-    const checked = selectedPaths.has(rowPath(skill) ?? "");
-    const state = statesBySkill.get(skill.name) ?? null;
-    const uses = usesBySkill.get(skill.name) ?? 0;
+  /** One skill row. `index` is its position among all rows, for shift-click and `aria-rowindex`;
+   * `useRowCursor` (via `skill.name`) drives the roving `tabIndex` instead. */
+  function renderRow(
+    { skill, index, group, section }: Extract<ListItem, { kind: "row" }>,
+    style: CSSProperties,
+  ) {
     return (
       <SkillListRow
         key={skill.name}
@@ -317,17 +262,13 @@ export function SkillListTable({
         readerSkill={readerSkill?.(skill.name)}
         scope={scope}
         index={index}
-        style={{
-          position: "absolute",
-          top: 0,
-          left: 0,
-          width: "100%",
-          transform: `translateY(${top}px)`,
-        }}
-        state={state}
-        uses={uses}
+        style={style}
+        group={group}
+        section={section}
+        state={rowState(skill, attention.get(skill.name))}
+        uses={usesBySkill.get(skill.name) ?? 0}
         sizeSort={sort === "size"}
-        checked={checked}
+        checked={selectedPaths.has(rowPath(skill) ?? "")}
         hasSelection={selectedPaths.size > 0}
         isOpenSkill={skill.name === selectedSkillName}
         tabIndex={tabIndexFor(skill.name)}
@@ -335,17 +276,20 @@ export function SkillListTable({
         onOpen={() => onSelectSkill(skill.name, deploymentPathForSkill?.(skill))}
         onAct={(label) => void handleAct(label, skill)}
         onCheckedChange={(shiftKey) => handleRowCheckboxClick(index, shiftKey)}
-        busy={
-          updateAll && group === "update" ? updateAll.progress.current === skill.name : undefined
-        }
+        busy={updateAll ? updateAll.progress.current === skill.name : undefined}
       />
     );
   }
 
+  const batch = updateAll?.progress;
+  const progress = batch?.total ? `Updating skills · ${batch.done} of ${batch.total}` : undefined;
+  const elsewhere = updatesElsewhere(updates, attention);
+  const hasProblems = grouped.broken.length + grouped.warning.length + grouped.update.length > 0;
+
   return (
     <RichTooltipScope>
       <div className="flex flex-col gap-3">
-        {rows.length === 0 ? (
+        {items.length === 0 ? (
           <SkillListEmptyState
             hasAnySkills={hasAnySkills}
             onClearFilters={onClearFilters}
@@ -361,29 +305,44 @@ export function SkillListTable({
             onPointerDown={followRow}
             onFocus={followRow}
           >
-            {ROW_GROUP_ORDER.map((group) => {
-              const groupSkills = buckets[group];
-              if (groupSkills.length === 0) return null;
-              const open = !collapsedGroups.has(group);
-              const { start: groupStart, height: groupHeight } = groupMeta[group];
+            {items.map((item) => {
+              if (item.kind !== "header") return null;
+              const { group, isOpen } = item;
               return (
                 <SkillListGroup
                   key={group}
                   group={group}
-                  label={ROW_GROUP_LABEL[group]}
-                  count={grouped.buckets[group].length}
-                  extra={
-                    group === "update" &&
-                    groupSkills.length > 1 && <UpdateAllButton updates={grouped.buckets.update} />
+                  label={
+                    group === "healthy" && !hasProblems ? "All skills" : ROW_GROUP_LABEL[group]
                   }
-                  open={open}
-                  start={groupStart}
-                  height={groupHeight}
+                  count={grouped[group].length}
+                  note={group === "update" ? elsewhere.join(" ") : undefined}
+                  progress={group === "update" ? progress : undefined}
+                  isNoteLong={group === "update" && (Boolean(progress) || elsewhere.length > 1)}
+                  metric={
+                    sort === "size"
+                      ? "Tokens"
+                      : grouped[group].some(({ name }) => usesBySkill.get(name))
+                        ? "30-day uses"
+                        : undefined
+                  }
+                  hasProjects={grouped[group].some((skill) =>
+                    skill.deployments.some((copy) => copy.scope === "project"),
+                  )}
+                  hasRows={items.some((other) => other.kind === "row" && other.group === group)}
+                  extra={
+                    group === "update" && (
+                      <UpdateAllButton updates={sortRows(updates, sort, usesBySkill)} />
+                    )
+                  }
+                  open={isOpen}
+                  start={extents.get(group)?.start ?? 0}
+                  height={extents.get(group)?.height ?? 0}
                   items={items}
                   virtualItems={virtualItems}
                   scrollMargin={scrollMargin}
-                  onToggle={() => toggleGroup(group)}
-                  renderRow={(item, top) => renderRow(item.skill, item.index, top, item.group)}
+                  onToggle={setOpen}
+                  renderRow={renderRow}
                 />
               );
             })}
@@ -399,6 +358,11 @@ export function SkillListTable({
             readerSkill={readerSkill}
             selectedSkills={rows.filter((skill) => selectedPaths.has(rowPath(skill) ?? ""))}
             scope={scope}
+            fixFor={(skill) => {
+              const action = rowState(skill, attention.get(skill.name))?.action ?? null;
+              // The bar has its own Open.
+              return action === OPEN_ACTION ? null : action;
+            }}
             onCancel={clearSkillSelection}
             onAct={(label, skill) => void handleAct(label, skill)}
             onOpen={(skill) => onSelectSkill(skill.name, deploymentPathForSkill?.(skill))}

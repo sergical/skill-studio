@@ -1,55 +1,32 @@
 // ============================================================================
-// SkillRowCells - the cells of a skill row on Skills: the row
-// slot (state icon or checkbox), the name, and the note (reason and tokens).
+// SkillRowCells - the cells of a skill row on Skills: the row slot (state
+// icon or checkbox), the name, the reason and the number.
 // ============================================================================
 
-import type { ComponentProps, ReactNode } from "react";
-import {
-  CircleAlert,
-  CircleArrowDown,
-  CirclePause,
-  OctagonAlert,
-  Sparkles,
-  TriangleAlert,
-  UserRound,
-} from "lucide-react";
+import type { ComponentProps } from "react";
+import { CircleAlert, CircleArrowDown, CirclePause, TriangleAlert } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { formatTokens } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { CheckboxControl } from "../ui/CheckboxControl";
-import { ClippedTooltip, RichTooltip } from "../ui/RichTooltip";
-import type { RowLevel, RowState } from "./skill-row-state";
+import { RichTooltip } from "../ui/RichTooltip";
+import type { RowState } from "./skill-row-state";
 
-const LEVEL_TEXT = {
-  error: "text-error",
-  warning: "text-warning",
-  info: "text-accent",
-  muted: "text-text-tertiary",
-} satisfies Record<RowLevel, string>;
+/** One icon and colour per state, so two rows of one group never look different. */
+const GLYPHS = {
+  broken: { Icon: CircleAlert, color: "text-error" },
+  warning: { Icon: TriangleAlert, color: "text-warning" },
+  update: { Icon: CircleArrowDown, color: "text-accent" },
+  parked: { Icon: CirclePause, color: "text-text-tertiary" },
+} satisfies Record<RowState["kind"], { Icon: LucideIcon; color: string }>;
 
-function glyphFor(state: RowState, size: number): ReactNode {
-  switch (state.kind) {
-    case "violation":
-      return <OctagonAlert size={size} aria-hidden />;
-    case "rollup":
-    case "issue":
-      return state.level === "error" ? (
-        <CircleAlert size={size} aria-hidden />
-      ) : (
-        <TriangleAlert size={size} aria-hidden />
-      );
-    case "update":
-      return <CircleArrowDown size={size} aria-hidden />;
-    case "parked":
-      return <CirclePause size={size} aria-hidden />;
-  }
-}
-
-/** The state icon in its level colour, with an `sr-only` label so the state reads without
+/** The state icon in its colour, with an `sr-only` label so the state reads without
  * sight of the colour. */
-export function RowGlyph({ state, size: sizeProp }: { state: RowState; size?: number }) {
+export function RowGlyph({ state }: { state: RowState }) {
+  const { Icon, color } = GLYPHS[state.kind];
   return (
-    <span className={`inline-flex items-center ${LEVEL_TEXT[state.level]}`}>
-      {glyphFor(state, sizeProp ?? 14)}
+    <span className={`inline-flex items-center ${color}`}>
+      <Icon size={14} aria-hidden />
       <span className="sr-only">{state.label}</span>
     </span>
   );
@@ -79,25 +56,18 @@ function TokensTooltip({ skill }: { skill: InstalledSkill }) {
   );
 }
 
-const INVOCATION_HEADER = {
-  "user-only": "You run it",
-  "model-only": "The model runs it",
-} satisfies Record<"user-only" | "model-only", string>;
+const INVOCATION_MARK = {
+  "user-only": ["You only", "Only you can start it. Agents do not start it by themselves."],
+  "model-only": ["Agents only", "Only agents can start it. It has no command for you to type."],
+} satisfies Record<"user-only" | "model-only", [string, string]>;
 
-/** Whether a skill is user-invoked only or model-invoked only; "both" needs no mark, so this
- * renders nothing for the common case and the row stays quiet. */
+/** Who can start the skill, when it is not both you and agents, so most rows stay quiet. */
 function InvocationMark({ skill }: { skill: InstalledSkill }) {
   if (skill.invocation === "both") return null;
-  const header = INVOCATION_HEADER[skill.invocation];
+  const [label, meaning] = INVOCATION_MARK[skill.invocation];
   return (
-    <RichTooltip content={<span className="text-small">{header}</span>}>
-      <span
-        role="img"
-        aria-label={header}
-        className="inline-flex size-4 shrink-0 items-center justify-center text-text-tertiary"
-      >
-        {skill.invocation === "user-only" ? <UserRound size={12} /> : <Sparkles size={12} />}
-      </span>
+    <RichTooltip content={<span className="text-small">{meaning}</span>}>
+      <span className="shrink-0 text-small whitespace-nowrap text-text-tertiary">{label}</span>
     </RichTooltip>
   );
 }
@@ -112,41 +82,24 @@ export function SkillNameCell({ skill }: { skill: InstalledSkill }) {
   );
 }
 
-/** Both token numbers for one skill: the prompt cost first, then the full SKILL.md count. */
-function TokenPairCell({ skill }: { skill: InstalledSkill }) {
-  const promptText = skill.description_tokens > 0 ? formatTokens(skill.description_tokens) : "–";
-  return (
-    <RichTooltip content={<TokensTooltip skill={skill} />}>
-      <span className="inline-flex shrink-0 items-baseline justify-end gap-1.5 tabular-nums text-small">
-        <span className="text-text-tertiary">{promptText}</span>
-        <span className="text-text-primary">{formatTokens(skill.skill_md_tokens)}</span>
-      </span>
-    </RichTooltip>
-  );
-}
-
 type CheckboxChange = ComponentProps<typeof CheckboxControl>["onCheckedChange"];
 
 interface SlotCellProps {
   skill: InstalledSkill;
   state: RowState | null;
   checked: boolean;
-  /** Whether any row on the page is checked: a row with no state then shows its checkbox. */
+  /** Whether any row on the page is checked: every row then shows its checkbox. */
   hasSelection: boolean;
   onCheckedChange: CheckboxChange;
 }
 
-/** The row's first cell: the state icon at rest, the selection checkbox in the same place on
- * hover, focus, or once checked. */
+/** The row's first cell: the selection checkbox, on hover, focus, or once a row is checked. The
+ * group's header shows the state; a screen reader hears it on each row. */
 export function SlotCell({ skill, state, checked, hasSelection, onCheckedChange }: SlotCellProps) {
-  const checkboxShown = checked || (hasSelection && state === null);
+  const checkboxShown = checked || hasSelection;
   return (
     <span className="relative inline-flex size-3.5 items-center justify-center">
-      {state && !checkboxShown && (
-        <span className="pointer-events-none absolute inset-0 inline-flex items-center justify-center group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-          <RowGlyph state={state} />
-        </span>
-      )}
+      {state && <span className="sr-only">{state.label}</span>}
       <span
         className={`inline-flex items-center justify-center ${
           checkboxShown
@@ -165,9 +118,9 @@ export function SlotCell({ skill, state, checked, hasSelection, onCheckedChange 
   );
 }
 
-/** The Skills list's number at a row's right edge: uses in the last 30 days, or the SKILL.md
- * size while the list is sorted by Largest. A skill with no recorded use shows nothing rather
- * than "0": the agents that reach it may keep no history Skill Studio can read. */
+/** The row's number: uses in the last 30 days, or the SKILL.md size while the list is sorted by
+ * Largest. The group's header names it. A skill with no recorded use shows nothing rather than
+ * "0": the agents that reach it may keep no history Skill Studio can read. */
 export function RowMetric({
   skill,
   uses,
@@ -177,47 +130,38 @@ export function RowMetric({
   uses: number;
   sizeSort: boolean;
 }) {
-  if (sizeSort) {
-    return (
-      <RichTooltip content={<TokensTooltip skill={skill} />}>
-        <span className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary">
-          {formatTokens(skill.skill_md_tokens)}
-          <span className="text-text-tertiary"> tokens</span>
-        </span>
-      </RichTooltip>
-    );
-  }
-  if (uses === 0) return null;
+  if (!sizeSort && uses === 0) return null;
+  const words = `${uses.toLocaleString()} ${uses === 1 ? "use" : "uses"} in the last 30 days`;
   return (
-    <RichTooltip content="Last 30 days">
-      <span className="shrink-0 whitespace-nowrap text-small tabular-nums text-text-secondary">
-        {uses.toLocaleString()}
-        <span className="text-text-tertiary"> {uses === 1 ? "use" : "uses"}</span>
+    <RichTooltip content={sizeSort ? <TokensTooltip skill={skill} /> : words}>
+      <span className="text-small whitespace-nowrap text-text-secondary tabular-nums">
+        {sizeSort ? formatTokens(skill.skill_md_tokens) : uses.toLocaleString()}
+        <span className="sr-only">{sizeSort ? " tokens" : uses === 1 ? " use" : " uses"}</span>
       </span>
     </RichTooltip>
   );
 }
 
-/** The row's note: why the row is here, then a number at the right edge - `metric` when given,
- * else the token pair. `fullNote` is the whole note, shown when the column cuts it short. */
-export function NoteCell({
-  skill,
-  note,
-  fullNote,
-  metric,
-}: {
-  skill: InstalledSkill;
-  note?: ReactNode;
-  fullNote?: string;
-  metric?: ReactNode;
-}) {
-  const noteText = (
-    <span className="min-w-0 truncate text-small text-text-secondary select-text">{note}</span>
+/** Why the row is in its group, with the rest of what is known in the tooltip. In a fold, whose line
+ * says the problem, only what differs from row to row is in sight. */
+export function ReasonCell({ state, isInFold }: { state: RowState | null; isInFold: boolean }) {
+  if (!state?.note) return null;
+  const seen = isInFold ? state.foldNote : state.note;
+  const note = (
+    <span className="min-w-0 truncate text-small text-text-secondary select-text">{seen}</span>
   );
+  if (state.more.length === 0) return note;
   return (
-    <span className="flex min-w-0 items-center justify-between gap-2">
-      {fullNote ? <ClippedTooltip content={fullNote}>{noteText}</ClippedTooltip> : noteText}
-      {metric === undefined ? <TokenPairCell skill={skill} /> : metric}
-    </span>
+    <RichTooltip
+      content={
+        <div className="flex flex-col gap-1 text-small">
+          {state.more.map((line) => (
+            <span key={line}>{line}</span>
+          ))}
+        </div>
+      }
+    >
+      {note}
+    </RichTooltip>
   );
 }

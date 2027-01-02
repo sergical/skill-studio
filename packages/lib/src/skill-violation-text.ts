@@ -7,6 +7,8 @@
 // do with it (measured behaviour: docs/agent-skill-conventions.md).
 // ============================================================================
 
+import type { AgentId } from "./skill-types.generated";
+
 /** "name", "name and description", "name, description, and license". */
 function andList(items: string[]): string {
   if (items.length === 1) return items[0];
@@ -33,6 +35,16 @@ export function isUnquotedColonYaml(violation: string): boolean {
     violation.startsWith("invalid YAML frontmatter") &&
     violation.endsWith("(unquoted colon in a value)")
   );
+}
+
+/** The agents that skip a copy because of `violation`, as `describeSpecViolationImpact` says. */
+export function agentsThatSkip(violation: string): readonly AgentId[] {
+  if (violation === "missing required frontmatter field: name") return ["opencode"];
+  if (isUnquotedColonYaml(violation)) return ["pi"];
+  const isUnreadable =
+    violation === "missing required frontmatter field: description" ||
+    violation.startsWith("invalid YAML frontmatter");
+  return isUnreadable ? ["codex", "opencode", "pi"] : [];
 }
 
 /** What the agents do with one violation, or "" when there is nothing to add. */

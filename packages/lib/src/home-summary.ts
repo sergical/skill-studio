@@ -1,12 +1,10 @@
 // ============================================================================
 // Skill Studio - home-summary
-// Pure helpers behind Home's agents, unused skills and attention groups, kept
-// separate from HomeView.tsx so they're unit-testable without React.
+// Pure helpers behind Home's agents and unused skills, kept separate from
+// HomeView.tsx so they're unit-testable without React.
 // ============================================================================
 
-import { issueAttentionCategory } from "./skill-attention";
 import { FIRST_CLASS_AGENTS, agentsCoveredByDeployment } from "./skill-health";
-import type { HealthIssue } from "./skill-health";
 import { ownSkillsView } from "./skill-plugin-partition";
 import type { InstalledSkill, SkillInvocationStats, SkillSnapshot } from "./skill-types";
 
@@ -150,20 +148,4 @@ export function unusedSkills(
     if (aModelInvocable !== bModelInvocable) return aModelInvocable ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
-}
-
-/** Home's Broken and Warnings issues, split by `issueAttentionCategory`. */
-export interface HomeAttentionGroups {
-  broken: HealthIssue[];
-  warnings: HealthIssue[];
-}
-
-/** Splits `issues` into Broken and Warnings, by the category the Skills page groups them under. */
-export function attentionGroups(issues: HealthIssue[]): HomeAttentionGroups {
-  const groups: HomeAttentionGroups = { broken: [], warnings: [] };
-  for (const issue of issues) {
-    if (issueAttentionCategory(issue) === "broken") groups.broken.push(issue);
-    else groups.warnings.push(issue);
-  }
-  return groups;
 }

@@ -22,6 +22,7 @@ test("finds a skill one agent uses and another ignores, and says what to do", as
   expect(await shown()).toBeLessThan(all);
   await page
     .getByRole("grid", { name: "Skills" })
+    .locator('[role="row"][aria-selected]')
     .getByRole("gridcell", { name: /uses?$/ })
     .first()
     .click();

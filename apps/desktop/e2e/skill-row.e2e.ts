@@ -24,6 +24,8 @@ async function openSkillsPage(page: Page) {
   await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
 }
 
+const selectionBar = (page: Page) => page.getByRole("group", { name: "Selected skills" });
+
 test("X on a focused Skills row selects its skill and shows the selection bar with its name, and Escape clears it", async ({
   page,
 }) => {
@@ -35,11 +37,13 @@ test("X on a focused Skills row selects its skill and shows the selection bar wi
   await page.keyboard.press("x");
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("checkbox", { name: `Select ${name}` })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(row).toHaveAttribute("aria-selected", "false");
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
 });
 
@@ -78,7 +82,7 @@ test("clicking the checkbox in a Skills row's slot selects the skill and stays o
 
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toBeVisible();
 });
 
 test("Tab from a focused Skills row with a fix reaches its checkbox and then its named fix button", async ({
@@ -195,9 +199,9 @@ test("a tooltip left open on a Skills row closes when the row's skill opens, so 
   await openSkillsPage(page);
   const row = skillRow(page, "release-notes");
   await page.clock.install();
-  await row.getByText(/\d+ uses/).hover();
+  await row.getByRole("gridcell", { name: /uses$/ }).locator("span").first().hover();
   await page.clock.fastForward(500);
-  const note = row.getByText(/broken link ·/);
+  const note = row.getByText("Link points nowhere");
   await note.hover();
   await note.click();
   await expect(skillPageTitle(page, "release-notes")).toBeVisible();
@@ -224,18 +228,14 @@ test("opening a skill from Skills filtered to Claude Code shows the plugin copy 
   await expect(page.getByText("Claude Code plugin · docs · v1.0.0")).toBeVisible();
 });
 
-test("a skill installed only globally shows the globe alone in Where, and a project install shows its project", async ({
+test("a skill installed only globally is announced as Global, and a project install shows its project", async ({
   page,
 }) => {
   await openFilteredSkills(page, "Skills", "pdf-processing");
-  await expect(
-    skillRow(page, "pdf-processing").getByRole("img", { name: "Global", exact: true }),
-  ).toBeVisible();
+  await expect(skillRow(page, "pdf-processing").getByText("Global", { exact: true })).toBeVisible();
   await expect(skillRow(page, "pdf-processing").getByText("acme-dashboard")).toHaveCount(0);
 
   await openFilteredSkills(page, "Skills", "sdk-migration");
   await expect(skillRow(page, "sdk-migration").getByText("acme-dashboard")).toBeVisible();
-  await expect(
-    skillRow(page, "sdk-migration").getByRole("img", { name: "Global", exact: true }),
-  ).toHaveCount(0);
+  await expect(skillRow(page, "sdk-migration").getByText("Global", { exact: true })).toHaveCount(0);
 });

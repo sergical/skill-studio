@@ -19,8 +19,8 @@ async function updatesOnHome(page: Page): Promise<number> {
 }
 
 /** Opens Skills from Home's updates count and returns that count. */
-async function openUpdatesFromHome(page: Page): Promise<number> {
-  await openApp(page, "/?persona=everything-wrong");
+async function openUpdatesFromHome(page: Page, persona = "everything-wrong"): Promise<number> {
+  await openApp(page, `/?persona=${persona}`);
   const shown = await updatesOnHome(page);
   expect(shown).toBeGreaterThan(2);
   await home(page).getByRole("button", { name: UPDATES_COUNT }).click();
@@ -41,14 +41,25 @@ const skillRow = (page: Page, name: string) =>
 const rowUpdateButtons = (page: Page) =>
   grid(page).getByRole("row").getByRole("button", { name: "Update", exact: true });
 
-test("Update all on Skills filtered to Updates updates every row, and Home then counts no updates", async ({
+test("Update all updates every skill that has an update, also those listed under Warnings, and Home then counts no updates", async ({
   page,
 }) => {
-  const shown = await openUpdatesFromHome(page);
+  const shown = await openUpdatesFromHome(page, "five-agents-450");
+  const withUpdate = () =>
+    page.evaluate(
+      () =>
+        window.__harness!.snapshot().skills.filter((skill) => skill.update_owner_ids.length > 0)
+          .length,
+    );
+  const all = await withUpdate();
+  expect(all).toBeGreaterThan(shown);
 
-  await grid(page).getByRole("button", { name: "Update all" }).click();
+  await grid(page)
+    .getByRole("button", { name: `Update all ${all}` })
+    .click();
 
-  await expect(page.getByText(`Updated ${shown} of ${shown} skills`)).toBeVisible();
+  await expect(page.getByText(`Updated ${all} of ${all} skills`)).toBeVisible();
+  expect(await withUpdate()).toBe(0);
   await expect(rowUpdateButtons(page)).toHaveCount(0);
   await expect(grid(page).getByText("Updated", { exact: true }).first()).toBeVisible();
 

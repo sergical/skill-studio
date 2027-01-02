@@ -3,9 +3,8 @@
 // ============================================================================
 
 import { describe, expect, it } from "vitest";
-import { attentionGroups, unusedSkills, usageState } from "./home-summary";
+import { unusedSkills, usageState } from "./home-summary";
 import usageCases from "../../../crates/skill-studio-core/tests/golden/usage_state_cases.json";
-import type { HealthIssue } from "./skill-health";
 import type { Deployment, InstalledSkill, SkillInvocationStats } from "./skill-types";
 
 function fixtureDeployment(overrides: Partial<Deployment> = {}): Deployment {
@@ -120,18 +119,5 @@ describe("unusedSkills", () => {
         (s) => s.name,
       ),
     ).toEqual(["claude"]);
-  });
-});
-
-describe("attentionGroups", () => {
-  it("splits issues into broken and warnings by the core level", () => {
-    const skill = fixtureSkill();
-    const issues: HealthIssue[] = [
-      { kind: "broken-symlink", level: "broken", skill, detail: "target missing", problems: [] },
-      { kind: "lock-only", level: "warning", skill, detail: "no deployment", problems: [] },
-    ];
-    const groups = attentionGroups(issues);
-    expect(groups.broken.map((i) => i.kind)).toEqual(["broken-symlink"]);
-    expect(groups.warnings.map((i) => i.kind)).toEqual(["lock-only"]);
   });
 });

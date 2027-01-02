@@ -201,8 +201,8 @@ export function SkillListFilterBar({
 
   const selectedProject = isProjectScope(filter.scope) ? filter.scope.project : undefined;
   return (
-    // At the narrowest window (900px) the search box shrinks, the project name truncates and the
-    // count is read only by screen readers, so Sort and the review toggle stay on screen.
+    // At the narrowest window (900px) the search box shrinks and the project name truncates, so
+    // Sort and the review toggle stay on screen.
     <div className="@container flex w-full items-center gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <div className="relative flex w-48 min-w-20 items-center text-text-tertiary">
@@ -398,10 +398,8 @@ export function SkillListFilterBar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <span
-          role="status"
-          className="whitespace-nowrap text-small tabular-nums text-text-tertiary @max-[44rem]:sr-only"
-        >
+        {/* The page header shows the count; here a filter's result is read out. */}
+        <span role="status" className="sr-only">
           {resultCount} skill{resultCount !== 1 ? "s" : ""}
         </span>
 

@@ -3,7 +3,7 @@ import { openApp, openSidebarPage, openSkillPage, openSkillsPage, skillRow } fro
 
 const SKILL = "pdf-processing";
 
-test("choosing User only marks the skill You run it on the Skills list and sticks after a rescan", async ({
+test("choosing User only marks the skill You only on the Skills list and sticks after a rescan", async ({
   page,
 }) => {
   await openApp(page);
@@ -22,7 +22,7 @@ test("choosing User only marks the skill You run it on the Skills list and stick
   );
   await page.getByRole("navigation").getByRole("button", { name: "Sync installed skills" }).click();
   await openSkillsPage(page, "Skills", SKILL);
-  await expect(skillRow(page, SKILL).getByRole("img", { name: "You run it" })).toBeVisible();
+  await expect(skillRow(page, SKILL).getByText("You only")).toBeVisible();
   await openSkillPage(page, SKILL);
   await expect(invocation.getByRole("button", { name: "User only" })).toHaveAttribute(
     "aria-pressed",

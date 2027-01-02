@@ -1,8 +1,7 @@
 import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScanState";
 // ============================================================================
-// SkillsView - The unified, filterable skill list. Replaces SkillsScopeView,
-// PluginSkillsView, SkillCoverageView, and SkillIssuesView: the sidebar holds
-// places, this view holds filters (scope, harness, source, attention, query).
+// SkillsView - The one filterable skill list. The sidebar holds places, this
+// view holds filters (scope, harness, source, attention, query).
 // ============================================================================
 
 import { useState } from "react";
@@ -16,8 +15,8 @@ import type { SortMode } from "../../lib/skill-list-sort";
 import { SkillListActiveFilters, SkillListFilterBar } from "./SkillListFilterBar";
 import { useProjectFolderActions } from "../../hooks/useProjectFolderActions";
 import { useClientIds } from "../../hooks/useClientRows";
-import { attentionBySkill, attentionCounts, attentionIssues } from "@skill-studio/lib";
-import { applySkillListFilter } from "@skill-studio/lib";
+import { attentionBySkill, attentionCounts, attentionIssues, formatCount } from "@skill-studio/lib";
+import { applySkillListFilter, hasUpdate } from "@skill-studio/lib";
 import { skillsPageRows, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillSnapshot } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
@@ -36,7 +35,6 @@ interface SkillsViewProps extends FirstScanStateProps {
  * `skillListFilter`, so opening a skill and coming back never loses them.
  */
 
-const SKILLS_SCOPE = "Skill folders on this Mac. Skills that MCP servers serve are not shown.";
 export function SkillsView({
   snapshot,
   onSelectSkill,
@@ -85,17 +83,26 @@ export function SkillsView({
   const readerOf = (skill: InstalledSkill) => allByName.get(skill.name) ?? skill;
   const matches = applySkillListFilter(listedSkills, filter, issues, snapshot, kept, readerOf);
   // Each category's count under every other filter, so a pick says how many it will list.
-  const attentionTotals = attentionCounts(
-    attention,
-    applySkillListFilter(
-      listedSkills,
-      { ...filter, attention: undefined },
-      issues,
-      snapshot,
-      kept,
-      readerOf,
-    ),
+  const inScope = applySkillListFilter(
+    listedSkills,
+    { ...filter, attention: undefined },
+    issues,
+    snapshot,
+    kept,
+    readerOf,
   );
+  const attentionTotals = attentionCounts(attention, inScope);
+  const showsUpdates = filter.attention !== "broken" && filter.attention !== "warning";
+  const updates = showsUpdates ? inScope.filter((skill) => hasUpdate(skill) && !skill.parked) : [];
+  const all = listedSkills.filter((skill) => skill.parked === (filter.scope === "parked")).length;
+  const skillCount = `${formatCount(all)} ${all === 1 ? "skill" : "skills"}`;
+  const needs = attentionTotals.any;
+  const subtitle =
+    matches.length !== all
+      ? `${formatCount(matches.length)} of ${skillCount}`
+      : needs > 0
+        ? `${skillCount}, ${formatCount(needs)} ${needs === 1 ? "needs" : "need"} attention`
+        : skillCount;
   const listedByName = new Map(listedSkills.map((skill) => [skill.name, skill]));
   const deploymentPathForSkill = ({ name }: InstalledSkill) => {
     const skill = listedByName.get(name);
@@ -122,7 +129,7 @@ export function SkillsView({
   return (
     <PageShell
       title={title}
-      subtitle={scoped ? undefined : SKILLS_SCOPE}
+      subtitle={scoped || all === 0 ? undefined : subtitle}
       parent={scoped ? { label: "Skills", onClick: resetSkillListFilter } : undefined}
       toolbar={
         !scoped && (
@@ -177,7 +184,12 @@ export function SkillsView({
           skills={matches}
           usesBySkill={usesIn30DaysBySkill(snapshot.invocations, kept)}
           attention={attention}
-          attentionFilter={filter.attention}
+          updates={updates}
+          isNarrowed={
+            filter.query.trim() !== "" ||
+            filter.issue !== undefined ||
+            (filter.attention !== undefined && filter.attention !== "any")
+          }
           sort={sort}
           onSelectSkill={onSelectSkill}
           selectedSkillName={selectedSkillName}

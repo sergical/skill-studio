@@ -6,7 +6,7 @@
 // ============================================================================
 
 import {
-  attentionGroups,
+  attentionBySkill,
   attentionIssues,
   formatCount,
   issueBrief,
@@ -62,24 +62,23 @@ export function homeCounts(
   // Each count opens Skills, which lists no parked skill, so none is counted here either.
   const live = own.filter((skill) => !skill.parked);
   const liveIssues = attentionIssues(snapshot.skills).filter((issue) => !issue.skill.parked);
-  const { broken, warnings } = attentionGroups(liveIssues);
-  // One skill with two broken links still counts once, as on Skills.
-  const skillNames = (issues: HealthIssue[]) => [...new Set(issues.map((i) => i.skill.name))];
   const updates = skillsWithUpdates(snapshot).filter((skill) => !skill.parked);
+  const attention = attentionBySkill(updates, liveIssues);
+  // Each skill once, under the worst category that applies, as on Skills.
+  const skillNames = (category: AttentionCategory) =>
+    [...attention].flatMap(([name, need]) => (need.category === category ? [name] : []));
+  const withIssue = (kind: HealthIssue["kind"]) => [
+    ...new Set(liveIssues.flatMap((issue) => (issue.kind === kind ? [issue.skill.name] : []))),
+  ];
   const why: Record<string, IssueBrief> = {};
-  // Safety first: a skill can be broken for one agent and still run hidden code in another.
-  const hidden = warnings.filter((issue) => issue.kind === "hidden-code");
-  const reported = warnings.filter((issue) => issue.kind === "reported-source");
-  for (const issue of [...hidden, ...reported, ...broken, ...warnings])
-    why[issue.skill.name] ??= issueBrief(issue);
-  for (const skill of updates) why[skill.name] ??= updateBrief();
+  for (const [name, { issue }] of attention) why[name] = issue ? issueBrief(issue) : updateBrief();
   return {
-    broken: skillNames(broken),
-    warnings: skillNames(warnings),
-    updates: updates.map((skill) => skill.name),
+    broken: skillNames("broken"),
+    warnings: skillNames("warning"),
+    updates: skillNames("update"),
     unused: unusedSkills(live, snapshot, agents).map((skill) => skill.name),
-    hiddenCode: skillNames(hidden),
-    reportedSource: skillNames(reported),
+    hiddenCode: withIssue("hidden-code"),
+    reportedSource: withIssue("reported-source"),
     why,
   };
 }

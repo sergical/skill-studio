@@ -5,7 +5,12 @@
 // ============================================================================
 
 import type { ReactNode } from "react";
-import { agentDisplayName, folderOwnerReadBy, skillReadByAgent } from "@skill-studio/lib";
+import {
+  agentDisplayName,
+  folderOwnerReadBy,
+  skillReadByAgent,
+  withoutSkippedCopies,
+} from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { useClientIds } from "../../hooks/useClientRows";
 import { RichTooltip } from "../ui/RichTooltip";
@@ -64,14 +69,15 @@ function readingHarnesses(
   const shownSet = shown && new Set(shown);
   return harnesses.flatMap((reach): HarnessReach[] => {
     if (shownSet && !shownSet.has(reach.harness)) return [];
-    switch (skillReadByAgent(skill, reach.harness)) {
+    const loaded = withoutSkippedCopies(skill, reach.harness);
+    switch (skillReadByAgent(loaded, reach.harness)) {
       case "own":
       case "plugin":
         return [reach];
       case "shared":
         return [{ ...reach, reached: true, how: "universal", disabled: false }];
       case "cross": {
-        const owner = folderOwnerReadBy(skill, reach.harness);
+        const owner = folderOwnerReadBy(loaded, reach.harness);
         return [
           {
             ...reach,
@@ -98,7 +104,7 @@ export function HarnessStack({
 }) {
   const readers = readingHarnesses(skill, harnessList, useClientIds());
   if (readers.length === 0) {
-    return <span className="text-small text-text-tertiary">—</span>;
+    return <span className="text-small text-text-tertiary">No agent</span>;
   }
   const shown = readers.slice(0, MAX_DISCS);
   const overflow = readers.slice(MAX_DISCS);

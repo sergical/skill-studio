@@ -38,7 +38,9 @@ test("Park from the selection bar parks each skill, and Undo turns each one back
   }
   await page.getByRole("button", { name: "Park 2" }).click();
   for (const name of names) {
-    await expect(rowNamed(grid, name).getByText("Parked", { exact: true })).toBeVisible();
+    // The state icon says it too, for a screen reader.
+    const note = rowNamed(grid, name).getByText("Parked", { exact: true }).last();
+    await expect(note).toBeVisible();
   }
 
   await page.getByRole("button", { name: "Undo" }).click();

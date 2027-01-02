@@ -35,7 +35,6 @@ import {
   listedRemovals,
   planBulkAction,
 } from "./skill-bulk-actions";
-import { rowState } from "./skill-row-state";
 import type { BulkAction } from "./skill-bulk-actions";
 import { UpdateOverwritesEditsDialog } from "../SkillDetail/UpdateOverwritesEditsDialog";
 import { useSkillBulkActions } from "./useSkillBulkActions";
@@ -48,6 +47,8 @@ interface SkillListSelectionBarProps {
   selectedSkills: InstalledSkill[];
   /** The skill with its plugin copies, which its row leaves out. */
   readerSkill?: (name: string) => InstalledSkill | undefined;
+  /** The one button the skill's row offers, `null` when it has none of its own. */
+  fixFor: (skill: InstalledSkill) => string | null;
   onCancel: () => void;
   /** Called after a bulk action; the caller clears the selection unless `hadFailures`. */
   onActionFinished: (hadFailures: boolean) => void;
@@ -100,6 +101,7 @@ function BarButton({
 export function SkillListSelectionBar({
   selectedSkills,
   readerSkill,
+  fixFor,
   onCancel,
   onActionFinished,
   onAct,
@@ -142,7 +144,7 @@ export function SkillListSelectionBar({
   const showUnpark = unparkPlan.applicable.length > 0;
 
   const single = selectedSkills.length === 1 ? selectedSkills[0] : null;
-  const fix = single ? rowState(single)?.action : undefined;
+  const fix = single && fixFor(single);
   const count = (n: number) => (single ? "" : ` ${n}`);
 
   const handleConfirmRemove = () => {
@@ -155,7 +157,11 @@ export function SkillListSelectionBar({
     // row must not push any other row down. `sticky bottom-4` then docks the bar to the bottom of
     // the scroll area without an enter transition.
     <div className="pointer-events-none sticky inset-x-0 bottom-4 z-10 flex h-0 items-end justify-center">
-      <div className="pointer-events-auto flex h-9 max-w-[calc(100%-2rem)] items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2 shadow">
+      <div
+        role="group"
+        aria-label="Selected skills"
+        className="pointer-events-auto flex h-9 max-w-[calc(100%-2rem)] items-center gap-1.5 rounded-md border border-border bg-bg-secondary px-2 shadow"
+      >
         <span className="min-w-0 truncate px-1 text-small whitespace-nowrap text-text-secondary tabular-nums">
           {single?.name ?? `${selectedSkills.length} selected`}
         </span>

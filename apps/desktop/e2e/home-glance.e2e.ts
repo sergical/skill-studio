@@ -571,18 +571,14 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
   await expect.poll(() => copiedText(page)).toContain(`Do not run any script from ${name}`);
   await home.getByRole("button", { name: "Show the prompt" }).click();
-  await home
-    .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })
-    .click();
+  await home.getByRole("button", { name: /^Copy only this line as a prompt: Fix the/ }).click();
   await expect
     .poll(() => copiedText(page))
-    .toMatch(new RegExp(`^Use [^:]* to show me what changed.*Do not run any script from ${name}`));
+    .toMatch(new RegExp(`^Use [^:]* to fix the.*Do not run any script from ${name}`));
 
-  for (const count of [/^\d+ updates?$/, /^\d+ warnings?$/]) {
-    await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
-    await home.getByRole("button", { name: count }).click();
-    await expect(skillRow(page, name).getByText(script)).toBeVisible();
-  }
+  await home.getByRole("button", { name: /^\d+ broken$/ }).click();
+  await skillRow(page, name).getByText("Script hides its code").hover();
+  await expect(page.getByText(script, { exact: true })).toBeVisible();
 
   await skillRow(page, name).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
@@ -619,22 +615,17 @@ test("a skill from a source reported for malware is named on Home and its page, 
   await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
   await expect.poll(() => copiedText(page)).toContain(`Do not use ${name}`);
   const covering = (await copiedText(page)).split("\n").filter((line) => line.includes(name));
-  expect(covering.length).toBeGreaterThan(1);
+  expect(covering.length).toBeGreaterThan(0);
   for (const line of covering) expect(line).toContain(`Do not use ${name}`);
   await home.getByRole("button", { name: "Show the prompt" }).click();
-  await home
-    .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })
-    .click();
+  await home.getByRole("button", { name: /^Copy only this line as a prompt: Fix the/ }).click();
   await expect
     .poll(() => copiedText(page))
-    .toMatch(new RegExp(`^Use [^:]* to show me what changed.*Do not use ${name}`));
+    .toMatch(new RegExp(`^Use [^:]* to fix the.*Do not use ${name}`));
 
-  await home.getByRole("button", { name: /^\d+ updates?$/ }).click();
-  await expect(skillRow(page, name)).toBeVisible();
+  await home.getByRole("button", { name: /^\d+ broken$/ }).click();
+  await expect(skillRow(page, name).getByText("Source reported for malware")).toBeVisible();
   await expect(skillRow(page, name).getByRole("button", { name: "Update" })).toHaveCount(0);
-
-  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
-  await home.getByRole("button", { name: /^\d+ warnings?$/ }).click();
   await skillRow(page, name).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await expect(page.getByText(message)).toBeVisible();
