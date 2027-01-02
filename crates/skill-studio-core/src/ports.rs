@@ -901,8 +901,12 @@ pub trait HistoryStore: Send {
 
     /// Lists events, newest first, honoring the filter.
     fn list(&self, filter: &EventFilter) -> Result<Vec<EventRecord>, CoreError>;
-    /// The changes one command recorded together as `batch`, newest first.
-    fn batch(&self, batch: &EventId) -> Result<Vec<EventRecord>, CoreError> {
+    /// The rows of one group, newest first.
+    fn group(
+        &self,
+        group: crate::events::RowGroup,
+        id: &EventId,
+    ) -> Result<Vec<EventRecord>, CoreError> {
         const PAGE: u32 = 500;
         let mut rows = Vec::new();
         let mut after = None;
@@ -915,11 +919,11 @@ pub trait HistoryStore: Send {
             })?;
             let full = page.len() as u32 == PAGE;
             after = page.last().map(|row| row.id.clone());
-            // The batch id sorts before every row the batch recorded.
-            let older = page.iter().any(|row| row.id <= *batch);
+            // The group's id sorts before every row of the group.
+            let older = page.iter().any(|row| row.id <= *id);
             rows.extend(
                 page.into_iter()
-                    .filter(|row| row.batch().as_ref() == Some(batch)),
+                    .filter(|row| row.payload[group.key()].as_str() == Some(&id.0)),
             );
             if older || !full {
                 return Ok(rows);
@@ -936,6 +940,9 @@ pub trait HistoryStore: Send {
         id: &EventId,
         paths: &[PathBuf],
     ) -> Result<crate::events::BackupManifest, CoreError>;
+    /// Names the command that every later [`Self::record`] belongs to. A
+    /// store that keeps no history may ignore it.
+    fn set_command(&mut self, _command: EventId) {}
     /// Inserts a `pending` row.
     fn record(
         &mut self,
@@ -1732,6 +1739,9 @@ pub struct OpContext {
     /// The park, unpark or undo batch in progress. Each item's history row
     /// records it, so `undo` can reverse the whole batch.
     batch: std::sync::Mutex<Option<EventId>>,
+    /// The id every history row of this request records, made by its first
+    /// write. An adapter makes one context per command, so it names the command.
+    command: std::sync::OnceLock<EventId>,
     /// What git checks in this request already learned, so a batch of
     /// parks asks once per folder instead of once per skill.
     git_probe: std::sync::Mutex<GitProbeMemo>,
@@ -1774,8 +1784,14 @@ impl OpContext {
             root_start: std::sync::Mutex::new(None),
             warnings: std::sync::Mutex::new(Vec::new()),
             batch: std::sync::Mutex::new(None),
+            command: std::sync::OnceLock::new(),
             git_probe: std::sync::Mutex::new(GitProbeMemo::default()),
         }
+    }
+
+    /// The id of this command, for the history rows it records.
+    fn command(&self, ids: &dyn IdSource) -> EventId {
+        self.command.get_or_init(|| ids.next_event_id()).clone()
     }
 
     /// The batch in progress, if any.
@@ -2068,6 +2084,19 @@ fn op_snake_case_name(operation: crate::ops::Operation) -> String {
     }
 }
 
+/// Opens history for writing. Every row it records names the command of
+/// `ctx`, which is what lets one Undo reverse all that a command changed.
+pub(crate) fn open_for_command(
+    rt: &Runtime,
+    ctx: &OpContext,
+) -> Result<Option<Box<dyn HistoryStore>>, CoreError> {
+    let mut store = rt.ports.history.open(&rt.scope, HistoryAccess::ReadWrite)?;
+    if let Some(store) = &mut store {
+        store.set_command(ctx.command(rt.ports.ids.as_ref()));
+    }
+    Ok(store)
+}
+
 /// The locks and writable history every write holds, before any recovery.
 ///
 /// [`MutationSession`] builds on it; `recovery drop` uses it alone, because
@@ -2084,7 +2113,7 @@ impl WriteHold {
         ctx.checkpoint()?;
         let folder_guard = rt.ports.history.guard_data_folder()?;
         let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope)?;
-        let Some(store) = rt.ports.history.open(&rt.scope, HistoryAccess::ReadWrite)? else {
+        let Some(store) = open_for_command(rt, ctx)? else {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
                 "this host build has no history store; mutations are not available",

@@ -1096,7 +1096,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Pass the undo handle from a write or history. Repeat project_path for repo changes. Reverses the batch newest first. Refuses before writing if any change cannot be undone. Returns open_sessions and an undo handle for redo when possible. Preview with dry_run: true.",
+        description = "Pass the undo handle from a write or history. Without one it takes back the last command on this computer, whoever ran it. Refuses before writing if any change cannot be undone. Returns open_sessions and an undo handle for redo when possible. Preview with dry_run: true.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = write_schema(&["from", "to", "where", "undid", "open_sessions"])

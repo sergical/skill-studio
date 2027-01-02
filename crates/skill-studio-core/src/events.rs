@@ -123,6 +123,19 @@ impl EventKind {
         EventKind::RecoveryPlanDropped,
     ];
 
+    /// Whether Skill Studio records this on its own beside a change, so Undo
+    /// of the last change never means it.
+    #[must_use]
+    pub const fn is_automatic(self) -> bool {
+        matches!(
+            self,
+            EventKind::QuarantinePrune
+                | EventKind::ReconcileRemoveStaleLink
+                | EventKind::ReconcileAddLink
+                | EventKind::RecoveryPlanDropped
+        )
+    }
+
     /// The literal stored in the `kind` column.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -298,6 +311,29 @@ pub const ROLLED_BACK_PAYLOAD_KEY: &str = "rolled_back";
 /// Why Undo is not offered for a row with [`ROLLED_BACK_PAYLOAD_KEY`].
 pub const CHANGED_NOTHING_REASON: &str = "Nothing was changed, so there is nothing to undo.";
 
+/// What ties history rows together. The id of a group is never the id of a
+/// row, and sorts before every row of the group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowGroup {
+    /// The skills of one park, unpark, remove or undo: naming one of these
+    /// rows to Undo reverses all of them.
+    Batch,
+    /// Every row one command recorded. Undo of the last change, and of the
+    /// command's own id, reverses all of them; naming one row reverses it alone.
+    Command,
+}
+
+impl RowGroup {
+    /// The payload key that holds the group's id.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            RowGroup::Batch => "batch",
+            RowGroup::Command => "command",
+        }
+    }
+}
+
 /// One row of the `events` table.
 ///
 /// Invariant: field names match the `SQLite` columns. `payload` and `inverse`
@@ -342,7 +378,15 @@ impl EventRecord {
     /// removed or restored several skills.
     #[must_use]
     pub fn batch(&self) -> Option<EventId> {
-        let id = self.payload.get("batch")?.as_str()?;
+        let id = self.payload.get(RowGroup::Batch.key())?.as_str()?;
+        Some(EventId(id.to_owned()))
+    }
+
+    /// The command that recorded this row, shared by every row it recorded.
+    /// `None` on rows from before commands were recorded.
+    #[must_use]
+    pub fn command(&self) -> Option<EventId> {
+        let id = self.payload.get(RowGroup::Command.key())?.as_str()?;
         Some(EventId(id.to_owned()))
     }
 

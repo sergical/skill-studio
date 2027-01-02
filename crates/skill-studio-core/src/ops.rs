@@ -6823,10 +6823,11 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
     })
 }
 
-/// Reverses the change `request` picks. When that change was one skill of
-/// a park, unpark or remove of several skills, reverses every change of that batch
-/// still in effect instead, newest first. The opposite moves form a batch of
-/// their own, so the next undo reverses all of them again.
+/// Reverses the change `request` picks. When it names a whole command (see
+/// [`undo_whole`]), or one skill of a park, unpark or remove of several
+/// skills, reverses every change of it still in effect instead, newest
+/// first. The opposite moves form a batch of their own, so the next undo
+/// reverses all of them again.
 pub fn restore_event_and_batch(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6834,8 +6835,12 @@ pub fn restore_event_and_batch(
 ) -> Result<RestoreOutcome, CoreError> {
     rt.run(Operation::RestoreEvent, ctx, || {
         let request = request()?;
-        let Some(rows) = batch_rows(rt, &request.event_id)? else {
-            return restore_one(rt, ctx, &request);
+        let rows = match batch_rows(rt, &request.event_id)? {
+            Some(rows) => rows,
+            None => match rows_of_command_id(rt, &request.event_id)? {
+                Some(rows) => rows,
+                None => return restore_one(rt, ctx, &request),
+            },
         };
         ctx.set_batch(Some(rt.ports.ids.next_event_id()));
         let result = restore_rows(rt, ctx, &rows, request.force);
@@ -6850,6 +6855,178 @@ pub fn restore_event_and_batch(
 pub fn undo_group(rt: &Runtime, event_id: &EventId) -> Result<Vec<EventId>, CoreError> {
     let rows = batch_rows(rt, event_id)?.unwrap_or_default();
     Ok(rows.into_iter().rev().map(|row| row.id).collect())
+}
+
+/// Everything one command changed, as one Undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoWhole {
+    /// What to pass to Undo: the command's id, or the id of its only change.
+    pub code: EventId,
+    /// The changes it reverses, oldest first.
+    pub changes: Vec<EventId>,
+}
+
+impl UndoWhole {
+    /// The Undo of one change alone.
+    #[must_use]
+    pub fn one(id: &EventId) -> Self {
+        Self {
+            code: id.clone(),
+            changes: vec![id.clone()],
+        }
+    }
+}
+
+/// The Undo of everything that the command which recorded `event_id` changed.
+/// For a row from before commands were recorded, that row alone.
+pub fn undo_whole(rt: &Runtime, event_id: &EventId) -> Result<UndoWhole, CoreError> {
+    let mut whole = UndoWhole::one(event_id);
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(whole);
+    };
+    let Some(command) = store.get(event_id)?.and_then(|row| row.command()) else {
+        return Ok(whole);
+    };
+    let rows = command_rows(rt, store.as_ref(), &command)?;
+    if let Some(newest) = rows.first() {
+        whole.code = if rows.len() == 1 {
+            newest.id.clone()
+        } else {
+            command
+        };
+        whole.changes = rows.into_iter().rev().map(|row| row.id).collect();
+    }
+    Ok(whole)
+}
+
+/// What Undo without a code takes back: all that the last command changed.
+/// An automatic row or an undone one does not hide the change before it, and
+/// neither does a failed run that changed nothing.
+pub fn latest_undo(rt: &Runtime, ctx: &OpContext) -> Result<EventId, CoreError> {
+    use crate::dto::RestoreCapability;
+    use crate::events::EventKind;
+    let page = |after| {
+        let request = ListEventsRequest {
+            skill: None,
+            limit: DEFAULT_EVENT_LIMIT,
+            after,
+            check_drift: false,
+        };
+        list_events(rt, ctx, &request)
+    };
+    let mut events = page(None)?;
+    if events.iter().any(|event| event.status == "pending") {
+        // The last command was stopped halfway: settle what it did first.
+        drop(crate::ports::MutationSession::begin_without_scan(rt, ctx)?);
+        events = page(None)?;
+    }
+    loop {
+        let to_undo = events.iter().find(|event| {
+            let kind = EventKind::parse(&event.kind);
+            let stopped = matches!(event.status.as_str(), "failed" | "interrupted");
+            !kind.is_some_and(EventKind::is_automatic)
+                && match &event.restore {
+                    RestoreCapability::Reverted { .. }
+                    | RestoreCapability::BackupExpired {
+                        reverted_by: Some(_),
+                    } => false,
+                    RestoreCapability::NoInverse => !stopped && kind != Some(EventKind::Park),
+                    _ => true,
+                }
+        });
+        if let Some(event) = to_undo {
+            return Ok(undo_whole(rt, &event.id)?.code);
+        }
+        let last = events.last().map(|event| event.id.clone());
+        if (events.len() as u32) < DEFAULT_EVENT_LIMIT {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                "This scope has no Activity change to undo.",
+            ));
+        }
+        events = page(last)?;
+    }
+}
+
+/// The rows Undo reverses when `id` names a command, newest first; `None`
+/// when it names a row or nothing.
+fn rows_of_command_id(
+    rt: &Runtime,
+    id: &EventId,
+) -> Result<Option<Vec<crate::events::EventRecord>>, CoreError> {
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(None);
+    };
+    if store.get(id)?.is_some() {
+        return Ok(None);
+    }
+    let rows = command_rows(rt, store.as_ref(), id)?;
+    Ok((!rows.is_empty()).then_some(rows))
+}
+
+/// The changes `command` made that Undo can still reverse, newest first, or
+/// when all of them are undone already, those, so that a repeat says so.
+fn command_rows(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    command: &EventId,
+) -> Result<Vec<crate::events::EventRecord>, CoreError> {
+    let (left, undone): (Vec<_>, Vec<_>) = changes_of_command(rt, store, command)?
+        .into_iter()
+        .partition(|(_, undone)| !undone);
+    let rows = if left.is_empty() { undone } else { left };
+    Ok(rows.into_iter().map(|(row, _)| row).collect())
+}
+
+/// The changes `command` made, newest first, each with whether it is undone
+/// already. Left out are rows Skill Studio added on its own, the parts
+/// another row's Undo covers, changes that did not happen, and an Undo that
+/// has no way back.
+pub(crate) fn changes_of_command(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    command: &EventId,
+) -> Result<Vec<(crate::events::EventRecord, bool)>, CoreError> {
+    use crate::dto::RestoreCapability;
+    use crate::events::{EventKind, EventStatus, RowGroup};
+    let rows = store.group(RowGroup::Command, command)?;
+    let mut changes = Vec::new();
+    for row in rows.into_iter().filter(|row| !row.changed_nothing()) {
+        if row.kind() == Some(EventKind::Remove) && undone_with_batch(rt, store, &row) {
+            changes.push((row, false));
+            continue;
+        }
+        let one = std::slice::from_ref(&row);
+        let capability =
+            crate::ops_undo_move::undo_capabilities(rt.ports.fs.as_ref(), store, one, false)?;
+        match capability.first() {
+            Some(
+                RestoreCapability::Yes | RestoreCapability::BackupExpired { reverted_by: None },
+            ) => {
+                changes.push((row, false));
+            }
+            Some(RestoreCapability::Reverted { .. }) => changes.push((row, true)),
+            // Undo of the whole command then says that this part stays.
+            Some(RestoreCapability::NoInverse)
+                if row.status == EventStatus::Done
+                    && !row.kind().is_some_and(|kind| {
+                        kind.is_automatic() || matches!(kind, EventKind::Park | EventKind::Restore)
+                    }) =>
+            {
+                changes.push((row, false));
+            }
+            _ => {}
+        }
+    }
+    Ok(changes)
 }
 
 /// The body of one `restore_event`, inside the caller's operation.
@@ -7077,7 +7254,7 @@ pub fn undo_effects<'a>(
         if let Some(batch) = &effect.batch {
             if !batches.contains_key(batch) {
                 let mut rows = Vec::new();
-                for row in store.batch(batch)? {
+                for row in store.group(crate::events::RowGroup::Batch, batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
                     if undo == crate::dto::RestoreCapability::Yes
                         && undone_with_batch(rt, store.as_ref(), &row)
@@ -7156,7 +7333,7 @@ fn batch_rows(
     let Some(batch) = store.get(event_id)?.and_then(|row| row.batch()) else {
         return Ok(None);
     };
-    let rows = store.batch(&batch)?;
+    let rows = store.group(crate::events::RowGroup::Batch, &batch)?;
     Ok(Some(
         rows.into_iter()
             .filter(|row| undone_with_batch(rt, store.as_ref(), row))

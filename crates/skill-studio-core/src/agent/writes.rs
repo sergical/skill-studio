@@ -92,7 +92,8 @@ pub struct UndoRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_path: Option<std::path::PathBuf>,
     /// The `undo` of a write's answer, or of a change in `history`.
-    pub handle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
     /// Undo even when the files changed since; the current files are kept
     /// in the history first.
     #[serde(default)]
@@ -390,7 +391,9 @@ impl WriteAnswer {
         if rt.ports.fs.is_dry_run() {
             Ok(answer)
         } else {
-            Ok(answer.with_undo(ids).fit(detail))
+            let whole = ids.last().and_then(|id| ops::undo_whole(rt, id).ok());
+            let ids = whole.map_or_else(|| ids.to_vec(), |whole| vec![whole.code]);
+            Ok(answer.with_undo(&ids).fit(detail))
         }
     }
 
@@ -482,7 +485,7 @@ pub fn undo_handle(ids: &[EventId]) -> Option<String> {
     })
 }
 
-/// The history ids an undo handle names, oldest first.
+/// The ids an undo handle names, oldest first: of a command, or of changes.
 pub fn parse_undo_handle(handle: &str) -> Result<Vec<EventId>, CoreError> {
     let invalid = || {
         CoreError::new(
@@ -1092,7 +1095,17 @@ fn reverse_one(
 /// is checked before any is reversed. Its own answer carries the handle
 /// that redoes them.
 pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAnswer, CoreError> {
-    let ids = parse_undo_handle(&req.handle)?;
+    let ids = if let Some(handle) = &req.handle {
+        parse_undo_handle(handle)?
+    } else {
+        let id = ops::latest_undo(rt, ctx)?;
+        let group = ops::undo_group(rt, &id)?;
+        if group.is_empty() {
+            vec![id]
+        } else {
+            group
+        }
+    };
     let rows = {
         let store = rt
             .ports
@@ -1104,15 +1117,24 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         let mut rows = Vec::new();
         let mut errors = Vec::new();
         for id in &ids {
-            match store.get(id)? {
-                Some(row) => match reverse_of(store.as_ref(), &row) {
-                    Ok(how) => rows.push((row, how)),
-                    Err(error) => errors.push(error),
-                },
-                None => errors.push(CoreError::new(
+            let named = match store.get(id)? {
+                Some(row) => vec![row],
+                None => ops::changes_of_command(rt, store.as_ref(), id)?
+                    .into_iter()
+                    .map(|(row, _)| row)
+                    .collect(),
+            };
+            if named.is_empty() {
+                errors.push(CoreError::new(
                     ErrorCode::NotFound,
                     format!("No recorded change has the id {}.", id.0),
-                )),
+                ));
+            }
+            for row in named.into_iter().rev() {
+                match reverse_of(store.as_ref(), &row) {
+                    Ok(how) => rows.push((row, how)),
+                    Err(error) => errors.push(error),
+                }
             }
         }
         if let Some(error) = errors.into_iter().next() {

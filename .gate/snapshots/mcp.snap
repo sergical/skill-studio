@@ -1292,7 +1292,10 @@
         },
         "handle": {
           "description": "The `undo` of a write's answer, or of a change in `history`.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "project_path": {
           "description": "Repeat the absolute repo path for a project change.",
@@ -1302,9 +1305,6 @@
           ]
         }
       },
-      "required": [
-        "handle"
-      ],
       "type": "object"
     },
     "name": "undo"

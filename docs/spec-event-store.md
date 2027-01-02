@@ -211,6 +211,24 @@ An event that did not complete (`failed`, `interrupted` or `pending`) and
 recorded nothing a restore can apply reports `NotCompleted` and cannot be
 undone.
 
+### What one Undo reverses
+
+Every row names the command that recorded it in `payload.command`: one CLI
+command, one MCP call, or one request of the app. `WriteHold` opens history
+for writing and sets it, so a new kind of change has nothing to do for it.
+The code is no row's ID. A command with one change prints the ID of that
+change, a command with several prints its own code, and `undo` takes both.
+`undo` without a code takes the command of the newest change.
+
+`undo_whole` picks the rows of a command that Undo reverses, newest first. It
+leaves out rows that Skill Studio adds on its own, the park that is part of a
+turn-off, changes that did not happen, and an Undo that has no Redo.
+
+`payload.batch` is older and narrower: the rows of one park, unpark, remove or
+undo of several skills share it, and the ID of any of them makes `undo` take all. Rows
+without `payload.command` are from an older version: there `undo` without a
+code reverses the newest change, with the rest of its batch.
+
 ### Backup expiry
 
 Each changed path keeps the backups of its newest 20 finished changes
