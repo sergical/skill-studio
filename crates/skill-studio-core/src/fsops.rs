@@ -464,8 +464,10 @@ impl<'r> RecordedStage<'r> {
     }
 
     /// Only the cleanup record needs to survive a crash. The disposable
-    /// input cannot be passed to swap. The output is synced separately.
-    pub(crate) fn installer_input(self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
+    /// input cannot be passed to swap. The output is synced separately. Only
+    /// the owner can open it: it can hold a copy of a private folder.
+    pub(crate) fn installer_input(mut self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
+        self.private = true;
         self.write(files, false).map(|stage| stage.path)
     }
 

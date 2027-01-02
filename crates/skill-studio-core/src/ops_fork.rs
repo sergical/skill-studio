@@ -1848,7 +1848,8 @@ fn read_draft(
     })
 }
 
-/// Saves the merged skill and the new upstream for someone to resolve.
+/// Saves the merged skill and the new upstream for someone to resolve, in a
+/// folder that only the owner can open: the skill's own folder can be private.
 fn write_draft(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -1871,7 +1872,12 @@ fn write_draft(
             ..file.clone()
         }));
     }
-    ops::restore_write_dir(rt, guard, dir, &files)
+    let only_owner = crate::events::BackupDate {
+        relative: PathBuf::new(),
+        dir_mode: Some(0o700),
+        modified: None,
+    };
+    ops::restore_write_dir_dated(rt, guard, dir, &files, &[only_owner])
 }
 
 /// Pull the latest version of a fork's upstream and keep both local and upstream changes.

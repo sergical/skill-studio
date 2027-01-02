@@ -2095,7 +2095,8 @@ impl HistoryStore for SqliteHistoryStore {
     fn backup_dates(&self, backup_dir: &str, relative: &str) -> Result<Vec<BackupDate>, CoreError> {
         let root = self.backup_entry_path(backup_dir, relative)?;
         let mut out = Vec::new();
-        backup_dates_into(self.fs.as_ref(), &root, Path::new(""), &mut out);
+        backup_dates_into(self.fs.as_ref(), &root, Path::new(""), &mut out)
+            .map_err(|error| CoreError::io(&root, error))?;
         Ok(out)
     }
 }
@@ -2141,15 +2142,19 @@ fn read_backup_files_into(
 }
 
 /// The dates of the backed-up folder at `root`/`relative` and of what is in
-/// it, by path in `root`. An entry it cannot read has none.
-fn backup_dates_into(fs: &dyn ScopeFs, root: &Path, relative: &Path, out: &mut Vec<BackupDate>) {
+/// it, by path in `root`. Without a folder's permissions, a restore could open
+/// a private folder to others, so an entry it cannot read is an error.
+fn backup_dates_into(
+    fs: &dyn ScopeFs,
+    root: &Path,
+    relative: &Path,
+    out: &mut Vec<BackupDate>,
+) -> std::io::Result<()> {
     let path = root.join(relative);
-    let Ok(facts) = fs.symlink_metadata(&path) else {
-        return;
-    };
+    let facts = fs.symlink_metadata(&path)?;
     if facts.kind == FileKind::Dir {
-        for entry in fs.read_dir(&path).unwrap_or_default() {
-            backup_dates_into(fs, root, &relative.join(&entry.name), out);
+        for entry in fs.read_dir(&path)? {
+            backup_dates_into(fs, root, &relative.join(&entry.name), out)?;
         }
     }
     if let FileKind::Dir | FileKind::File = facts.kind {
@@ -2159,6 +2164,7 @@ fn backup_dates_into(fs: &dyn ScopeFs, root: &Path, relative: &Path, out: &mut V
             modified: facts.modified,
         });
     }
+    Ok(())
 }
 
 /// On-disk `manifest.json` shape, byte-for-byte the desktop's
