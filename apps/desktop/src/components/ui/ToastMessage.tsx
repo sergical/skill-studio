@@ -1,12 +1,23 @@
+import { cn } from "@skill-studio/ui";
+
 interface ToastMessageProps {
   text: string;
+  /** The long text behind "Details": it scrolls sooner, so another toast fits beside it. */
+  isDetails?: boolean;
 }
 
 /** The text under a toast's title. A long error scrolls, so the toast stays below the sidebar's
  * places. */
-export function ToastMessage({ text }: ToastMessageProps) {
+export function ToastMessage({ text, isDetails = false }: ToastMessageProps) {
   return (
-    <div key={text} ref={addToTabOrderIfItScrolls} className="max-h-[200px] overflow-y-auto">
+    <div
+      key={text}
+      ref={addToTabOrderIfItScrolls}
+      className={cn(
+        "overflow-y-auto",
+        isDetails ? "max-h-[min(200px,calc(100vh-520px))]" : "max-h-[200px]",
+      )}
+    >
       {text}
     </div>
   );

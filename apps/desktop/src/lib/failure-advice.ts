@@ -15,7 +15,7 @@ const CAUSES: readonly (readonly [RegExp, string])[] = [
   ],
   [
     /organization sign-in|SAML|SSO/,
-    "A GitHub organization asks you to sign in for one of its repositories. Run gh auth refresh in a terminal, then try again.",
+    "A GitHub organization wants you to sign in. Run gh auth refresh in a terminal, then try again.",
   ],
   [
     /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ECONNRESET|could not resolve host|network is unreachable|internet connection|timed out/i,
@@ -33,7 +33,7 @@ export function failureAdvice(text: string): string | null {
  * exit code, an error code, or "git ls-remote failed". */
 const TOOL_WORDS = [
   /\n|\(os error \d+\)|\bE[A-Z]{5,}\b/,
-  /^(error|fatal|warning):|exit(ed)?( with)? (code|status)|^`?(git|npm|npx|gh|claude|chezmoi)\b.*\bfailed\b/i,
+  /\b(error|fatal|warning): |\bexit(ed)?( with)? (code|status)\b|\b(git|npm|npx|gh|claude|chezmoi)\b.*\bfailed\b/i,
 ];
 
 export const isToolOutput = (text: string) => TOOL_WORDS.some((words) => words.test(text));

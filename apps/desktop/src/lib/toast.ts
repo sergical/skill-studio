@@ -21,8 +21,9 @@ const SHORT_MS = 4000;
 const WITH_ACTION_MS = 6000;
 const PROBLEM_MS = 8000;
 
-/** What a toast's width holds in about six lines. A longer message is mostly a tool's own output. */
-const MESSAGE_FITS = 140;
+/** What a toast's width holds in about five lines, so a failure and the result after it fit under
+ * the sidebar's places at the smallest window size. */
+const MESSAGE_FITS = 120;
 /** What a caught value that says nothing reads as (`invokeErrorMessage`). */
 const SAYS_NOTHING = "Unknown error";
 
@@ -60,9 +61,9 @@ function problemText({ type, message, details }: Omit<Toast, "id">): [string?, s
       failed ? "Try again. If it keeps failing, send feedback from Settings." : undefined,
       details,
     ];
+  const advice = failureAdvice(message);
   // The backend writes "Could not"; every screen says "Couldn't".
   const text = message.trim().replace(/\bCould not /g, "Couldn't ");
-  const advice = failureAdvice(text);
   if (advice) return [advice, text];
   const ownWords = !isToolOutput(text);
   if (ownWords && text.length <= MESSAGE_FITS) return [text];
@@ -95,7 +96,7 @@ export function showToast(id: string, input: Omit<Toast, "id">): string {
     event.preventDefault();
     toast[type](title, {
       id,
-      description: text(details),
+      description: details && createElement(ToastMessage, { text: details, isDetails: true }),
       duration: Infinity,
       closeButton: true,
       action: actionButton,

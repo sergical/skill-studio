@@ -59,12 +59,20 @@ export function updateAllTitle(tally: UpdateAllTally): string {
   return tally.stopped ? `Stopped. ${counts}.` : counts;
 }
 
-export function updateAllFailureMessage(tally: UpdateAllTally): string | undefined {
+/** How many were not updated, counted as the title counts them, and why; undefined with no failure. */
+export function updateAllFailure(
+  tally: UpdateAllTally,
+): { summary: string; reasons: string } | undefined {
   if (tally.failures === 0) return undefined;
-  const count = reportCopies(tally)
-    ? tally.failures
-    : tally.skillsAttempted - tally.skillsSucceeded;
-  return tally.errors.length ? `${count} failed: ${tally.errors.join("; ")}` : `${count} failed`;
+  const copies = reportCopies(tally);
+  const count = copies ? tally.failures : tally.skillsAttempted - tally.skillsSucceeded;
+  const noun = copies
+    ? count === 1
+      ? "copy was"
+      : "copies were"
+    : `skill${count === 1 ? " was" : "s were"}`;
+  const summary = `${count} ${noun} not updated`;
+  return { summary, reasons: [summary, tally.errors.join("; ")].filter(Boolean).join(": ") };
 }
 
 /**

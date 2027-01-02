@@ -26,7 +26,7 @@ import {
 } from "../lib/skill-lifecycle-target";
 import { useAppStore } from "../store/appStore";
 import { startUpdateAll, stopUpdateAll, useActiveUpdateAll } from "./skillBatchUpdates";
-import { updateAllFailureMessage, updateAllTitle } from "./update-all";
+import { updateAllFailure, updateAllTitle } from "./update-all";
 
 /** `updates` are the skills that still have an update: what Update all runs on. */
 export function useUpdateAll(updates: readonly InstalledSkill[]) {
@@ -73,7 +73,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     settleSkills([...updated], "Updated");
     releaseSkills(names.filter((name) => !updated.has(name)));
     const conflictNote = conflictedSkillsNote(tally.conflicted ?? []);
-    const failures = updateAllFailureMessage(tally);
+    const failure = updateAllFailure(tally);
     const notes = (failed: string | undefined) =>
       [
         failed,
@@ -89,13 +89,8 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
           ? "warning"
           : "success",
       title: updateAllTitle(tally),
-      ...(failures
-        ? {
-            message: notes(
-              `${tally.failures} ${tally.failures === 1 ? "copy was" : "copies were"} not updated`,
-            ),
-            details: notes(failures),
-          }
+      ...(failure
+        ? { message: notes(failure.summary), details: notes(failure.reasons) }
         : { message: notes(undefined) }),
       ...forkConflictHandOver(tally.conflicted),
     });
