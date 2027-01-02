@@ -1,8 +1,7 @@
 // ============================================================================
 // Skill Studio - skill-stats
 // Pure aggregation helpers over a SkillSnapshot: dashboard totals and top
-// skills by recent invocations. The skill x agent matrix lives in
-// skill-coverage.ts.
+// skills by recent invocations.
 // ============================================================================
 
 /** Formats a byte count as e.g. "1.2 MB", "340 KB", "12 B". */

@@ -1,5 +1,5 @@
 // ============================================================================
-// UpdateAllButton - "Update all" in the Skills list's Updates group header.
+// UpdateAllButton - "Update all 45" in the Skills list's Updates group header.
 // While it runs, the group's rows stay put: the one being updated spins, the
 // rest wait, and each done row says "Updated" until the list is laid out
 // again. The same button then says Stop.
@@ -11,7 +11,7 @@ import { useUpdateAll } from "../../hooks/useUpdateAll";
 import { UpdateOverwritesEditsDialog } from "../SkillDetail/UpdateOverwritesEditsDialog";
 
 interface UpdateAllButtonProps {
-  /** The skills that still have an update: what Update all runs on. */
+  /** The skills that still have an update, in any group: what Update all runs on. */
   updates: readonly InstalledSkill[];
 }
 
@@ -38,7 +38,7 @@ export function UpdateAllButton({ updates }: UpdateAllButtonProps) {
             className={cn("col-start-1 row-start-1", activeBatch && "invisible")}
             aria-hidden={activeBatch ? true : undefined}
           >
-            Update all
+            Update all {updates.length}
           </span>
           <span
             className={cn("col-start-1 row-start-1", !activeBatch && "invisible")}

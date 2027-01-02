@@ -12,7 +12,7 @@ import { TooltipTrigger } from "@skill-studio/ui";
 import { RichTooltip, useRichTooltipHandle } from "../ui/RichTooltip";
 import type { DiskLocation } from "./skill-row-state";
 
-function LocationItem({ location }: { location: DiskLocation }) {
+function LocationItem({ location, isOnly }: { location: DiskLocation; isOnly: boolean }) {
   const nameRef = useRef<HTMLSpanElement>(null);
   const [truncated, setTruncated] = useState(false);
   const isProject = location.kind === "project";
@@ -28,7 +28,15 @@ function LocationItem({ location }: { location: DiskLocation }) {
     setTruncated(isClipped());
   }
 
-  // Global is the usual place, so it is the globe alone and a project install stands out by name.
+  if (!isProject && isOnly) {
+    return (
+      <span className="inline-flex items-center gap-1 text-small text-text-tertiary">
+        <Globe size={13} className="shrink-0" aria-hidden />
+        {location.name}
+      </span>
+    );
+  }
+  // Beside a project, the globe alone leaves the room to the project's name.
   if (!isProject) {
     return (
       <RichTooltip content={<span className="text-small">{location.name}</span>}>
@@ -103,7 +111,11 @@ export function SkillLocationCell({ locations }: { locations: DiskLocation[] }) 
   return (
     <span className="inline-flex min-w-0 items-center gap-2">
       {shown.map((location) => (
-        <LocationItem key={`${location.kind}-${location.path}`} location={location} />
+        <LocationItem
+          key={`${location.kind}-${location.path}`}
+          location={location}
+          isOnly={locations.length === 1}
+        />
       ))}
       {hidden.length > 0 && (
         <RichTooltip content={<OverflowTooltip hidden={hidden} />}>

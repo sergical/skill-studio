@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import {
   applySkillListFilter,
+  ATTENTION_ORDER,
   attentionBySkill,
   attentionIssues,
   defaultSkillListFilter,
@@ -216,15 +217,16 @@ export function usePaletteItems(
     return group === "healthy" ? undefined : ROW_GROUP_LABEL[group];
   };
   const glyph = (skill: InstalledSkill) => {
-    const state = rowState(skill);
-    return state && <RowGlyph state={state} size={14} />;
+    const state = rowState(skill, attention.get(skill.name));
+    return state && <RowGlyph state={state} />;
   };
-  const needsAttention = groupSkillRows(
+  const groups = groupSkillRows(
     applySkillListFilter(listed, { ...defaultSkillListFilter(), attention: "any" }, issues),
     "name",
     new Map(),
     attention,
-  ).rows;
+  );
+  const needsAttention = ATTENTION_ORDER.flatMap((category) => groups[category]);
   const attentionItems = skillItems(
     needsAttention.slice(0, ATTENTION_PREVIEW_COUNT),
     "attention",

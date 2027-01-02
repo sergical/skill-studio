@@ -24,6 +24,8 @@ async function openSkillsPage(page: Page) {
   await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
 }
 
+const selectionBar = (page: Page) => page.getByRole("group", { name: "Selected skills" });
+
 test("X on a focused Skills row selects its skill and shows the selection bar with its name, and Escape clears it", async ({
   page,
 }) => {
@@ -35,11 +37,13 @@ test("X on a focused Skills row selects its skill and shows the selection bar wi
   await page.keyboard.press("x");
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("checkbox", { name: `Select ${name}` })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(row).toHaveAttribute("aria-selected", "false");
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
 });
 
@@ -78,7 +82,7 @@ test("clicking the checkbox in a Skills row's slot selects the skill and stays o
 
   await expect(row).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
+  await expect(selectionBar(page).getByRole("button", { name: "Open", exact: true })).toBeVisible();
 });
 
 test("Tab from a focused Skills row with a fix reaches its checkbox and then its named fix button", async ({
@@ -195,9 +199,9 @@ test("a tooltip left open on a Skills row closes when the row's skill opens, so 
   await openSkillsPage(page);
   const row = skillRow(page, "release-notes");
   await page.clock.install();
-  await row.getByText(/\d+ uses/).hover();
+  await row.getByRole("gridcell", { name: /uses$/ }).locator("span").first().hover();
   await page.clock.fastForward(500);
-  const note = row.getByText(/broken link ·/);
+  const note = row.getByText("Link points nowhere");
   await note.hover();
   await note.click();
   await expect(skillPageTitle(page, "release-notes")).toBeVisible();

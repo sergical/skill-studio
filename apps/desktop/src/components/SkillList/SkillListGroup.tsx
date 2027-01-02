@@ -1,22 +1,16 @@
 // ============================================================================
 // SkillListGroup - One state group in SkillListTable: a sticky header plus
-// the virtualized rows that belong to it, sized and positioned in the
-// virtualizer's flat coordinate space.
+// the virtualized folds and rows that belong to it, sized and positioned in
+// the virtualizer's flat coordinate space.
 // ============================================================================
 
-import type { ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { Collapsible } from "@skill-studio/ui";
-import { GroupHead } from "./GroupHead";
-import type { RowGroup } from "./skill-row-state";
-import type { ListItem } from "./SkillListTable";
+import type { ListItem, SectionId } from "../../lib/skill-list-model";
+import { FoldHead, GroupHead } from "./GroupHead";
 
-interface SkillListGroupProps {
-  group: RowGroup;
-  label: string;
-  count: number;
-  /** A trailing action in the group header, such as the Updates group's Update all. */
-  extra?: ReactNode;
+interface SkillListGroupProps extends ComponentProps<typeof GroupHead> {
   open: boolean;
   /** This group's offset and total size in the flat `ListItem[]` coordinate space. */
   start: number;
@@ -24,18 +18,14 @@ interface SkillListGroupProps {
   items: ListItem[];
   virtualItems: VirtualItem[];
   scrollMargin: number;
-  onToggle: () => void;
-  renderRow: (item: Extract<ListItem, { kind: "row" }>, top: number) => ReactNode;
+  onToggle: (section: SectionId, isOpen: boolean) => void;
+  renderRow: (item: Extract<ListItem, { kind: "row" }>, style: CSSProperties) => ReactNode;
 }
 
 /** A group's header plus its rows: push-style sticky headers stay scoped to this group, since
- * only the virtual row items that belong to it render here, absolutely positioned within it, so
+ * only the virtual items that belong to it render here, absolutely positioned within it, so
  * the next group's header pushes this one up exactly as it did unvirtualized. */
 export function SkillListGroup({
-  group,
-  label,
-  count,
-  extra,
   open,
   start,
   height,
@@ -44,19 +34,15 @@ export function SkillListGroup({
   scrollMargin,
   onToggle,
   renderRow,
+  ...head
 }: SkillListGroupProps) {
-  const groupRowItems = open
-    ? virtualItems.filter((virtualItem) => {
-        const item = items[virtualItem.index];
-        return item.kind === "row" && item.group === group;
-      })
-    : [];
+  const { group } = head;
   return (
     <Collapsible
       role="rowgroup"
       data-group={group}
       open={open}
-      onOpenChange={onToggle}
+      onOpenChange={(isOpen) => onToggle(group, isOpen)}
       style={{ position: "relative", height }}
     >
       {/* Sticky here, not only inside `GroupHead`: a sticky element sticks within its
@@ -64,14 +50,27 @@ export function SkillListGroup({
           next header's parent, so that header pushes this one up. */}
       <div role="row" className="sticky top-0 z-2">
         <div role="gridcell">
-          <GroupHead label={label} count={count} extra={extra} groupId={group} />
+          <GroupHead {...head} />
         </div>
       </div>
-      {groupRowItems.map((virtualItem) => {
+      {virtualItems.map((virtualItem) => {
         const item = items[virtualItem.index];
-        // SAFETY: filtered to `kind === "row"` above.
-        if (item.kind !== "row") return null;
-        return renderRow(item, virtualItem.start - scrollMargin - start);
+        if (item.group !== group || item.kind === "header") return null;
+        const style: CSSProperties = {
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: "100%",
+          transform: `translateY(${virtualItem.start - scrollMargin - start}px)`,
+        };
+        if (item.kind === "row") return renderRow(item, style);
+        return (
+          <div key={item.id} role="row" style={style}>
+            <div role="gridcell">
+              <FoldHead {...item} onToggle={() => onToggle(item.id, !item.isOpen)} />
+            </div>
+          </div>
+        );
       })}
     </Collapsible>
   );
