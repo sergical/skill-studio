@@ -480,9 +480,8 @@ enum Command {
     },
     /// Reverse everything your last command changed, or the change you name.
     ///
-    /// To reverse one skill of a command that changed several, name its
-    /// change, as printed by events. For a park, unpark or remove of several
-    /// skills that reverses all of them, and restore reverses one.
+    /// To reverse one skill of a command that changed several, use restore
+    /// with the change that events prints for it.
     Undo {
         /// Change to reverse, as printed by the command that made it and by
         /// events. Leave it out for your last command.

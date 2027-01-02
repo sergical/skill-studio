@@ -600,6 +600,14 @@ fn install_pack(f: &Fixture) {
     let there = || ["review", "triage"].map(|name| f.path(name).parent().unwrap().exists());
     let code = installed["undo"].as_str().unwrap();
     assert!(!code.contains(','), "one change has one code: {installed}");
+    let preview = f.write(
+        &["undo", code, "--dry-run"],
+        "undo",
+        "undo",
+        &json!({"handle": code, "dry_run": true}),
+    );
+    let covered = preview["changed"].as_array().unwrap().len();
+    assert_eq!(covered, 2, "the code stands for both: {preview}");
     let undone = undo();
     assert_eq!(there(), [false, false], "{undone}");
     let redone = undo();

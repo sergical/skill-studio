@@ -91,8 +91,7 @@ pub struct UndoRequest {
     /// Repeat the absolute repo path for a project change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_path: Option<std::path::PathBuf>,
-    /// The `undo` of a write's answer, or of a change in `history`. Without it:
-    /// everything the last command on this computer changed, whoever ran it.
+    /// The `undo` of a write's answer, or of a change in `history`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
     /// Undo even when the files changed since; the current files are kept
