@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "b78da3d601e440e34d510775d4d948b3f561ff84",
+  "accepted_on_top_of": "dc0ac4cf4733f9729364b9e0acfcf0538447d3cf",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -386,7 +386,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "core_restore_event_at",
       "mirrors": ["YouAskCoreToUndo"],
-      "sha256": "34d71a50d5bfe1a78a37e3cd51538392a9d9690e870968cfb93193f58858518f"
+      "sha256": "c2bec80036c37246219381047d80610fcd9b9b656c6b6be00871a5c98ffb858f"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",

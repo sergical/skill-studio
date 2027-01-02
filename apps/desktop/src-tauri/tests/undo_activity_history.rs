@@ -55,6 +55,7 @@ use skill_studio_lib::skills::event_store::{
 };
 use skill_studio_lib::skills::skill_dto::{LifecycleTarget, SkillEventDto};
 use skill_studio_lib::skills::skill_park::park_with_runtime;
+use skill_studio_lib::skills::skill_update_check;
 use skill_studio_lib::skills::test_support::{
     record_legacy_conversion_and_turn_off, record_legacy_independent_copy,
     record_legacy_link_removal as repair_remove_link,
@@ -1813,6 +1814,80 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     assert!(current.materialized_root(&root).unwrap().is_none());
     assert!(previous.materialized_root(&root).unwrap().is_none());
     assert!(previous.get(&undone).unwrap().unwrap().inverse.is_none());
+}
+
+/// An update saves its skill as current in the last check for updates. Undo
+/// must offer the update again, and Redo must not, without a new check.
+#[test]
+fn undo_of_an_update_offers_the_update_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let data_root = data_root_for(&home);
+    let store = desktop_store(&home, &data_root);
+    let history = EventStore::open(&data_root.join("history")).unwrap();
+    let (name, lock) = ("updated", home.join(".agents/.skill-lock.json"));
+    write_manual_universal_skill(&home, name);
+    mark_skills_sh(&home, name);
+    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+    let mut before: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+    before["skills"][name]["skillPath"] = format!("skills/{name}/SKILL.md").into();
+    let mut after = before.clone();
+    after["skills"][name]["skillFolderHash"] = "newest".into();
+
+    let id = allocate_id();
+    let pre = fingerprint_path(&folder);
+    history
+        .backup_paths(&id, std::slice::from_ref(&folder))
+        .unwrap();
+    std::fs::write(folder.join("SKILL.md"), "Updated skill").unwrap();
+    std::fs::write(&lock, after.to_string()).unwrap();
+    let draft = EventDraft {
+        kind: "update".into(),
+        skill: name.into(),
+        harness: None,
+        scope: Some("global".into()),
+        project_path: None,
+        payload: serde_json::json!({
+            "method": "skills_sh", "destination": folder,
+            "source": before["skills"][name]["source"],
+        }),
+        inverse: Some(serde_json::json!({
+            "op": "restore_backup", "path": folder,
+            "pre_fingerprint": pre, "post_fingerprint": fingerprint_path(&folder),
+            "lock_row_undo": {
+                "path": lock, "skill": name, "version": 3,
+                "previous": before["skills"][name], "expected": after["skills"][name],
+            },
+        })),
+        backup_dir: Some(format!("backups/{id}")),
+        restorable: true,
+    };
+    history.record(&id, &draft).unwrap();
+    history.finish(&id, EventStatus::Done).unwrap();
+
+    let saved = skill_update_check::update_check_path(&store.app_data);
+    let owner = format!("owner:v1/global/{name}");
+    let current = serde_json::json!({
+        "version": skill_studio_host::UPDATE_CHECK_VERSION, "gh_status": {"kind": "ok"},
+        "owners": {&owner: {
+            "installed_commit": "newest", "latest_commit": "newest",
+            "checked_at": "2026-01-01T00:00:00Z",
+        }},
+    });
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, current.to_string()).unwrap();
+    let offered = || {
+        let check = skill_update_check::read_update_check_store(&store.app_data);
+        skill_update_check::has_update(&check.owners[&owner])
+    };
+    assert!(!offered());
+
+    restore_event_with_runtime(&store, &home, &data_root, &id, false).unwrap();
+    assert!(offered());
+    let undo = store.get(&id).unwrap().unwrap().reverted_by.unwrap();
+    restore_event_with_runtime(&store, &home, &data_root, &undo, false).unwrap();
+    assert!(!offered());
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

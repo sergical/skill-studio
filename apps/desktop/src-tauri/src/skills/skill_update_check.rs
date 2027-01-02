@@ -21,10 +21,13 @@ use chrono::Utc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::dto::ScanRequest;
+use skill_studio_core::events::EventKind;
 use skill_studio_core::identity::CorrelationId;
-use skill_studio_core::identity::{OwnerId, SourceKind};
+use skill_studio_core::identity::{EventId, OwnerId, SourceKind};
 use skill_studio_core::ops::OwnerCurrency;
-use skill_studio_core::ports::OpContext;
+use skill_studio_core::ports::{HistoryAccess, OpContext, Runtime};
+use skill_studio_core::{CoreError, ErrorCode};
+use skill_studio_host::NoGhLookup;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::skill_dto::InstallScope;
@@ -1384,34 +1387,76 @@ pub fn clear_owners_after_update(
     Ok(())
 }
 
+/// An update saves its skill as current. Undo brings the older version back,
+/// and Redo the newer one, so save the revision that is installed now. Next to
+/// the newest one from the last check it shows whether there is an update, with
+/// no request to GitHub.
+pub fn save_installed_after_undo(
+    rt: &Runtime,
+    app_data: &Path,
+    undone: &EventId,
+) -> Result<(), CoreError> {
+    let history = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?;
+    let Some(row) = history.map(|rows| rows.get(undone)).transpose()?.flatten() else {
+        return Ok(());
+    };
+    if !matches!(row.kind(), Some(EventKind::Update | EventKind::Restore)) {
+        return Ok(());
+    }
+    let request = ScanRequest {
+        skills: vec![row.skill],
+        ..ScanRequest::default()
+    };
+    let installed = skill_studio_core::ops::outdated_by_owner(
+        rt,
+        &update_check_context(),
+        &request,
+        &NoGhLookup,
+        &NoGhLookup,
+    )?;
+    let _edit = lock_store_edits();
+    let mut store = read_update_check_store(app_data);
+    let mut changed = false;
+    for (owner, now) in installed {
+        let saved = store.owners.get_mut(owner.as_str());
+        if let Some((saved, commit)) = saved.zip(now.record.installed_commit) {
+            changed |= saved.installed_commit.replace(commit.clone()) != Some(commit);
+        }
+    }
+    if changed {
+        write_store(app_data, &store).map_err(|e| CoreError::new(ErrorCode::Io, e))?;
+    }
+    Ok(())
+}
+
 /// Start the background loop on its own thread: waits `INITIAL_DELAY`, checks,
 /// sleeps `UPDATE_CHECK_INTERVAL`, repeats for the app's lifetime.
 pub fn spawn_update_check_loop(app: AppHandle) {
-    app.manage(UpdateCheckState::default());
+    let state = UpdateCheckState::default();
+    app.manage(state.clone());
 
     std::thread::spawn(move || {
         std::thread::sleep(INITIAL_DELAY);
         loop {
-            check_in_background(&app);
+            let refresh_state = app.state::<skill_refresh::SkillRefreshState>();
+            let started = std::time::Instant::now();
+            if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
+                "check_skill_updates_now",
+                || check_now(&app, &state, &refresh_state),
+            ) {
+                crate::timing_log::record_local_background_failure(
+                    &app,
+                    "check_skill_updates_now",
+                    started.elapsed().as_millis() as u64,
+                    &e,
+                );
+            }
             std::thread::sleep(UPDATE_CHECK_INTERVAL);
         }
     });
-}
-
-/// One check that no one asked for and waits on.
-pub fn check_in_background(app: &AppHandle) {
-    let started = std::time::Instant::now();
-    if let Err(e) = skill_studio_host::telemetry::Invocation::background_check(
-        "check_skill_updates_now",
-        || check_now(app, &app.state::<UpdateCheckState>(), &app.state()),
-    ) {
-        crate::timing_log::record_local_background_failure(
-            app,
-            "check_skill_updates_now",
-            started.elapsed().as_millis() as u64,
-            &e,
-        );
-    }
 }
 
 #[cfg(test)]
